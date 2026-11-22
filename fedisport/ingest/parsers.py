@@ -19,7 +19,11 @@ SEMICIRCLE = 180.0 / 2**31
 
 _SPORTS = {
     "running": "run", "run": "run", "trail_running": "run", "treadmill": "run",
+    "treadmill_running": "run", "indoor_running": "run", "street_running": "run",
+    "track_running": "run", "virtual_run": "run",
     "cycling": "ride", "biking": "ride", "ride": "ride", "mountain": "ride", "road": "ride",
+    "road_biking": "ride", "mountain_biking": "ride", "gravel_cycling": "ride",
+    "indoor_cycling": "ride", "virtual_ride": "ride",
     "swimming": "swim", "lap_swimming": "swim", "open_water": "swim",
     "walking": "walk", "walk": "walk",
     "hiking": "hike", "hike": "hike",
@@ -57,6 +61,13 @@ def parse(filename: str, data: bytes) -> ParsedActivity:
     except Exception as exc:  # parsers raise many things on malformed input
         raise ParseError(f"Could not read this {fmt.upper()} file") from exc
     activity.samples.sort(key=lambda s: s.time)
+    if fmt == "gpx" and not activity.samples:
+        # GPX can only carry samples as GPS points. Garmin Connect still exports a GPX for
+        # treadmill and other indoor activities, with the name and start time but an empty track.
+        raise ParseError(
+            "This GPX file has no track points. Indoor activities (treadmill, trainer, pool) "
+            "have no GPS, so their GPX export is empty: upload the .fit or .tcx file instead"
+        )
     if len(activity.samples) < 2:
         raise ParseError("The file contains no recorded track")
     return activity

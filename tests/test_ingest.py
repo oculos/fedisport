@@ -76,7 +76,21 @@ def test_unknown_files_are_rejected():
         parse("broken.fit", b"\x0e\x10\x00\x00\x00\x00\x00\x00.FIT" + b"\x00" * 20)
 
 
+def test_garmin_indoor_gpx_export_gets_a_helpful_error():
+    """Garmin Connect's GPX export of a treadmill run: header, name, type, empty segment."""
+    empty = (
+        b'<?xml version="1.0" encoding="UTF-8"?>'
+        b'<gpx creator="Garmin Connect" version="1.1" xmlns="http://www.topografix.com/GPX/1/1">'
+        b"<metadata><time>2026-11-21T06:54:50.000Z</time></metadata>"
+        b"<trk><name>Treadmill Running</name><type>treadmill_running</type><trkseg/></trk></gpx>"
+    )
+    with pytest.raises(ParseError, match=r"upload the \.fit or \.tcx"):
+        parse("activity.gpx", empty)
+
+
 def test_sport_normalization():
+    assert normalize_sport("treadmill_running") == "run"
+    assert normalize_sport("road_biking") == "ride"
     assert normalize_sport("Running") == "run"
     assert normalize_sport("cycling") == "ride"
     assert normalize_sport(None) == "other"
