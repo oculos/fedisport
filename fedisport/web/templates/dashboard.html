@@ -17,6 +17,14 @@
   {% endif %}
 </section>
 
+{% if suggestions %}
+<section class="card privacy-card">
+  <h2 class="card-title">Protect your start</h2>
+  {% set s = suggestions[0] %}
+  {% include "_zone_suggestion.html" %}
+</section>
+{% endif %}
+
 <section class="card upload-card">
   <form method="post" action="/upload" enctype="multipart/form-data" class="upload-form">
     <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -35,11 +43,12 @@
   {% if recent %}
   <ul class="feed">
     {% for a in recent %}
+    {% set t = local_time(a, user.timezone) %}
     <li>
       <a href="/activities/{{ a.id }}" class="feed-item">
         <span class="chip">{{ sport_names.get(a.sport, "Workout") }}</span>
         <span class="feed-title">{{ a.title }}</span>
-        <span class="feed-meta">{{ a.start_time.strftime("%-d %b") }}{% if a.distance_m %} · {{ "%.2f"|format(a.distance_m / 1000) }} km{% endif %} · {{ fmt.duration(a.moving_s) }}</span>
+        <span class="feed-meta">{{ t.strftime("%-d %b") }}{% if a.distance_m %} · {{ "%.2f"|format(a.distance_m / 1000) }} km{% endif %} · {{ fmt.duration(a.moving_s) }}</span>
       </a>
     </li>
     {% endfor %}

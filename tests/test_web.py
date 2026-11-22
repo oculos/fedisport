@@ -33,3 +33,25 @@ def test_preview_activity_renders_without_inline_styles():
     assert "/static/js/htmx.min.js" in r.text
     assert 'class="route-line" d="M' in r.text
     assert "style=" not in r.text  # strict CSP: no inline style attributes
+
+
+def test_visitor_theme_choice_is_remembered_in_a_cookie():
+    page = client.get("/")
+    csrf = page.text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+    r = client.post("/prefs/theme", data={"csrf": csrf, "theme": "dark"}, follow_redirects=False)
+    assert r.status_code == 303 and "fedisport_theme=dark" in r.headers["set-cookie"]
+    assert '<html lang="en" data-theme="dark">' in client.get("/").text
+    client.post("/prefs/theme", data={"csrf": csrf, "theme": "auto"})
+    assert '<html lang="en">' in client.get("/").text  # auto = follow the device
+
+
+def test_theme_rejects_unknown_values_and_forged_forms():
+    page = client.get("/")
+    csrf = page.text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+    assert client.post("/prefs/theme", data={"csrf": csrf, "theme": "neon"}).status_code == 400
+    assert client.post("/prefs/theme", data={"csrf": "x", "theme": "dark"}).status_code == 403
+
+
+def test_settings_requires_login():
+    r = client.get("/settings", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/auth/login"

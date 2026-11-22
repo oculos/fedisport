@@ -88,6 +88,29 @@ def cmd_invite(args: argparse.Namespace) -> None:
     print(f"Invite code (valid {args.days} days, single use): {code}")
 
 
+def cmd_reprocess(args: argparse.Namespace) -> None:
+    """Re-derive activities from their stored originals (after parser improvements)."""
+    import asyncio
+
+    from sqlalchemy import select
+
+    from fedisport.db import get_sessionmaker
+    from fedisport.db.models import Activity, User
+    from fedisport.domain.ingest import reprocess_activity
+
+    async def run() -> int:
+        async with get_sessionmaker()() as db, db.begin():
+            q = select(Activity).where(Activity.source == "file")
+            if args.user:
+                q = q.join(User, User.id == Activity.user_id).where(User.username == args.user)
+            n = 0
+            for activity in (await db.scalars(q)).all():
+                n += await reprocess_activity(db, activity)
+            return n
+
+    print(f"reprocessed {asyncio.run(run())} activities")
+
+
 def make_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="fedisport", description="Fedisport instance tools")
     sub = p.add_subparsers(dest="command", required=True)
@@ -96,6 +119,9 @@ def make_parser() -> argparse.ArgumentParser:
     inv.add_argument("--note", help="who it's for (stored, shown to admins)")
     inv.add_argument("--days", type=int, default=14)
     inv.set_defaults(func=cmd_invite)
+    rep = sub.add_parser("reprocess", help="re-derive activities from stored originals")
+    rep.add_argument("--user", help="only this username")
+    rep.set_defaults(func=cmd_reprocess)
     sub.add_parser("gen-secret", help="print a new key-encryption key").set_defaults(
         func=cmd_gen_secret
     )

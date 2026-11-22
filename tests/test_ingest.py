@@ -122,6 +122,8 @@ def test_real_fit_files_agree_with_the_watch(path):
     assert final.moving_s <= dev.timer_s
     if not any(s.has_position for s in activity.samples):
         assert activity.indoor
+    # the watch recorded its local time; Garmin always does
+    assert activity.utc_offset_min is not None and activity.utc_offset_min % 15 == 0
 
 
 def test_device_totals_win_but_moving_time_is_capped_by_the_timer():

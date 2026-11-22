@@ -1,0 +1,85 @@
+"""Public profile: /@username."""
+
+from datetime import UTC, datetime
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import HTMLResponse
+from sqlalchemy import extract, func, select
+
+from fedisport.auth import oidc
+from fedisport.config import get_settings
+from fedisport.db.models import Activity, User
+from fedisport.web.common import DB, render
+
+router = APIRouter()
+
+
+def visible_to(viewer: User | None, owner: User):
+    """SQL condition: which of owner's activities this viewer may see.
+    Followers-only becomes visible to accepted followers once follows exist (M2)."""
+    if viewer is not None and viewer.id == owner.id:
+        return Activity.user_id == owner.id
+    return (Activity.user_id == owner.id) & (Activity.visibility == "public")
+
+
+@router.get("/@{username}", response_class=HTMLResponse)
+async def profile(request: Request, db: DB, username: str):
+    viewer = await oidc.current_user(request, db)
+    owner = await db.scalar(select(User).where(User.username == username.lower()))
+    if owner is None:
+        raise HTTPException(404)
+    is_owner = viewer is not None and viewer.id == owner.id
+    if owner.profile_mode == "private" and not is_owner:
+        raise HTTPException(404)  # a private profile doesn't exist for anyone else
+    # approval-only: until someone is an accepted follower, they see just the header
+    show_activities = is_owner or owner.profile_mode == "open"
+
+    year = datetime.now(UTC).year
+    year_totals, all_time, recent = [], None, []
+    if show_activities:
+        cond = visible_to(viewer, owner)
+        year_totals = (
+            await db.execute(
+                select(
+                    Activity.sport,
+                    func.count(Activity.id),
+                    func.coalesce(func.sum(Activity.distance_m), 0),
+                    func.coalesce(func.sum(Activity.moving_s), 0),
+                )
+                .where(cond, extract("year", Activity.start_time) == year)
+                .group_by(Activity.sport)
+                .order_by(func.sum(Activity.moving_s).desc())
+            )
+        ).all()
+        all_time = (
+            await db.execute(
+                select(
+                    func.count(Activity.id),
+                    func.coalesce(func.sum(Activity.distance_m), 0),
+                    func.coalesce(func.sum(Activity.moving_s), 0),
+                    func.min(Activity.start_time),
+                ).where(cond)
+            )
+        ).one()
+        recent = (
+            await db.scalars(
+                select(Activity).where(cond).order_by(Activity.start_time.desc()).limit(12)
+            )
+        ).all()
+
+    return render(
+        request,
+        "profile.html",
+        {
+            "owner": owner,
+            "handle": f"@{owner.username}@{get_settings().domain}",
+            "is_owner": is_owner,
+            "show_activities": show_activities,
+            "year": year,
+            "year_totals": year_totals,
+            "all_time": all_time,
+            "recent": recent,
+            "tz": viewer.timezone if viewer else owner.timezone,
+        },
+        viewer,
+    )

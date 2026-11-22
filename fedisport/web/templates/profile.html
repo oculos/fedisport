@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}{{ owner.display_name }} ({{ handle }}) · Fedisport{% endblock %}
+{% block content %}
+<section class="profile-head">
+  <span class="avatar avatar-lg" aria-hidden="true">{{ owner.display_name[0]|upper }}</span>
+  <div class="profile-id">
+    <h1 class="profile-name">{{ owner.display_name }}</h1>
+    <div class="profile-handle">{{ handle }}</div>
+    {% if owner.summary %}<p class="profile-bio">{{ owner.summary }}</p>{% endif %}
+    <div class="profile-meta">
+      Joined {{ owner.created_at.strftime("%B %Y") }}
+      {% if owner.profile_mode == "approval" %} · <span class="lock">Approves followers</span>{% endif %}
+      {% if owner.profile_mode == "private" %} · <span class="lock">Private profile</span>{% endif %}
+    </div>
+  </div>
+  {% if is_owner %}<a href="/settings#profile" class="btn btn-quiet profile-edit">Edit profile</a>{% endif %}
+</section>
+
+{% if show_activities %}
+  {% if all_time and all_time[0] %}
+  <dl class="stats profile-stats">
+    <div><dt>Activities</dt><dd>{{ all_time[0] }}</dd></div>
+    <div><dt>Distance</dt><dd>{{ "{:,.0f}".format(all_time[1] / 1000) if all_time[1] >= 100000 else "{:,.1f}".format(all_time[1] / 1000) }}<small>km</small></dd></div>
+    <div><dt>Time</dt><dd>{% if all_time[2] < 36000 %}{{ fmt.duration(all_time[2]) }}{% else %}{{ "{:,}".format((all_time[2] // 3600)|int) }}<small>h</small>{% endif %}</dd></div>
+    <div><dt>Since</dt><dd class="dd-small">{{ all_time[3].strftime("%b %Y") }}</dd></div>
+  </dl>
+  {% endif %}
+
+  {% if year_totals %}
+  <h2 class="card-title">{{ year }}</h2>
+  <div class="year-grid">
+    {% for sport, n, dist, moving in year_totals %}
+    <div class="year-card">
+      <div class="year-sport">{{ sport_names.get(sport, "Workout") }}</div>
+      {% if dist %}<div class="year-big">{{ ("{:,.1f}" if dist < 100000 else "{:,.0f}").format(dist / 1000) }}<small>km</small></div>{% endif %}
+      <div class="year-meta">{{ n }} {{ "activity" if n == 1 else "activities" }} · {{ fmt.duration(moving) }}</div>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <h2 class="card-title">Activities</h2>
+  {% if recent %}
+  <ul class="feed">
+    {% for a in recent %}
+    {% set t = local_time(a, tz) %}
+    <li>
+      <a href="/activities/{{ a.id }}" class="feed-item">
+        <span class="chip">{{ sport_names.get(a.sport, "Workout") }}</span>
+        <span class="feed-title">{{ a.title }}</span>
+        <span class="feed-meta">{{ t.strftime("%-d %b") }}{% if a.distance_m %} · {{ "%.2f"|format(a.distance_m / 1000) }} km{% endif %} · {{ fmt.duration(a.moving_s) }}</span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">{% if is_owner %}Nothing here yet. Public activities show up on your profile; everything else stays visible only to you (and later, your followers).{% else %}No public activities yet.{% endif %}</p>
+  {% endif %}
+{% else %}
+  <p class="muted profile-locked">{{ owner.display_name }} approves who can follow them. Their activities are visible to followers only.</p>
+{% endif %}
+{% endblock %}

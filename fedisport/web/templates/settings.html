@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% block title %}Settings · Fedisport{% endblock %}
+{% block content %}
+<h1 class="page-title">Settings</h1>
+
+<section class="card settings-section" id="profile">
+  <h2 class="section-title">Profile</h2>
+  {% if saved == "profile" %}<p class="saved" role="status">Saved</p>{% endif %}
+  <form method="post" action="/settings/profile" class="form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Display name
+      <input name="display_name" value="{{ user.display_name }}" maxlength="80" required>
+    </label>
+    <label>About you
+      <textarea name="summary" rows="3" maxlength="500" placeholder="Trail runner, slow but stubborn">{{ user.summary or "" }}</textarea>
+    </label>
+    <fieldset class="choice">
+      <legend>Who can see your profile</legend>
+      {% for key, (title, text) in modes.items() %}
+      <label class="choice-row">
+        <input type="radio" name="profile_mode" value="{{ key }}"{% if user.profile_mode == key %} checked{% endif %}>
+        <span><strong>{{ title }}</strong><small>{{ text }}</small></span>
+      </label>
+      {% endfor %}
+    </fieldset>
+    <label>Time zone
+      <select name="timezone">
+        {% for tz in timezones %}<option{% if tz == user.timezone %} selected{% endif %}>{{ tz }}</option>{% endfor %}
+      </select>
+      <small>Used for files without their own time zone (GPX, TCX) and for "Morning run" titles.</small>
+    </label>
+    <button class="btn" type="submit">Save profile</button>
+  </form>
+</section>
+
+<section class="card settings-section" id="privacy">
+  <h2 class="section-title">Route privacy</h2>
+  {% if saved in ("privacy", "zones") %}<p class="saved" role="status">Saved · all your routes were updated</p>{% endif %}
+  <form method="post" action="/settings/privacy" class="form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <fieldset class="choice">
+      <legend>Hide the start and end of every activity</legend>
+      {% for m in trim_choices %}
+      <label class="choice-row">
+        <input type="radio" name="privacy_trim_m" value="{{ m }}"{% if user.privacy_trim_m == m %} checked{% endif %}>
+        <span>{% if m == 0 %}Don't hide{% else %}First and last {{ m }} m{% endif %}</span>
+      </label>
+      {% endfor %}
+    </fieldset>
+    <button class="btn btn-quiet" type="submit">Save</button>
+  </form>
+
+  <h3 class="sub-title">Private areas</h3>
+  <p class="hint">Routes are cut where they enter one of these areas, plus a little extra so the edge doesn't give the centre away. This applies to everything you've already uploaded too.</p>
+  {% if zones %}
+  <ul class="zone-list">
+    {% for z in zones %}
+    <li>
+      <span class="zone-dot" aria-hidden="true"></span>
+      <span class="zone-name">{{ z.label }}</span>
+      <span class="zone-meta">{{ z.radius_m|int }} m radius</span>
+      <form method="post" action="/settings/zones/{{ z.id }}/delete" class="inline">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="linkish danger" type="submit">Remove</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">No private areas yet.</p>
+  {% endif %}
+
+  {% for s in suggestions %}
+  {% include "_zone_suggestion.html" %}
+  {% endfor %}
+  {% if not suggestions and not zones %}
+  <p class="hint">Upload a few activities and Fedisport will suggest places you often start from, or use "Hide this start" on any activity.</p>
+  {% endif %}
+</section>
+
+<section class="card settings-section" id="appearance">
+  <h2 class="section-title">Appearance</h2>
+  <p class="hint">Use the switch next to your name at the top: <strong>auto</strong> follows your device, or pick light or dark.</p>
+</section>
+{% endblock %}

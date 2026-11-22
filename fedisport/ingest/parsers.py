@@ -124,6 +124,7 @@ def parse_fit(data: bytes) -> ParsedActivity:
     samples: list[Sample] = []
     sport = sub_sport = None
     device: DeviceTotals | None = None
+    utc_offset_min: int | None = None
     with fitdecode.FitReader(io.BytesIO(data), check_crc=fitdecode.CrcCheck.WARN) as fit:
         for frame in fit:
             if frame.frame_type != fitdecode.FIT_FRAME_DATA:
@@ -139,6 +140,15 @@ def parse_fit(data: bytes) -> ParsedActivity:
                     ascent_m=_num(frame.get_value("total_ascent", fallback=None)),
                     descent_m=_num(frame.get_value("total_descent", fallback=None)),
                 )
+            elif frame.name == "activity":
+                # local_timestamp is wall-clock time (fitdecode labels it UTC); the
+                # difference to timestamp is the watch's timezone offset at the time
+                ts = frame.get_value("timestamp", fallback=None)
+                local = frame.get_value("local_timestamp", fallback=None)
+                if isinstance(ts, datetime) and isinstance(local, datetime):
+                    delta = (local.replace(tzinfo=None) - ts.replace(tzinfo=None)).total_seconds()
+                    if abs(delta) <= 14 * 3600:
+                        utc_offset_min = round(delta / 900) * 15  # zones are 15-min multiples
             elif frame.name == "record":
                 ts = frame.get_value("timestamp", fallback=None)
                 if not isinstance(ts, datetime):
@@ -167,6 +177,8 @@ def parse_fit(data: bytes) -> ParsedActivity:
         source_format="fit",
         indoor=str(sub_sport) in INDOOR_SUB_SPORTS or not any(s.has_position for s in samples),
         device=device,
+        sub_sport=str(sub_sport) if sub_sport else None,
+        utc_offset_min=utc_offset_min,
     )
 
 

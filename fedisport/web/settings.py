@@ -1,0 +1,193 @@
+"""Settings (profile, privacy, appearance) and the theme switch."""
+
+from typing import Annotated
+
+from fastapi import APIRouter, Form, HTTPException, Request, Response
+from fastapi.responses import HTMLResponse, RedirectResponse
+from sqlalchemy import delete, func, select
+
+from fedisport.auth import oidc
+from fedisport.db.models import Activity, User
+from fedisport.db.models import PrivacyZone as ZoneRow
+from fedisport.domain import privacy
+from fedisport.domain.localtime import all_timezones, valid_timezone
+from fedisport.web.common import DB, THEME_COOKIE, THEMES, render, safe_back
+
+router = APIRouter()
+
+RECOMPUTE_INLINE_LIMIT = 200  # above this, re-trimming routes goes to the worker
+
+PROFILE_MODES = {
+    "open": ("Open", "Anyone can follow you and see your public activities."),
+    "approval": ("Approve followers", "You decide who follows you. Others see only your name."),
+    "private": ("Private", "Only you. Your profile doesn't exist for anyone else."),
+}
+
+
+async def _apply_privacy(db, user_id: int) -> None:
+    n = await db.scalar(
+        select(func.count(Activity.id)).where(
+            Activity.user_id == user_id, Activity.route.is_not(None)
+        )
+    )
+    if (n or 0) <= RECOMPUTE_INLINE_LIMIT:
+        await privacy.recompute_public_routes(db, user_id)
+        await db.commit()
+    else:
+        await db.commit()
+        from fedisport.jobs import enqueue_recompute
+
+        await enqueue_recompute(user_id)
+
+
+# --- theme ---------------------------------------------------------------------------
+
+
+@router.post("/prefs/theme")
+async def set_theme(
+    request: Request, db: DB, csrf: Annotated[str, Form()], theme: Annotated[str, Form()]
+):
+    oidc.check_csrf(request, csrf)
+    if theme not in THEMES:
+        raise HTTPException(400)
+    user = await oidc.current_user(request, db)
+    if user:
+        user.theme = theme
+        await db.commit()
+    resp: Response
+    if request.headers.get("x-fedisport-js"):
+        resp = Response(status_code=204)  # theme.js already switched the page
+    else:
+        resp = RedirectResponse(safe_back(request), status_code=303)
+    if user is None:  # visitors keep their choice in a cookie
+        resp.set_cookie(THEME_COOKIE, theme, max_age=365 * 24 * 3600, samesite="lax")
+    return resp
+
+
+# --- settings page -------------------------------------------------------------------
+
+
+@router.get("/settings", response_class=HTMLResponse)
+async def settings_page(request: Request, db: DB, uid: int = oidc.RequireUser):
+    user = await db.get(User, uid)
+    zones = (
+        await db.execute(
+            select(
+                ZoneRow.id,
+                ZoneRow.label,
+                ZoneRow.radius_m,
+            )
+            .where(ZoneRow.user_id == uid)
+            .order_by(ZoneRow.id)
+        )
+    ).all()
+    return render(
+        request,
+        "settings.html",
+        {
+            "zones": zones,
+            "suggestions": await privacy.suggest_zones(db, uid),
+            "modes": PROFILE_MODES,
+            "timezones": all_timezones(),
+            "trim_choices": privacy.TRIM_CHOICES,
+            "radius_choices": privacy.RADIUS_CHOICES,
+            "saved": request.query_params.get("saved"),
+        },
+        user,
+    )
+
+
+@router.post("/settings/profile")
+async def save_profile(
+    request: Request,
+    db: DB,
+    csrf: Annotated[str, Form()],
+    display_name: Annotated[str, Form()],
+    profile_mode: Annotated[str, Form()],
+    timezone: Annotated[str, Form()],
+    summary: Annotated[str, Form()] = "",
+    uid: int = oidc.RequireUser,
+):
+    oidc.check_csrf(request, csrf)
+    if profile_mode not in PROFILE_MODES or not valid_timezone(timezone):
+        raise HTTPException(400)
+    user = await db.get(User, uid)
+    user.display_name = display_name.strip()[:80] or user.username
+    user.summary = summary.strip()[:500] or None
+    user.profile_mode = profile_mode
+    user.timezone = timezone
+    await db.commit()
+    return RedirectResponse("/settings?saved=profile#profile", status_code=303)
+
+
+@router.post("/settings/privacy")
+async def save_privacy(
+    request: Request,
+    db: DB,
+    csrf: Annotated[str, Form()],
+    privacy_trim_m: Annotated[int, Form()],
+    uid: int = oidc.RequireUser,
+):
+    oidc.check_csrf(request, csrf)
+    if privacy_trim_m not in privacy.TRIM_CHOICES:
+        raise HTTPException(400)
+    user = await db.get(User, uid)
+    user.privacy_trim_m = privacy_trim_m
+    await _apply_privacy(db, uid)
+    return RedirectResponse("/settings?saved=privacy#privacy", status_code=303)
+
+
+@router.post("/settings/zones")
+async def add_zone(
+    request: Request,
+    db: DB,
+    csrf: Annotated[str, Form()],
+    radius_m: Annotated[int, Form()],
+    label: Annotated[str, Form()] = "",
+    lat: Annotated[float | None, Form()] = None,
+    lon: Annotated[float | None, Form()] = None,
+    activity_id: Annotated[int | None, Form()] = None,
+    uid: int = oidc.RequireUser,
+):
+    """Either a suggested point (lat/lon), or "hide where this activity started"."""
+    oidc.check_csrf(request, csrf)
+    if activity_id is not None:
+        row = (
+            await db.execute(
+                select(
+                    func.ST_Y(func.ST_StartPoint(Activity.route)),
+                    func.ST_X(func.ST_StartPoint(Activity.route)),
+                ).where(
+                    Activity.id == activity_id,
+                    Activity.user_id == uid,
+                    Activity.route.is_not(None),
+                )
+            )
+        ).one_or_none()
+        if row is None:
+            raise HTTPException(404)
+        lat, lon = row
+    if lat is None or lon is None:
+        raise HTTPException(400)
+    try:
+        await privacy.add_zone(db, uid, lat, lon, radius_m, label)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    await _apply_privacy(db, uid)
+    if activity_id is not None:
+        return RedirectResponse(f"/activities/{activity_id}", status_code=303)
+    return RedirectResponse("/settings?saved=zones#privacy", status_code=303)
+
+
+@router.post("/settings/zones/{zone_id}/delete")
+async def delete_zone(
+    request: Request,
+    db: DB,
+    zone_id: int,
+    csrf: Annotated[str, Form()],
+    uid: int = oidc.RequireUser,
+):
+    oidc.check_csrf(request, csrf)
+    await db.execute(delete(ZoneRow).where(ZoneRow.id == zone_id, ZoneRow.user_id == uid))
+    await _apply_privacy(db, uid)
+    return RedirectResponse("/settings?saved=zones#privacy", status_code=303)

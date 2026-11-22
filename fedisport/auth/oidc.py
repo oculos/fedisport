@@ -18,6 +18,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from fedisport.config import get_settings
 from fedisport.crypto import generate_actor_keypair
 from fedisport.db.models import Invite, User
+from fedisport.domain.localtime import valid_timezone
+from fedisport.domain.privacy import TRIM_CHOICES
 
 oauth = OAuth()
 
@@ -101,7 +103,13 @@ class OnboardingError(ValueError):
 
 
 async def complete_onboarding(
-    db: AsyncSession, identity: dict, invite_code: str, username: str, display_name: str
+    db: AsyncSession,
+    identity: dict,
+    invite_code: str,
+    username: str,
+    display_name: str,
+    privacy_trim_m: float = 500.0,
+    tz: str = "UTC",
 ) -> User:
     username = username.strip().lower()
     if not USERNAME_RE.match(username) or username in RESERVED:
@@ -127,6 +135,8 @@ async def complete_onboarding(
         public_key_pem=keys.public_pem,
         encrypted_private_key=keys.encrypted_private,
         is_admin=first_user,  # the person who sets up the instance
+        privacy_trim_m=privacy_trim_m if privacy_trim_m in TRIM_CHOICES else 500.0,
+        timezone=tz if valid_timezone(tz) else "UTC",
     )
     db.add(user)
     await db.flush()

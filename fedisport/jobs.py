@@ -15,6 +15,7 @@ from fedisport.config import get_settings
 from fedisport.db import get_sessionmaker, libpq_url
 from fedisport.db.models import SourceFile
 from fedisport.domain.ingest import process_source_file
+from fedisport.domain.privacy import recompute_public_routes
 
 log = logging.getLogger(__name__)
 
@@ -57,3 +58,18 @@ async def requeue_pending_uploads(timestamp: int) -> None:
         ).all()
     for source_file_id in ids:
         await enqueue_upload(source_file_id)
+
+
+@app.task(name="privacy.recompute_routes", queue="maintenance")
+async def recompute_routes(user_id: int) -> None:
+    """After zones or the endpoint trim change: re-derive every public route."""
+    async with get_sessionmaker()() as db, db.begin():
+        n = await recompute_public_routes(db, user_id)
+    log.info("recomputed %s public routes for user %s", n, user_id)
+
+
+async def enqueue_recompute(user_id: int) -> None:
+    with contextlib.suppress(procrastinate.exceptions.AlreadyEnqueued):
+        await recompute_routes.configure(queueing_lock=f"recompute-{user_id}").defer_async(
+            user_id=user_id
+        )

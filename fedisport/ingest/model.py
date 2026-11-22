@@ -40,6 +40,8 @@ class ParsedActivity:
     name: str | None = None
     indoor: bool = False  # treadmill, trainer, pool: no route to show
     device: DeviceTotals | None = None
+    sub_sport: str | None = None  # device's own label, e.g. "treadmill"
+    utc_offset_min: int | None = None  # local time offset the watch recorded (FIT only)
 
 
 class ParseError(ValueError):

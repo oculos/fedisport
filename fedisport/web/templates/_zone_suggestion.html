@@ -1,0 +1,16 @@
+<form method="post" action="/settings/zones" class="suggestion">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="lat" value="{{ '%.6f'|format(s.lat) }}">
+  <input type="hidden" name="lon" value="{{ '%.6f'|format(s.lon) }}">
+  <div class="suggestion-text">
+    <strong>{{ s.count }} of your routes start or end in the same place</strong>
+    <span>Often that's home. Make it a private area?</span>
+  </div>
+  <div class="suggestion-actions">
+    <input name="label" value="Home" maxlength="40" aria-label="Name">
+    <select name="radius_m" aria-label="Radius">
+      <option value="200">200 m</option><option value="400" selected>400 m</option><option value="800">800 m</option>
+    </select>
+    <button class="btn" type="submit">Hide this area</button>
+  </div>
+</form>

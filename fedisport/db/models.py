@@ -48,6 +48,8 @@ class User(Base):
     __table_args__ = (
         UniqueConstraint("oidc_issuer", "oidc_subject", name="users_oidc_identity"),
         _check("profile_mode", PROFILE_MODES),
+        _check("theme", ("auto", "light", "dark")),
+        CheckConstraint("privacy_trim_m BETWEEN 0 AND 2000", name="privacy_trim_range"),
         CheckConstraint("username ~ '^[a-z0-9_]{1,30}$'", name="username_format"),
     )
 
@@ -60,6 +62,10 @@ class User(Base):
     summary: Mapped[str | None] = mapped_column(Text)
     profile_mode: Mapped[str] = mapped_column(Text, default="approval")
     is_admin: Mapped[bool] = mapped_column(default=False)
+    theme: Mapped[str] = mapped_column(Text, default="auto", server_default="auto")
+    timezone: Mapped[str] = mapped_column(Text, default="UTC", server_default="UTC")
+    # "hide the first and last N metres of every activity", on top of privacy zones
+    privacy_trim_m: Mapped[float] = mapped_column(Float, default=0.0, server_default="0")
     public_key_pem: Mapped[str] = mapped_column(Text)
     encrypted_private_key: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -134,6 +140,7 @@ class Activity(Base):
     elapsed_s: Mapped[float] = mapped_column(Float)
     moving_s: Mapped[float] = mapped_column(Float)
     timer_s: Mapped[float | None] = mapped_column(Float)
+    utc_offset_min: Mapped[int | None] = mapped_column(SmallInteger)  # NULL: use user's timezone
     distance_m: Mapped[float | None] = mapped_column(Float)  # NULL for strength, yoga…
     elevation_gain_m: Mapped[float | None] = mapped_column(Float)
     elevation_loss_m: Mapped[float | None] = mapped_column(Float)

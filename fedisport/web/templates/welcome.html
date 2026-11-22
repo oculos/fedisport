@@ -10,6 +10,7 @@
 
   <form method="post" action="/welcome" class="form card">
     <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="timezone" value="UTC" data-autotz>
     <label>Invite code
       <input name="invite" required autocomplete="off" spellcheck="false" placeholder="3f9a1c-77b2e0-0c4d91">
     </label>
@@ -21,6 +22,20 @@
     <label>Display name
       <input name="display_name" value="{{ pending.name }}" maxlength="80">
     </label>
+
+    <fieldset class="choice">
+      <legend>Where your activities start and end</legend>
+      <p class="hint">Most runs and rides begin at home. Fedisport can hide the first and last part of
+        every route, so nobody can tell where you live. You can add exact private areas later.</p>
+      {% for m in trim_choices %}
+      <label class="choice-row">
+        <input type="radio" name="privacy_trim_m" value="{{ m }}"{% if m == trim_m %} checked{% endif %}>
+        <span>{% if m == 0 %}Show the full route{% else %}Hide the first and last {{ m }} m{% endif %}
+          {% if m == 500 %}<em class="rec">Recommended</em>{% endif %}</span>
+      </label>
+      {% endfor %}
+    </fieldset>
+
     <button class="btn" type="submit">Create my profile</button>
   </form>
 </section>

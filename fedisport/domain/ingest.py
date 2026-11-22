@@ -7,27 +7,17 @@ anything still pending, so a crash between the two never loses an upload.
 
 from dataclasses import dataclass
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fedisport import storage
 from fedisport.config import get_settings
-from fedisport.db.models import Activity, Gear, SourceFile
-from fedisport.db.models import PrivacyZone as ZoneRow
+from fedisport.db.models import Activity, Gear, SourceFile, User
+from fedisport.domain.localtime import default_title, local_start
+from fedisport.domain.privacy import linestring, public_route, user_zones
 from fedisport.ingest.metrics import cumulative_distance, downsample, summarize
 from fedisport.ingest.model import ParseError, Sample
 from fedisport.ingest.parsers import parse
-from fedisport.ingest.privacy import PrivacyZone, trim
-
-SPORT_TITLES = {
-    "run": "Run",
-    "ride": "Ride",
-    "swim": "Swim",
-    "walk": "Walk",
-    "hike": "Hike",
-    "ski": "Ski",
-    "other": "Workout",
-}
 
 
 class UploadRejected(ValueError):
@@ -67,13 +57,6 @@ async def accept_upload(db: AsyncSession, user_id: int, filename: str, data: byt
     return UploadResult(row, duplicate=False)
 
 
-def _linestring(samples: list[Sample]) -> str | None:
-    pts = [s for s in samples if s.has_position]
-    if len(pts) < 2:
-        return None
-    return "SRID=4326;LINESTRING(" + ",".join(f"{s.lon:.7f} {s.lat:.7f}" for s in pts) + ")"
-
-
 def _streams(samples: list[Sample]) -> dict:
     """Chart data without positions: time, distance, elevation, HR, cadence, power."""
     thin = downsample(samples, step_m=10)
@@ -101,31 +84,24 @@ async def process_source_file(db: AsyncSession, source_file_id: int) -> Activity
         return None
 
     s = summarize(parsed.samples, device=parsed.device)
-    zones = [
-        PrivacyZone(lat=z.lat, lon=z.lon, radius_m=z.radius_m, extra_trim_m=z.extra_trim_m)
-        for z in (
-            await db.execute(
-                select(
-                    ZoneRow.radius_m,
-                    ZoneRow.extra_trim_m,
-                    func.ST_Y(ZoneRow.center).label("lat"),
-                    func.ST_X(ZoneRow.center).label("lon"),
-                ).where(ZoneRow.user_id == sf.user_id)
-            )
-        ).all()
-    ]
-    route = None if parsed.indoor else _linestring(parsed.samples)
+    user = await db.get(User, sf.user_id)
+    zones = await user_zones(db, sf.user_id)
+    route = None if parsed.indoor else linestring(parsed.samples)
+    local = local_start(s.start_time, parsed.utc_offset_min, user.timezone if user else "UTC")
     activity = Activity(
         user_id=sf.user_id,
         source="file",
         source_file_id=sf.id,
         sport=parsed.sport,
         indoor=parsed.indoor,
-        title=parsed.name or f"{SPORT_TITLES.get(parsed.sport, 'Workout')}",
+        title=(parsed.name or default_title(parsed.sport, local, parsed.indoor, parsed.sub_sport))[
+            :120
+        ],
         start_time=s.start_time,
         elapsed_s=s.elapsed_s,
         moving_s=s.moving_s,
         timer_s=s.timer_s,
+        utc_offset_min=parsed.utc_offset_min,
         distance_m=s.distance_m,
         elevation_gain_m=s.elevation_gain_m,
         elevation_loss_m=s.elevation_loss_m,
@@ -134,7 +110,9 @@ async def process_source_file(db: AsyncSession, source_file_id: int) -> Activity
         avg_power=s.avg_power,
         totals_source=s.source,
         route=route,
-        route_public=None if route is None else _linestring(trim(parsed.samples, zones)),
+        route_public=None
+        if route is None
+        else public_route(parsed.samples, zones, user.privacy_trim_m if user else 0.0),
         streams=_streams(parsed.samples),
         splits=[
             {"i": x.index, "m": round(x.distance_m, 1), "s": round(x.elapsed_s, 1)}
@@ -157,3 +135,39 @@ async def process_source_file(db: AsyncSession, source_file_id: int) -> Activity
     sf.status, sf.error = "parsed", None
     await db.flush()
     return activity
+
+
+GENERIC_TITLES = {"Run", "Ride", "Swim", "Walk", "Hike", "Ski", "Workout"}
+
+
+async def reprocess_activity(db: AsyncSession, activity: Activity) -> bool:
+    """Re-derive an activity from its stored original after parser improvements.
+    Keeps the id, visibility, gear and any title the user chose."""
+    if activity.source_file_id is None:
+        return False
+    sf = await db.get(SourceFile, activity.source_file_id)
+    parsed = parse(sf.filename, storage.get(sf.storage_key))
+    s = summarize(parsed.samples, device=parsed.device)
+    user = await db.get(User, activity.user_id)
+    zones = await user_zones(db, activity.user_id)
+    route = None if parsed.indoor else linestring(parsed.samples)
+    local = local_start(s.start_time, parsed.utc_offset_min, user.timezone)
+    if activity.title in GENERIC_TITLES:
+        activity.title = (
+            parsed.name or default_title(parsed.sport, local, parsed.indoor, parsed.sub_sport)
+        )[:120]
+    activity.sport, activity.indoor = parsed.sport, parsed.indoor
+    activity.start_time, activity.utc_offset_min = s.start_time, parsed.utc_offset_min
+    activity.elapsed_s, activity.moving_s, activity.timer_s = s.elapsed_s, s.moving_s, s.timer_s
+    activity.distance_m, activity.totals_source = s.distance_m, s.source
+    activity.elevation_gain_m, activity.elevation_loss_m = s.elevation_gain_m, s.elevation_loss_m
+    activity.avg_hr, activity.max_hr, activity.avg_power = s.avg_hr, s.max_hr, s.avg_power
+    activity.route = route
+    activity.route_public = (
+        None if route is None else public_route(parsed.samples, zones, user.privacy_trim_m)
+    )
+    activity.streams = _streams(parsed.samples)
+    activity.splits = [
+        {"i": x.index, "m": round(x.distance_m, 1), "s": round(x.elapsed_s, 1)} for x in s.splits
+    ]
+    return True

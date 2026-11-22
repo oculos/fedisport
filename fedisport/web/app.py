@@ -1,52 +1,36 @@
 import json
 import logging
-from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from fastapi.templating import Jinja2Templates
 from sqlalchemy import extract, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.middleware.sessions import SessionMiddleware
 
 from fedisport.auth import oidc
 from fedisport.config import get_settings
-from fedisport.db import get_sessionmaker
 from fedisport.db.models import Activity, SourceFile, User
 from fedisport.devdata import sample_run
-from fedisport.domain import format as fmt
+from fedisport.domain import privacy
 from fedisport.domain.ingest import UploadRejected, accept_upload
+from fedisport.domain.localtime import local_start
 from fedisport.ingest.metrics import downsample, summarize
 from fedisport.ingest.privacy import PrivacyZone, trim
-from fedisport.web.views import SPORT_NAMES, activity_view
+from fedisport.web import profile
+from fedisport.web import settings as settings_routes
+from fedisport.web.common import DB, HERE, render
+from fedisport.web.views import activity_view
 
 log = logging.getLogger(__name__)
-HERE = Path(__file__).parent
-templates = Jinja2Templates(directory=HERE / "templates")
-templates.env.globals.update(fmt=fmt, sport_names=SPORT_NAMES)
 
 CSP = (
     "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
     "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
 )
-
-
-async def get_db() -> AsyncIterator[AsyncSession]:
-    async with get_sessionmaker()() as session:
-        yield session
-
-
-DB = Annotated[AsyncSession, Depends(get_db)]
-
-
-def render(request: Request, name: str, ctx: dict, user: User | None = None, status: int = 200):
-    ctx = {"user": user, "csrf": oidc.csrf_token(request), **ctx}
-    return templates.TemplateResponse(request, name, ctx, status_code=status)
 
 
 @asynccontextmanager
@@ -77,6 +61,8 @@ def create_app(with_queue: bool = True) -> FastAPI:
         https_only=settings.public_url.startswith("https://"),
     )
     oidc.configure_oauth()
+    app.include_router(settings_routes.router)
+    app.include_router(profile.router)
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
@@ -134,7 +120,15 @@ def create_app(with_queue: bool = True) -> FastAPI:
         pending = request.session.get("pending")
         if not pending:
             return RedirectResponse("/", status_code=303)
-        return render(request, "welcome.html", {"pending": pending, "error": None})
+        return render(request, "welcome.html", _welcome_ctx(pending, None))
+
+    def _welcome_ctx(pending: dict, error: str | None, trim_m: int = 500) -> dict:
+        return {
+            "pending": pending,
+            "error": error,
+            "trim_choices": privacy.TRIM_CHOICES,
+            "trim_m": trim_m,
+        }
 
     @app.post("/welcome", response_class=HTMLResponse)
     async def welcome_submit(
@@ -144,18 +138,23 @@ def create_app(with_queue: bool = True) -> FastAPI:
         invite: Annotated[str, Form()],
         username: Annotated[str, Form()],
         display_name: Annotated[str, Form()] = "",
+        privacy_trim_m: Annotated[int, Form()] = 500,
+        timezone: Annotated[str, Form()] = "UTC",
     ):
         oidc.check_csrf(request, csrf)
         pending = request.session.get("pending")
         if not pending:
             return RedirectResponse("/", status_code=303)
         try:
-            user = await oidc.complete_onboarding(db, pending, invite, username, display_name)
+            user = await oidc.complete_onboarding(
+                db, pending, invite, username, display_name, privacy_trim_m, timezone
+            )
             await db.commit()
         except oidc.OnboardingError as exc:
             await db.rollback()
             form = {**pending, "suggested": username, "name": display_name}
-            return render(request, "welcome.html", {"pending": form, "error": str(exc)}, status=400)
+            ctx = _welcome_ctx(form, str(exc), privacy_trim_m)
+            return render(request, "welcome.html", ctx, status=400)
         request.session.pop("pending", None)
         request.session["uid"] = user.id
         return RedirectResponse("/", status_code=303)
@@ -213,7 +212,13 @@ def create_app(with_queue: bool = True) -> FastAPI:
         return render(
             request,
             "dashboard.html",
-            {"year": year, "totals": totals, "recent": recent, **await _uploads(db, user.id)},
+            {
+                "year": year,
+                "totals": totals,
+                "recent": recent,
+                "suggestions": await privacy.suggest_zones(db, user.id),
+                **await _uploads(db, user.id),
+            },
             user,
         )
 
@@ -283,15 +288,18 @@ def create_app(with_queue: bool = True) -> FastAPI:
         if row is None:
             raise HTTPException(404)
         a, owner, geojson, n_full, n_public = row
+        is_owner = viewer is not None and viewer.id == owner.id
         # Followers-only visibility needs follows (M2); until then only the owner sees it.
-        if a.visibility != "public" and (viewer is None or viewer.id != owner.id):
+        if a.visibility != "public" and not is_owner:
             raise HTTPException(404)
         points = [(lat, lon) for lon, lat in json.loads(geojson)["coordinates"]] if geojson else []
         streams = a.streams or {}
         view = activity_view(
             title=a.title,
             sport=a.sport,
-            start_time=a.start_time,
+            start_time=local_start(
+                a.start_time, a.utc_offset_min, viewer.timezone if viewer else owner.timezone
+            ),
             athlete_name=owner.display_name,
             handle=f"@{owner.username}@{settings.domain}",
             distance_m=a.distance_m,
@@ -310,11 +318,22 @@ def create_app(with_queue: bool = True) -> FastAPI:
                 "trimmed"
                 if n_full and (n_public or 0) < n_full
                 else "exposed"
-                if n_full and viewer is not None and viewer.id == owner.id
+                if n_full and is_owner
                 else None
             ),
         )
-        return render(request, "activity.html", {"a": view}, viewer)
+        return render(
+            request,
+            "activity.html",
+            {
+                "a": view,
+                "activity_id": a.id,
+                "is_owner": is_owner,
+                "profile_url": f"/@{owner.username}",
+                "radius_choices": privacy.RADIUS_CHOICES,
+            },
+            viewer,
+        )
 
     @app.get("/preview/activity", response_class=HTMLResponse)
     async def preview_activity(request: Request):

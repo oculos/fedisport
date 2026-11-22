@@ -1,0 +1,66 @@
+"""Shared web plumbing: templates, DB session dependency, rendering with theme + CSRF."""
+
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Annotated
+from urllib.parse import urlsplit
+
+from fastapi import Depends, Request
+from fastapi.templating import Jinja2Templates
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from fedisport.auth import oidc
+from fedisport.db import get_sessionmaker
+from fedisport.db.models import User
+from fedisport.domain import format as fmt
+from fedisport.domain.localtime import local_start
+from fedisport.web.views import SPORT_NAMES
+
+HERE = Path(__file__).parent
+templates = Jinja2Templates(directory=HERE / "templates")
+
+THEMES = ("auto", "light", "dark")
+THEME_COOKIE = "fedisport_theme"
+
+
+def local_time(activity, user_tz: str):
+    return local_start(activity.start_time, activity.utc_offset_min, user_tz)
+
+
+templates.env.globals.update(fmt=fmt, sport_names=SPORT_NAMES, local_time=local_time)
+
+
+async def get_db() -> AsyncIterator[AsyncSession]:
+    async with get_sessionmaker()() as session:
+        yield session
+
+
+DB = Annotated[AsyncSession, Depends(get_db)]
+
+
+def theme_for(request: Request, user: User | None) -> str:
+    if user is not None:
+        return user.theme
+    t = request.cookies.get(THEME_COOKIE, "auto")
+    return t if t in THEMES else "auto"
+
+
+def render(request: Request, name: str, ctx: dict, user: User | None = None, status: int = 200):
+    ctx = {
+        "user": user,
+        "csrf": oidc.csrf_token(request),
+        "theme": theme_for(request, user),
+        "path": request.url.path,
+        **ctx,
+    }
+    return templates.TemplateResponse(request, name, ctx, status_code=status)
+
+
+def safe_back(request: Request, fallback: str = "/") -> str:
+    """Where to send a no-JS form post back to: same-origin paths only."""
+    ref = request.headers.get("referer", "")
+    parts = urlsplit(ref)
+    if parts.netloc and parts.netloc != request.url.netloc:
+        return fallback
+    path = parts.path or fallback
+    return path if path.startswith("/") and not path.startswith("//") else fallback
