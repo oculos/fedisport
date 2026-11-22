@@ -1,28 +1,44 @@
 <div id="imports"{% if busy %} hx-get="/import/status" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
   {% for it in items %}
   {% set i, p = it.imp, it.p %}
-  <article class="card import-card import-{{ i.status }}">
+  <article class="card import-card import-{{ p.phase }}">
     <header class="import-head">
       <strong>{{ i.filename }}</strong>
       <span class="import-state">
-        {% if i.status == "pending" %}Waiting to start…
-        {% elif i.status == "running" %}Reading the archive…
-        {% elif i.status == "failed" %}Couldn't import
-        {% elif p.pending %}Processing {{ p.pending }} file{{ "s" if p.pending != 1 }}…
-        {% else %}Done{% endif %}
+        {% if p.phase == "waiting" %}Waiting for a free worker…
+        {% elif p.phase == "unpacking" %}Unpacking the archive
+        {% elif p.phase == "processing" %}Importing your activities
+        {% elif p.phase == "failed" %}Couldn't import
+        {% elif p.phase == "cancelled" %}Cancelled
+        {% else %}Done{% if p.took_s %} in {{ fmt.roughly(p.took_s)|replace("about ", "") }}{% endif %}{% endif %}
       </span>
     </header>
-    {% if i.status == "failed" %}
+
+    {% if p.phase == "failed" %}
       <p class="alert">{{ i.error }}</p>
-    {% elif i.status == "done" or p.parsed or p.pending %}
-      {% set total = p.parsed + p.pending %}
-      {% if total %}
-      <div class="gear-bar" role="img" aria-label="{{ p.parsed }} of {{ total }} files processed">
-        <svg viewBox="0 0 100 6" preserveAspectRatio="none"><rect class="track" width="100" height="6" rx="3" /><rect class="fill" width="{{ (p.parsed / total * 100)|round(1) }}" height="6" rx="3" /></svg>
+    {% elif p.phase == "unpacking" %}
+      {% set pct = (p.unpacked / p.rows_total * 100) if p.rows_total else 0 %}
+      <div class="gear-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ pct|round|int }}">
+        <svg viewBox="0 0 100 6" preserveAspectRatio="none"><rect class="track" width="100" height="6" rx="3" /><rect class="fill" width="{{ pct|round(1) }}" height="6" rx="3" /></svg>
       </div>
+      <p class="import-line">{{ "{:,}".format(p.unpacked) }} of {{ "{:,}".format(p.rows_total) }} activities read{% if p.eta_s is not none %} · {{ fmt.roughly(p.eta_s) }} left for this step{% endif %}</p>
+    {% elif p.phase in ("processing", "finished", "cancelled") %}
+      {% set pct = (p.processed / p.files_total * 100) if p.files_total else 100 %}
+      <div class="gear-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ pct|round|int }}">
+        <svg viewBox="0 0 100 6" preserveAspectRatio="none"><rect class="track" width="100" height="6" rx="3" /><rect class="fill" width="{{ pct|round(1) }}" height="6" rx="3" /></svg>
+      </div>
+      {% if p.phase == "processing" %}
+      <p class="import-line"><strong>{{ "{:,}".format(p.processed) }} of {{ "{:,}".format(p.files_total) }}</strong> files ·
+        <strong>{{ fmt.roughly(p.eta_s) }}</strong>{% if p.eta_s is not none %} left{% endif %}
+        {% if p.rate %}<span class="muted"> · {{ "%.1f"|format(p.rate * 60) }} per minute</span>{% endif %}</p>
+      <p class="hint">You can close this page; the import keeps going. Your own uploads still go first.</p>
+      <form method="post" action="/import/{{ i.id }}/cancel" class="import-cancel">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="linkish danger" type="submit">Cancel the rest</button>
+      </form>
       {% endif %}
       <dl class="import-stats">
-        <div><dt>From files</dt><dd>{{ p.parsed }}</dd></div>
+        <div><dt>From files</dt><dd>{{ "{:,}".format(p.parsed) }}</dd></div>
         <div><dt>Manual</dt><dd>{{ p.manual }}</dd></div>
         <div><dt>Already in your log</dt><dd>{{ p.skipped }}</dd></div>
         <div><dt>Gear added</dt><dd>{{ p.gear }}</dd></div>
@@ -34,7 +50,8 @@
         <ul>{% for e in p.errors %}<li>{{ e }}</li>{% endfor %}</ul>
       </details>
       {% endif %}
-      {% if i.status == "done" and not p.pending %}<p><a href="/">See your feed</a> · <a href="/gear">Check your gear</a></p>{% endif %}
+      {% if p.phase == "finished" %}<p><a href="/">See your feed</a> · <a href="/gear">Check your gear</a></p>{% endif %}
+      {% if p.phase == "cancelled" %}<p class="hint">Activities imported before you cancelled are kept; you can delete them one by one, or import again later: anything already in your log is skipped.</p>{% endif %}
     {% endif %}
   </article>
   {% endfor %}

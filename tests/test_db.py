@@ -890,3 +890,186 @@ def test_photos_follow_activity_visibility_and_show_in_feed(web):
     csrf2 = web.get("/gear").text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
     assert web.post(f"/photos/{pub_photo}/delete", data={"csrf": csrf2}).status_code == 404
     web.cookies.clear()
+
+
+# --- import scheduling: pump, cancel, progress -----------------------------------------
+
+
+async def _seed_import(n_files: int, status: str = "done"):
+    """Committed import with n pending source files (the jobs use their own sessions)."""
+    from datetime import UTC, datetime
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from fedisport import storage
+    from fedisport.config import get_settings
+    from fedisport.db.models import Import, SourceFile
+
+    engine = create_async_engine(get_settings().database_url)
+    async with async_sessionmaker(engine, expire_on_commit=False)() as s:
+        u = await make_user(s, f"pumper{datetime.now(UTC).timestamp():.0f}{n_files}")
+        imp = Import(
+            user_id=u.id,
+            filename="x.zip",
+            status=status,
+            started_at=datetime.now(UTC),
+            rows_total=n_files,
+            unpacked=n_files,
+        )
+        s.add(imp)
+        await s.flush()
+        for i in range(n_files):
+            key = f"{u.id}/held-{imp.id}-{i}"
+            storage.put(key, b"original")
+            s.add(
+                SourceFile(
+                    user_id=u.id,
+                    sha256=f"{imp.id:032d}{i:032d}",
+                    filename=f"{i}.fit",
+                    size_bytes=8,
+                    storage_key=key,
+                    import_id=imp.id,
+                )
+            )
+        await s.commit()
+        ids = (imp.id, u.id)
+    await engine.dispose()
+    return ids
+
+
+class RecordingTask:
+    """Stands in for task.configure(...): records deferrals instead of queueing them."""
+
+    def __init__(self, log: list, **opts):
+        self.log, self.opts = log, opts
+
+    async def defer_async(self, source_file_id):
+        self.log.append((source_file_id, self.opts.get("priority")))
+
+
+def test_imports_are_pumped_a_few_files_at_a_time_and_finish(web, monkeypatch):
+    import anyio
+    from sqlalchemy import update
+
+    from fedisport import jobs
+    from fedisport.db.models import Import, SourceFile
+
+    deferred = []
+    monkeypatch.setattr(
+        jobs.process_import_file, "configure", lambda **o: RecordingTask(deferred, **o)
+    )
+    import_id, _ = anyio.run(_seed_import, 20)
+
+    async def scenario():
+        from fedisport.db import get_sessionmaker
+
+        await jobs.pump_import(import_id)
+        first = list(deferred)
+        assert len(first) == jobs.IMPORT_IN_FLIGHT
+        assert all(prio == jobs.PRIORITY_IMPORT < jobs.PRIORITY_UPLOAD for _, prio in first)
+        async with get_sessionmaker()() as db:  # the worker finishes those 8
+            await db.execute(
+                update(SourceFile)
+                .where(SourceFile.id.in_([sid for sid, _ in first]))
+                .values(status="parsed")
+            )
+            await db.commit()
+        deferred.clear()
+        await jobs.pump_import(import_id)
+        assert len(deferred) == 8 and not set(deferred) & set(first)  # the next eight
+        async with get_sessionmaker()() as db:
+            await db.execute(
+                update(SourceFile).where(SourceFile.import_id == import_id).values(status="parsed")
+            )
+            await db.commit()
+        await jobs.pump_import(import_id)
+        async with get_sessionmaker()() as db:
+            imp = await db.get(Import, import_id)
+            assert imp.finished_at is not None  # nothing left: finished
+
+    anyio.run(scenario)
+
+
+def test_cancel_drops_the_rest_and_stops_the_pump(web, monkeypatch):
+    import anyio
+    from sqlalchemy import func, select
+
+    from fedisport import jobs, storage
+    from fedisport.db.models import Import, SourceFile
+
+    deferred = []
+    monkeypatch.setattr(
+        jobs.process_import_file, "configure", lambda **o: RecordingTask(deferred, **o)
+    )
+    import_id, uid = anyio.run(_seed_import, 5)
+    login_as(web, uid)
+    page = web.get("/import")
+    assert "Cancel the rest" in page.text
+    csrf = page.text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+    r = web.post(f"/import/{import_id}/cancel", data={"csrf": csrf})
+    assert r.status_code == 200 and "Cancelled" in r.text
+
+    async def check():
+        from fedisport.db import get_sessionmaker
+
+        async with get_sessionmaker()() as db:
+            imp = await db.get(Import, import_id)
+            assert imp.status == "cancelled"
+            skipped = await db.scalar(
+                select(func.count()).where(
+                    SourceFile.import_id == import_id, SourceFile.status == "skipped"
+                )
+            )
+            assert skipped == 5
+            key = await db.scalar(
+                select(SourceFile.storage_key).where(SourceFile.import_id == import_id).limit(1)
+            )
+        try:
+            storage.get(key)
+            raise AssertionError("held original should be deleted")
+        except FileNotFoundError:
+            pass
+        await jobs.pump_import(import_id)
+        assert deferred == []  # a cancelled import is never pumped again
+
+    anyio.run(check)
+    web.cookies.clear()
+
+
+def test_progress_estimates_time_left_and_the_feed_shows_a_banner(web):
+    import anyio
+
+    import_id, uid = anyio.run(_seed_import, 30)
+
+    async def finish_some():
+        from datetime import UTC, datetime, timedelta
+
+        from sqlalchemy import select
+
+        from fedisport.db import get_sessionmaker
+        from fedisport.db.models import Import, SourceFile
+        from fedisport.domain.strava_import import progress
+
+        async with get_sessionmaker()() as db:
+            files = (
+                await db.scalars(
+                    select(SourceFile)
+                    .where(SourceFile.import_id == import_id)
+                    .order_by(SourceFile.id)
+                )
+            ).all()
+            now = datetime.now(UTC)
+            for k, sf in enumerate(files[:10]):  # 10 done over the last 50 s → 0.2/s
+                sf.status, sf.processed_at = "parsed", now - timedelta(seconds=50 - 5 * k)
+            await db.commit()
+            p = await progress(db, await db.get(Import, import_id))
+        assert p["phase"] == "processing" and (p["processed"], p["pending"]) == (10, 20)
+        assert 0.15 < p["rate"] < 0.3 and 60 < p["eta_s"] < 140  # 20 left at ~0.2/s
+
+    anyio.run(finish_some)
+    login_as(web, uid)
+    home = web.get("/").text
+    assert "import-banner" in home and "10 of 30" in home and "min" in home
+    # the import's pending files belong to the banner, not the "Processing…" upload box
+    assert "Processing…" not in home and 'hx-get="/uploads/status"' not in home
+    web.cookies.clear()

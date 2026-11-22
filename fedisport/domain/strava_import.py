@@ -321,7 +321,7 @@ def _stash_photos(
     return keys
 
 
-async def run_import(db: AsyncSession, imp: Import) -> list[int]:
+async def run_import(db: AsyncSession, imp: Import, on_progress=None) -> list[int]:
     """Unpack the archive into source files (queued for the ingest worker) and manual
     activities. Returns the source file ids to enqueue."""
     totals = {"rows": 0, "files": 0, "manual": 0, "skipped": 0, "failed": 0, "gear": 0}
@@ -338,7 +338,9 @@ async def run_import(db: AsyncSession, imp: Import) -> list[int]:
         before = await db.scalar(select(func.count(Gear.id)).where(Gear.user_id == imp.user_id))
         lookup = await _ensure_gear(db, imp.user_id, archive)
         extra_gear: list[int] = []
-        for row in archive.rows:
+        for n, row in enumerate(archive.rows, start=1):
+            if on_progress and (n % 25 == 0 or n == len(archive.rows)):
+                await on_progress(n, len(archive.rows))
             gear_ids = await _gear_for(db, imp.user_id, row, lookup, extra_gear)
             meta = {
                 "source": "strava",
@@ -419,16 +421,56 @@ async def _manual_from_row(db: AsyncSession, imp: Import, row: Row, meta: dict) 
     return True
 
 
+RATE_WINDOW_S = 120
+
+
 async def progress(db: AsyncSession, imp: Import) -> dict:
-    """Live counts from the import's source files (the worker updates their status)."""
-    rows = (
-        await db.execute(
-            select(SourceFile.status, func.count())
-            .where(SourceFile.import_id == imp.id)
-            .group_by(SourceFile.status)
-        )
-    ).all()
-    by = dict(rows)
+    """Live state for the progress page: phase, counts, rate and time left.
+
+    The rate is measured over the last couple of minutes, so the estimate adapts as the
+    mix changes (photo-heavy activities are slower than plain ones)."""
+    now = datetime.now(UTC)
+    by = dict(
+        (
+            await db.execute(
+                select(SourceFile.status, func.count())
+                .where(SourceFile.import_id == imp.id)
+                .group_by(SourceFile.status)
+            )
+        ).all()
+    )
+    totals = imp.totals or {}
+    pending = by.get("pending", 0)
+    files_total = sum(by.values())
+    processed = files_total - pending
+
+    phase = {
+        "pending": "waiting",
+        "running": "unpacking",
+        "failed": "failed",
+        "cancelled": "cancelled",
+    }.get(imp.status, "processing" if pending else "finished")
+
+    rate = eta_s = None
+    if phase == "unpacking" and imp.started_at and imp.unpacked:
+        elapsed = (now - imp.started_at).total_seconds()
+        rate = imp.unpacked / elapsed if elapsed > 0 else None
+        if rate and imp.rows_total:
+            eta_s = (imp.rows_total - imp.unpacked) / rate
+    elif phase == "processing":
+        since = now - timedelta(seconds=RATE_WINDOW_S)
+        recent, first = (
+            await db.execute(
+                select(func.count(), func.min(SourceFile.processed_at)).where(
+                    SourceFile.import_id == imp.id, SourceFile.processed_at >= since
+                )
+            )
+        ).one()
+        if recent and first:
+            window = max(10.0, (now - first).total_seconds())
+            rate = recent / window
+            eta_s = pending / rate
+
     errors = (
         await db.scalars(
             select(SourceFile.filename + ": " + SourceFile.error)
@@ -436,14 +478,46 @@ async def progress(db: AsyncSession, imp: Import) -> dict:
             .limit(20)
         )
     ).all()
+    took_s = (
+        (imp.finished_at - imp.started_at).total_seconds()
+        if imp.finished_at and imp.started_at
+        else None
+    )
     return {
-        "pending": by.get("pending", 0),
+        "phase": phase,
+        "pending": pending,
+        "processed": processed,
+        "files_total": files_total,
+        "unpacked": imp.unpacked,
+        "rows_total": imp.rows_total,
+        "rate": rate,
+        "eta_s": eta_s,
+        "took_s": took_s,
         "parsed": by.get("parsed", 0),
-        "skipped": by.get("skipped", 0) + (imp.totals or {}).get("skipped", 0),
-        "failed": by.get("failed", 0) + (imp.totals or {}).get("failed", 0),
-        "manual": (imp.totals or {}).get("manual", 0),
-        "gear": (imp.totals or {}).get("gear", 0),
-        "rows": (imp.totals or {}).get("rows", 0),
-        "photos": (imp.totals or {}).get("photos", 0),
-        "errors": list(errors) + (imp.totals or {}).get("failures", []),
+        "skipped": by.get("skipped", 0) + totals.get("skipped", 0),
+        "failed": by.get("failed", 0) + totals.get("failed", 0),
+        "manual": totals.get("manual", 0),
+        "gear": totals.get("gear", 0),
+        "photos": totals.get("photos", 0),
+        "errors": list(errors) + totals.get("failures", []),
     }
+
+
+async def cancel_import(db: AsyncSession, imp: Import) -> int:
+    """Stop an import that is processing: files not yet processed are dropped (with any
+    photos held for them). Activities already created stay. Returns how many dropped."""
+    if imp.status != "done" or imp.finished_at is not None:
+        raise ArchiveError("Only an import that is still processing can be cancelled")
+    pending = (
+        await db.scalars(
+            select(SourceFile).where(SourceFile.import_id == imp.id, SourceFile.status == "pending")
+        )
+    ).all()
+    now = datetime.now(UTC)
+    for sf in pending:
+        storage.delete(sf.storage_key)
+        for held in (sf.import_meta or {}).get("photos") or []:
+            storage.delete(held["key"] if isinstance(held, dict) else held)
+        sf.status, sf.error, sf.processed_at = "skipped", "Import cancelled", now
+    imp.status, imp.finished_at = "cancelled", now
+    return len(pending)

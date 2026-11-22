@@ -26,6 +26,16 @@
 
 {% for msg in flash %}<p class="alert" role="status">{{ msg }}</p>{% endfor %}
 
+{% if importing %}
+{% set p = importing.p %}
+<a class="import-banner" href="/import">
+  <span class="import-banner-dot" aria-hidden="true"></span>
+  {% if p.phase == "processing" %}Importing from Strava: {{ "{:,}".format(p.processed) }} of {{ "{:,}".format(p.files_total) }} · {{ fmt.roughly(p.eta_s) }}{% if p.eta_s is not none %} left{% endif %}
+  {% else %}Importing from Strava: unpacking your archive…{% endif %}
+  <span class="import-banner-go">Details →</span>
+</a>
+{% endif %}
+
 {% if totals %}
 <section class="year-strip" aria-label="{{ year }} so far">
   <span class="year-strip-label">{{ year }}</span>

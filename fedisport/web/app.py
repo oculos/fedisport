@@ -1,6 +1,6 @@
 import logging
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
@@ -220,6 +220,7 @@ def create_app(with_queue: bool = True) -> FastAPI:
                 "totals": totals,
                 "items": await feed_items(db, Activity.user_id == user.id, user.timezone),
                 "flash": request.session.pop("flash", []),
+                "importing": await import_routes.running_import(db, user.id),
                 "suggestions": await privacy.suggest_zones(db, user.id),
                 **await _uploads(db, user.id),
             },
@@ -230,7 +231,14 @@ def create_app(with_queue: bool = True) -> FastAPI:
         rows = (
             await db.scalars(
                 select(SourceFile)
-                .where(SourceFile.user_id == user_id, SourceFile.status != "parsed")
+                .where(
+                    SourceFile.user_id == user_id,
+                    SourceFile.import_id.is_(None),  # imports have their own banner and page
+                    SourceFile.status != "parsed",
+                    # skipped/failed notes fade after a day; pending ones always show
+                    (SourceFile.status == "pending")
+                    | (SourceFile.uploaded_at > datetime.now(UTC) - timedelta(days=1)),
+                )
                 .order_by(SourceFile.uploaded_at.desc())
                 .limit(10)
             )

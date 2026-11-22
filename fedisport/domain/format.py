@@ -43,3 +43,17 @@ def headline(sport: str, distance_m: float, moving_s: float) -> str:
         else:
             parts.append(speed(distance_m / moving_s * 3.6))
     return " · ".join(parts)
+
+
+def roughly(seconds: float | None) -> str:
+    """'about 12 min', 'about 1 h 5 min', 'less than a minute' (for time left)."""
+    if seconds is None:
+        return "estimating…"
+    s = max(0, round(seconds))
+    if s < 60:
+        return "less than a minute"
+    m = round(s / 60)
+    if m < 60:
+        return f"about {m} min"
+    h, m = divmod(m, 60)
+    return f"about {h} h {m} min" if m else f"about {h} h"

@@ -1,7 +1,14 @@
 """Background jobs (Procrastinate, on Postgres).
 
-Queues: `ingest` (CPU: parsing, map rendering), `maintenance` (sweeps);
+Queues and priorities (workers fetch by priority DESC, then age, across queues):
+  ingest       single uploads, priority 10: never wait behind someone's import
+  import       archive unpacking and imported files, priority 0
+  maintenance  sweeps, route recomputes
 `federation_in` / `federation_out` arrive with M3.
+
+Imports are *pumped*: each keeps only IMPORT_IN_FLIGHT files queued, and every
+finished file queues the next. Several imports then share the workers fairly,
+and a cancelled import simply stops being pumped.
 """
 
 import contextlib
@@ -9,55 +16,116 @@ import logging
 from datetime import UTC, datetime, timedelta
 
 import procrastinate
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from fedisport.config import get_settings
 from fedisport.db import get_sessionmaker, libpq_url
-from fedisport.db.models import SourceFile
+from fedisport.db.models import Import, SourceFile
 from fedisport.domain.ingest import process_source_file
 from fedisport.domain.privacy import recompute_public_routes
 
 log = logging.getLogger(__name__)
 
+PRIORITY_UPLOAD = 10
+PRIORITY_IMPORT = 0
+IMPORT_IN_FLIGHT = 8
+
 app = procrastinate.App(
     connector=procrastinate.PsycopgConnector(conninfo=libpq_url(get_settings().database_url)),
 )
+RETRY = procrastinate.RetryStrategy(max_attempts=3, exponential_wait=10)
 
 
-@app.task(
-    name="ingest.process_upload",
-    queue="ingest",
-    retry=procrastinate.RetryStrategy(max_attempts=3, exponential_wait=10),
-)
-async def process_upload(source_file_id: int) -> None:
+async def _process(source_file_id: int) -> int | None:
+    """Process one file; returns its import id (if any) so the caller can pump."""
     async with get_sessionmaker()() as db, db.begin():
         activity = await process_source_file(db, source_file_id)
+        sf = await db.get(SourceFile, source_file_id)
+        if sf is not None and sf.status != "pending" and sf.processed_at is None:
+            sf.processed_at = datetime.now(UTC)
+        import_id = sf.import_id if sf else None
     log.info("source_file %s -> activity %s", source_file_id, activity.id if activity else None)
+    return import_id
+
+
+@app.task(name="ingest.process_upload", queue="ingest", retry=RETRY)
+async def process_upload(source_file_id: int) -> None:
+    await _process(source_file_id)
+
+
+@app.task(name="import.process_file", queue="import", retry=RETRY)
+async def process_import_file(source_file_id: int) -> None:
+    import_id = await _process(source_file_id)
+    if import_id is not None:
+        await pump_import(import_id)
 
 
 async def enqueue_upload(source_file_id: int) -> None:
-    """Call after the SourceFile row is committed. The lock makes repeats harmless."""
+    """A single upload: call after the SourceFile row is committed. Locks make repeats
+    harmless; the priority puts it ahead of any import work."""
     with contextlib.suppress(procrastinate.exceptions.AlreadyEnqueued):
-        await process_upload.configure(queueing_lock=f"upload-{source_file_id}").defer_async(
-            source_file_id=source_file_id
-        )
+        await process_upload.configure(
+            queueing_lock=f"upload-{source_file_id}", priority=PRIORITY_UPLOAD
+        ).defer_async(source_file_id=source_file_id)
+
+
+async def pump_import(import_id: int) -> None:
+    """Keep up to IMPORT_IN_FLIGHT of this import's pending files queued. When none
+    remain, mark the import finished."""
+    async with get_sessionmaker()() as db:
+        imp = await db.get(Import, import_id)
+        if imp is None or imp.status in ("pending", "running", "failed", "cancelled"):
+            return  # not unpacked yet, or stopped
+        ids = (
+            await db.scalars(
+                select(SourceFile.id)
+                .where(SourceFile.import_id == import_id, SourceFile.status == "pending")
+                .order_by(SourceFile.id)
+                .limit(IMPORT_IN_FLIGHT)
+            )
+        ).all()
+        if not ids and imp.finished_at is None:
+            await db.execute(
+                update(Import)
+                .where(Import.id == import_id, Import.finished_at.is_(None))
+                .values(finished_at=datetime.now(UTC))
+            )
+            await db.commit()
+            return
+    for source_file_id in ids:
+        # files already waiting keep their place (lock); one being processed right now may
+        # be queued again, which is harmless: it's no longer "pending" when that job runs
+        with contextlib.suppress(procrastinate.exceptions.AlreadyEnqueued):
+            await process_import_file.configure(
+                queueing_lock=f"upload-{source_file_id}", priority=PRIORITY_IMPORT
+            ).defer_async(source_file_id=source_file_id)
 
 
 @app.periodic(cron="*/5 * * * *")
 @app.task(name="maintenance.requeue_pending_uploads", queue="maintenance")
 async def requeue_pending_uploads(timestamp: int) -> None:
-    """Safety net: an upload committed but never queued (crash, restart) gets picked up."""
+    """Safety net: single uploads committed but never queued get queued; imports that
+    stalled (a worker restart mid-import) get pumped again."""
     cutoff = datetime.now(UTC) - timedelta(minutes=2)
     async with get_sessionmaker()() as db:
-        ids = (
+        singles = (
             await db.scalars(
                 select(SourceFile.id).where(
-                    SourceFile.status == "pending", SourceFile.uploaded_at < cutoff
+                    SourceFile.status == "pending",
+                    SourceFile.import_id.is_(None),
+                    SourceFile.uploaded_at < cutoff,
                 )
             )
         ).all()
-    for source_file_id in ids:
+        stalled = (
+            await db.scalars(
+                select(Import.id).where(Import.status == "done", Import.finished_at.is_(None))
+            )
+        ).all()
+    for source_file_id in singles:
         await enqueue_upload(source_file_id)
+    for import_id in stalled:
+        await pump_import(import_id)
 
 
 @app.task(name="privacy.recompute_routes", queue="maintenance")
@@ -75,13 +143,12 @@ async def enqueue_recompute(user_id: int) -> None:
         )
 
 
-@app.task(name="import.strava", queue="ingest")
+@app.task(name="import.strava", queue="import")
 async def import_archive(import_id: int) -> None:
-    """Unpack a Strava archive into queued uploads + manual activities, then delete it."""
+    """Unpack a Strava archive into pending uploads + manual activities, delete the
+    archive, then start pumping its files."""
     import os
-    from datetime import UTC, datetime
 
-    from fedisport.db.models import Import
     from fedisport.domain.strava_import import ArchiveError, run_import
 
     sm = get_sessionmaker()
@@ -89,30 +156,34 @@ async def import_archive(import_id: int) -> None:
         imp = await db.get(Import, import_id, with_for_update=True)
         if imp is None or imp.status != "pending":
             return
-        imp.status = "running"  # visible to the progress page right away
-    queued: list[int] = []
+        imp.status, imp.started_at = "running", datetime.now(UTC)
+
+    async def progress(done: int, total: int) -> None:
+        # its own short transaction: the big unpack transaction isn't visible yet
+        async with sm() as pdb, pdb.begin():
+            await pdb.execute(
+                update(Import).where(Import.id == import_id).values(unpacked=done, rows_total=total)
+            )
+
     try:
         async with sm() as db, db.begin():
             imp = await db.get(Import, import_id)
-            queued = await run_import(db, imp)
+            await run_import(db, imp, on_progress=progress)
+            imp.status = "done"  # unpacked; files are processed by the pump from here
     except ArchiveError as exc:
         async with sm() as db, db.begin():
             imp = await db.get(Import, import_id)
-            imp.status, imp.error = "failed", str(exc)
+            imp.status, imp.error, imp.finished_at = "failed", str(exc), datetime.now(UTC)
     except Exception:
         log.exception("import %s failed", import_id)
         async with sm() as db, db.begin():
             imp = await db.get(Import, import_id)
-            imp.status, imp.error = "failed", "Something went wrong reading the archive"
-    for source_file_id in queued:  # after commit, like single uploads
-        await enqueue_upload(source_file_id)
+            imp.status, imp.finished_at = "failed", datetime.now(UTC)
+            imp.error = "Something went wrong reading the archive"
     async with sm() as db, db.begin():
         imp = await db.get(Import, import_id)
         if imp.archive_path:
             with contextlib.suppress(OSError):
                 os.remove(imp.archive_path)  # originals now live encrypted in storage
             imp.archive_path = None
-        if imp.status == "running":
-            imp.status = "done"
-        imp.finished_at = datetime.now(UTC)
-    log.info("import %s: %s files queued", import_id, len(queued))
+    await pump_import(import_id)

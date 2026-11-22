@@ -11,7 +11,7 @@ from sqlalchemy import select
 from fedisport.auth import oidc
 from fedisport.config import get_settings
 from fedisport.db.models import Import, User
-from fedisport.domain.strava_import import progress
+from fedisport.domain.strava_import import ArchiveError, cancel_import, progress
 from fedisport.web.common import DB, render
 
 router = APIRouter()
@@ -28,7 +28,7 @@ async def _imports(db, uid: int) -> list[dict]:
 
 
 def _busy(items: list[dict]) -> bool:
-    return any(it["imp"].status in ("pending", "running") or it["p"]["pending"] for it in items)
+    return any(it["p"]["phase"] in ("waiting", "unpacking", "processing") for it in items)
 
 
 @router.get("/import", response_class=HTMLResponse)
@@ -93,3 +93,37 @@ async def start_import(
 
     await import_archive.defer_async(import_id=imp.id)
     return RedirectResponse("/import", status_code=303)
+
+
+@router.post("/import/{import_id}/cancel")
+async def cancel(
+    request: Request,
+    db: DB,
+    import_id: int,
+    csrf: Annotated[str, Form()],
+    uid: int = oidc.RequireUser,
+):
+    oidc.check_csrf(request, csrf)
+    imp = await db.get(Import, import_id)
+    if imp is None or imp.user_id != uid:
+        raise HTTPException(404)
+    try:
+        await cancel_import(db, imp)
+    except ArchiveError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    await db.commit()
+    return RedirectResponse("/import", status_code=303)
+
+
+async def running_import(db, uid: int) -> dict | None:
+    """For the feed banner: the newest import that's still working, if any."""
+    imp = await db.scalar(
+        select(Import)
+        .where(
+            Import.user_id == uid,
+            Import.status.in_(("pending", "running", "done")),
+            Import.finished_at.is_(None),
+        )
+        .order_by(Import.id.desc())
+    )
+    return {"imp": imp, "p": await progress(db, imp)} if imp else None

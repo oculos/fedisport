@@ -583,3 +583,14 @@ a.nav-user:hover { color: var(--accent); text-decoration: none; }
 .photo-upload { display: grid; gap: .75rem; }
 .drop-zone-small { padding: 1.1rem 1rem; }
 @media (max-width: 560px) { .photo-list li { grid-template-columns: 64px 1fr; } .photo-list img { width: 64px; height: 64px; } }
+.import-line { margin: 0; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.import-line strong { color: var(--ink); }
+.import-cancel { margin: 0; }
+.import-cancelled .import-state { color: var(--ink-3); }
+.import-banner { display: flex; align-items: center; gap: .6rem; padding: .7rem 1rem; margin-bottom: 1rem;
+  border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--ink); font-size: .92rem; font-variant-numeric: tabular-nums; }
+.import-banner:hover { text-decoration: none; filter: brightness(.98); }
+.import-banner-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: pulse 1.6s ease-in-out infinite; flex: none; }
+.import-banner-go { margin-left: auto; color: var(--accent); font-weight: 600; }
+@keyframes pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .import-banner-dot { animation: none; } }
