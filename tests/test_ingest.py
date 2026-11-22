@@ -86,11 +86,35 @@ def test_sport_normalization():
 FIT_FIXTURE = os.environ.get("FEDISPORT_FIT_FIXTURE")
 
 
-@pytest.mark.skipif(not FIT_FIXTURE, reason="set FEDISPORT_FIT_FIXTURE to a real .fit file")
-def test_real_fit_file():
-    activity = parse("watch.fit", Path(FIT_FIXTURE).read_bytes())
-    s = summarize(activity.samples)
-    assert s.distance_m > 0 and s.moving_s > 0
+@pytest.mark.skipif(not FIT_FIXTURE, reason="set FEDISPORT_FIT_FIXTURE to a dir of real .fit files")
+@pytest.mark.parametrize("path", sorted(Path(FIT_FIXTURE or ".").glob("*.fit")) or [None])
+def test_real_fit_files_agree_with_the_watch(path):
+    """Our recomputation from raw samples must land close to what the watch itself reported.
+    Real files stay outside the repo: they contain someone's actual GPS tracks."""
+    if path is None:
+        pytest.skip("no .fit files in FEDISPORT_FIT_FIXTURE")
+    activity = parse(path.name, path.read_bytes())
+    dev = activity.device
+    assert dev is not None and dev.distance_m
+    raw = summarize(activity.samples)
+    assert raw.distance_m == pytest.approx(dev.distance_m, rel=0.01)
+    assert raw.elapsed_s == pytest.approx(dev.elapsed_s, abs=5)
+    if dev.ascent_m:
+        assert raw.elevation_gain_m == pytest.approx(dev.ascent_m, rel=0.15, abs=5)
+    final = summarize(activity.samples, device=dev)
+    assert final.source == "device" and final.distance_m == dev.distance_m
+    assert final.moving_s <= dev.timer_s
+    if not any(s.has_position for s in activity.samples):
+        assert activity.indoor
+
+
+def test_device_totals_win_but_moving_time_is_capped_by_the_timer():
+    from fedisport.ingest.model import DeviceTotals
+
+    samples = straight_line(101)  # 300 s, all moving
+    s = summarize(samples, device=DeviceTotals(distance_m=1200, timer_s=240, ascent_m=7))
+    assert (s.distance_m, s.elevation_gain_m, s.timer_s, s.moving_s) == (1200, 7, 240, 240)
+    assert s.source == "device"
 
 
 # --- privacy zones -----------------------------------------------------------

@@ -22,10 +22,13 @@ def cmd_inspect(args: argparse.Namespace) -> None:
     """Parse a workout file locally and print what Fedisport would make of it."""
     path = Path(args.file)
     activity = parse(path.name, path.read_bytes())
-    s = summarize(activity.samples)
+    s = summarize(activity.samples, device=activity.device)
     out = {
         "format": activity.source_format,
         "sport": activity.sport,
+        "indoor": activity.indoor,
+        "totals_from": s.source,
+        "timer": fmt.duration(s.timer_s) if s.timer_s else None,
         "samples": len(activity.samples),
         "start": s.start_time.isoformat(),
         "headline": fmt.headline(activity.sport, s.distance_m, s.moving_s),

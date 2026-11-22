@@ -12,7 +12,7 @@ import fitdecode
 import gpxpy
 import gpxpy.gpx
 
-from .model import ParsedActivity, ParseError, Sample
+from .model import DeviceTotals, ParsedActivity, ParseError, Sample
 
 MAX_SAMPLES = 200_000  # ~55 h at 1 Hz
 SEMICIRCLE = 180.0 / 2**31
@@ -74,15 +74,33 @@ def _append(samples: list[Sample], s: Sample) -> None:
 
 # --- FIT -------------------------------------------------------------------
 
+INDOOR_SUB_SPORTS = {"treadmill", "indoor_cycling", "indoor_running", "lap_swimming",
+                     "virtual_activity", "indoor_rowing", "spin", "indoor_walking"}
+
+
+def _num(v) -> float | None:
+    return float(v) if isinstance(v, int | float) else None
+
+
 def parse_fit(data: bytes) -> ParsedActivity:
     samples: list[Sample] = []
-    sport = None
+    sport = sub_sport = None
+    device: DeviceTotals | None = None
     with fitdecode.FitReader(io.BytesIO(data), check_crc=fitdecode.CrcCheck.WARN) as fit:
         for frame in fit:
             if frame.frame_type != fitdecode.FIT_FRAME_DATA:
                 continue
-            if frame.name in ("session", "sport") and sport is None:
-                sport = frame.get_value("sport", fallback=None)
+            if frame.name in ("session", "sport"):
+                sport = sport or frame.get_value("sport", fallback=None)
+                sub_sport = sub_sport or frame.get_value("sub_sport", fallback=None)
+            if frame.name == "session" and device is None:  # multisport: first session wins
+                device = DeviceTotals(
+                    distance_m=_num(frame.get_value("total_distance", fallback=None)),
+                    timer_s=_num(frame.get_value("total_timer_time", fallback=None)),
+                    elapsed_s=_num(frame.get_value("total_elapsed_time", fallback=None)),
+                    ascent_m=_num(frame.get_value("total_ascent", fallback=None)),
+                    descent_m=_num(frame.get_value("total_descent", fallback=None)),
+                )
             elif frame.name == "record":
                 ts = frame.get_value("timestamp", fallback=None)
                 if not isinstance(ts, datetime):
@@ -102,7 +120,11 @@ def parse_fit(data: bytes) -> ParsedActivity:
                     power=frame.get_value("power", fallback=None),
                     distance=frame.get_value("distance", fallback=None),
                 ))
-    return ParsedActivity(sport=normalize_sport(sport), samples=samples, source_format="fit")
+    return ParsedActivity(
+        sport=normalize_sport(sport), samples=samples, source_format="fit",
+        indoor=str(sub_sport) in INDOOR_SUB_SPORTS or not any(s.has_position for s in samples),
+        device=device,
+    )
 
 
 # --- GPX -------------------------------------------------------------------
@@ -200,4 +222,5 @@ def parse_tcx(data: bytes) -> ParsedActivity:
                 hr=_int(_text(tp, "HeartRateBpm", "Value")),
                 cadence=_int(_text(tp, "Cadence")),
             ))
-    return ParsedActivity(sport=normalize_sport(sport_raw), samples=samples, source_format="tcx")
+    return ParsedActivity(sport=normalize_sport(sport_raw), samples=samples, source_format="tcx",
+                          indoor=not any(s.has_position for s in samples))

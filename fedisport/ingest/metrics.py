@@ -4,7 +4,7 @@ import math
 from dataclasses import dataclass, field
 from statistics import mean
 
-from .model import Sample
+from .model import DeviceTotals, Sample
 
 EARTH_RADIUS_M = 6_371_008.8
 MOVING_SPEED_MS = 0.5  # below this we count you as stopped
@@ -71,6 +71,8 @@ class Summary:
     max_hr: int | None
     avg_power: float | None
     splits: list[Split] = field(default_factory=list)
+    timer_s: float | None = None  # the watch's timer (excludes manual/auto pauses), when known
+    source: str = "computed"  # "device" when the watch's own totals were used
 
     @property
     def pace_s_per_km(self) -> float | None:
@@ -81,7 +83,27 @@ class Summary:
         return self.distance_m / self.moving_s * 3.6 if self.moving_s > 0 else None
 
 
-def summarize(samples: list[Sample], split_m: float = 1000.0) -> Summary:
+def summarize(
+    samples: list[Sample], split_m: float = 1000.0, device: DeviceTotals | None = None
+) -> Summary:
+    """Recompute everything from samples; then let the watch's own totals win where present."""
+    s = _summarize_samples(samples, split_m)
+    if device is None:
+        return s
+    if device.distance_m:
+        s.distance_m = device.distance_m
+    if device.ascent_m is not None:
+        s.elevation_gain_m = device.ascent_m
+    if device.descent_m is not None:
+        s.elevation_loss_m = device.descent_m
+    if device.timer_s:
+        s.timer_s = device.timer_s
+        s.moving_s = min(s.moving_s, device.timer_s)  # never "moving" while the timer was paused
+    s.source = "device"
+    return s
+
+
+def _summarize_samples(samples: list[Sample], split_m: float) -> Summary:
     dist = cumulative_distance(samples)
     moving = 0.0
     splits: list[Split] = []

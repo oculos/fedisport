@@ -21,11 +21,25 @@ class Sample:
 
 
 @dataclass(slots=True)
+class DeviceTotals:
+    """What the watch itself computed (FIT session message). Preferred when present:
+    barometric ascent and the watch's timer are better than anything we can recompute."""
+
+    distance_m: float | None = None
+    timer_s: float | None = None  # time the timer was running (excludes pauses)
+    elapsed_s: float | None = None
+    ascent_m: float | None = None
+    descent_m: float | None = None
+
+
+@dataclass(slots=True)
 class ParsedActivity:
     sport: str  # normalized: run, ride, swim, walk, hike, ski, other
     samples: list[Sample] = field(default_factory=list)
     source_format: str = ""  # fit | gpx | tcx
     name: str | None = None
+    indoor: bool = False  # treadmill, trainer, pool: no route to show
+    device: DeviceTotals | None = None
 
 
 class ParseError(ValueError):
