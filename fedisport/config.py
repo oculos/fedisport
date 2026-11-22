@@ -32,6 +32,8 @@ class Settings(BaseSettings):
 
     upload_dir: str = "/data/uploads"
     max_upload_bytes: int = 50 * 1024 * 1024
+    # Strava archives include photos and can be large; only activities are read from them
+    max_import_bytes: int = 4 * 1024 * 1024 * 1024
 
 
 @lru_cache

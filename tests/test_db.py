@@ -577,3 +577,242 @@ def test_feed_has_one_add_activity_menu_and_uploads_explain_skips(web, monkeypat
     assert "Processing" in r.text  # the pending upload sits at the top of the feed
     assert "already uploaded" not in web.get("/").text  # notices show once
     web.cookies.clear()
+
+
+# --- Strava archive import ----------------------------------------------------------------
+
+
+def strava_zip(path, gpx: bytes, tcx: bytes) -> None:
+    import csv
+    import gzip
+    import io
+    import zipfile
+
+    header = [
+        "Activity ID",
+        "Activity Date",
+        "Activity Name",
+        "Activity Type",
+        "Activity Description",
+        "Elapsed Time",
+        "Distance",
+        "Max Heart Rate",
+        "Relative Effort",
+        "Commute",
+        "Activity Private Note",
+        "Activity Gear",
+        "Filename",
+        "Athlete Weight",
+        "Bike Weight",
+        "Elapsed Time",
+        "Moving Time",
+        "Distance",
+        "Max Speed",
+        "Average Speed",
+        "Elevation Gain",
+    ]
+
+    def row(i, date, name, kind, desc, elapsed, km, gear, filename, metres, elev=""):
+        return [
+            i,
+            date,
+            name,
+            kind,
+            desc,
+            elapsed,
+            km,
+            "",
+            "",
+            "false",
+            "secret note",
+            gear,
+            filename,
+            "",
+            "",
+            elapsed,
+            elapsed,
+            metres,
+            "",
+            "",
+            elev,
+        ]
+
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(header)
+    w.writerow(
+        row(
+            "101",
+            "Jan 1, 2026, 8:00:00 AM",
+            "Frosty loop",
+            "Run",
+            "Cold!",
+            "330",
+            "1.11",
+            "Blue racers",
+            "activities/101.gpx",
+            "1112.0",
+        )
+    )
+    w.writerow(
+        row(
+            "102",
+            "Mar 3, 2026, 9:00:00 AM",
+            "Commute",
+            "Ride",
+            "",
+            "600",
+            "3.0",
+            "Old Trek",
+            "activities/102.tcx.gz",
+            "3000.0",
+        )
+    )
+    w.writerow(
+        row(
+            "103",
+            "Feb 2, 2026, 6:30:00 PM",
+            "Leg day",
+            "Weight Training",
+            "Squats",
+            "2700",
+            "0",
+            "",
+            "",
+            "0",
+        )
+    )
+    w.writerow(
+        row(
+            "104",
+            "Feb 3, 2026, 6:30:00 PM",
+            "Lost file",
+            "Run",
+            "",
+            "600",
+            "2.0",
+            "",
+            "activities/missing.fit.gz",
+            "2000.0",
+        )
+    )
+    w.writerow(
+        row(
+            "105",
+            "Jan 1, 2026, 8:00:00 AM",
+            "Same run, other device",
+            "Run",
+            "",
+            "330",
+            "1.11",
+            "",
+            "activities/105.gpx",
+            "1112.0",
+        )
+    )
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("export_123/activities.csv", "﻿" + out.getvalue())
+        zf.writestr(
+            "export_123/shoes.csv",
+            "Shoe Name,Shoe Brand,Shoe Model,Shoe Default Sport Types\n"
+            "Blue racers,Brand,Tempo 4,Run\n",
+        )
+        zf.writestr(
+            "export_123/bikes.csv", "Bike Name,Bike Brand,Bike Model,Bike Default Sport Types\n"
+        )
+        zf.writestr("activities/101.gpx", gpx)
+        zf.writestr("activities/102.tcx.gz", gzip.compress(b"\n   " + tcx))
+        zf.writestr("activities/105.gpx", gpx.replace(b"<name>Test</name>", b"<name>Dup</name>"))
+        zf.writestr("media/photo.jpg", b"\xff\xd8" + b"0" * 1000)
+
+
+async def test_strava_archive_import_end_to_end(db, tmp_path):
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import select
+
+    from fedisport.db.models import Activity, ActivityGear, Gear, Import, SourceFile
+    from fedisport.domain.ingest import process_source_file
+    from fedisport.domain.strava_import import progress, run_import
+
+    from .conftest import straight_line, to_gpx, to_tcx
+
+    user = await make_user(db, "stravafan")
+    run = straight_line(101)
+    for i, s in enumerate(run):  # 2026-01-01 08:00 UTC, matching the CSV
+        s.time = datetime(2026, 1, 1, 8, 0, tzinfo=UTC) + timedelta(seconds=3 * i)
+    ride = straight_line(271, dt=2)
+    for i, s in enumerate(ride):
+        s.time = datetime(2026, 3, 3, 9, 0, tzinfo=UTC) + timedelta(seconds=2 * i)
+    archive = tmp_path / "strava.zip"
+    strava_zip(archive, to_gpx(run), to_tcx(ride))
+
+    current = Gear(user_id=user.id, type="shoes", name="Today's shoes", default_for_sports=["run"])
+    db.add(current)
+    imp = Import(
+        user_id=user.id, filename="strava.zip", archive_path=str(archive), visibility="private"
+    )
+    db.add(imp)
+    await db.flush()
+
+    queued = await run_import(db, imp)
+    assert imp.totals["rows"] == 5 and imp.totals["manual"] == 1
+    assert imp.totals["failed"] == 1 and "Lost file" in imp.totals["failures"][0]
+    for sid in queued:
+        await process_source_file(db, sid)
+
+    acts = {
+        a.title: a
+        for a in (await db.scalars(select(Activity).where(Activity.user_id == user.id))).all()
+    }
+    assert set(acts) == {"Frosty loop", "Commute", "Leg day"}  # dup and lost file not created
+    loop, commute, legs = acts["Frosty loop"], acts["Commute"], acts["Leg day"]
+    assert loop.notes == "Cold!" and loop.visibility == "private"
+    assert "secret note" not in (loop.notes or "")  # Strava's private note stays private
+    # gzipped TCX with leading whitespace; Strava's "Ride" beats the file's Sport="Running"
+    assert commute.sport == "ride" and commute.distance_m > 1000
+    assert legs.source == "manual" and legs.sport == "strength" and legs.distance_m is None
+
+    gear = {
+        g.name: g for g in (await db.scalars(select(Gear).where(Gear.user_id == user.id))).all()
+    }
+    assert {"Blue racers", "Old Trek"} <= set(gear)
+    assert gear["Old Trek"].type == "bike"  # named in an activity, missing from bikes.csv
+    links = {
+        (a, g)
+        for a, g in (await db.execute(select(ActivityGear.activity_id, ActivityGear.gear_id))).all()
+    }
+    assert (loop.id, gear["Blue racers"].id) in links
+    assert (loop.id, current.id) not in links  # history never gets today's defaults
+
+    statuses = sorted(
+        (await db.scalars(select(SourceFile.status).where(SourceFile.import_id == imp.id))).all()
+    )
+    assert statuses == ["parsed", "parsed", "skipped"]  # 105 duplicates 101 by start time
+    p = await progress(db, imp)
+    assert (p["parsed"], p["skipped"], p["failed"], p["manual"]) == (2, 1, 1, 1)
+
+    # importing the same archive again adds nothing
+    imp2 = Import(user_id=user.id, filename="again.zip", archive_path=str(archive))
+    db.add(imp2)
+    await db.flush()
+    for sid in await run_import(db, imp2):
+        await process_source_file(db, sid)
+    count = len((await db.scalars(select(Activity.id).where(Activity.user_id == user.id))).all())
+    assert count == 3
+
+
+def test_import_page_rejects_non_zip_uploads(web):
+    import anyio
+
+    uid = anyio.run(_seed_profile, "importer", "open")
+    login_as(web, uid)
+    page = web.get("/import")
+    assert page.status_code == 200 and "Request your archive" in page.text
+    csrf = page.text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+    r = web.post(
+        "/import", data={"csrf": csrf}, files={"archive": ("export.zip", b"not really a zip")}
+    )
+    assert r.status_code == 400 and "a zip file" in r.text  # (the apostrophe is HTML-escaped)
+    assert "Import from Strava" in web.get("/").text  # in the Add activity menu
+    web.cookies.clear()

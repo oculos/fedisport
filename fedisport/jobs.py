@@ -73,3 +73,46 @@ async def enqueue_recompute(user_id: int) -> None:
         await recompute_routes.configure(queueing_lock=f"recompute-{user_id}").defer_async(
             user_id=user_id
         )
+
+
+@app.task(name="import.strava", queue="ingest")
+async def import_archive(import_id: int) -> None:
+    """Unpack a Strava archive into queued uploads + manual activities, then delete it."""
+    import os
+    from datetime import UTC, datetime
+
+    from fedisport.db.models import Import
+    from fedisport.domain.strava_import import ArchiveError, run_import
+
+    sm = get_sessionmaker()
+    async with sm() as db, db.begin():
+        imp = await db.get(Import, import_id, with_for_update=True)
+        if imp is None or imp.status != "pending":
+            return
+        imp.status = "running"  # visible to the progress page right away
+    queued: list[int] = []
+    try:
+        async with sm() as db, db.begin():
+            imp = await db.get(Import, import_id)
+            queued = await run_import(db, imp)
+    except ArchiveError as exc:
+        async with sm() as db, db.begin():
+            imp = await db.get(Import, import_id)
+            imp.status, imp.error = "failed", str(exc)
+    except Exception:
+        log.exception("import %s failed", import_id)
+        async with sm() as db, db.begin():
+            imp = await db.get(Import, import_id)
+            imp.status, imp.error = "failed", "Something went wrong reading the archive"
+    for source_file_id in queued:  # after commit, like single uploads
+        await enqueue_upload(source_file_id)
+    async with sm() as db, db.begin():
+        imp = await db.get(Import, import_id)
+        if imp.archive_path:
+            with contextlib.suppress(OSError):
+                os.remove(imp.archive_path)  # originals now live encrypted in storage
+            imp.archive_path = None
+        if imp.status == "running":
+            imp.status = "done"
+        imp.finished_at = datetime.now(UTC)
+    log.info("import %s: %s files queued", import_id, len(queued))

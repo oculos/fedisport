@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Import from Strava · Fedisport{% endblock %}
+{% block content %}
+<section class="narrow wide">
+  <p class="eyebrow">Bring your history</p>
+  <h1 class="page-title">Import from Strava</h1>
+
+  {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+
+  {% include "_imports.html" %}
+
+  <ol class="steps card">
+    <li><strong>Ask Strava for your archive.</strong> On strava.com: Settings → My Account →
+      “Download or Delete Your Account” → <em>Request your archive</em>.</li>
+    <li><strong>Wait for the email.</strong> It can take a few hours. Download the zip it links to.</li>
+    <li><strong>Upload it here, unchanged.</strong> Fedisport reads your activities, their files, titles and
+      descriptions, and your shoes and bikes. Photos and everything else in the archive are ignored.</li>
+  </ol>
+
+  <form method="post" action="/import" enctype="multipart/form-data" class="card upload-drop">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label class="drop-zone">
+      <span class="drop-ico" aria-hidden="true"></span>
+      <strong data-file-summary>Choose your Strava archive (.zip)</strong>
+      <small>It can be large because of photos; only activities are read</small>
+      <input type="file" name="archive" accept=".zip,application/zip" required data-file-input>
+    </label>
+    <label class="import-vis">Imported activities are visible to
+      <select name="visibility">
+        <option value="followers" selected>Followers</option>
+        <option value="private">Only me</option>
+        <option value="public">Everyone</option>
+      </select>
+    </label>
+    <button class="btn" type="submit">Start import</button>
+  </form>
+  <ul class="hint-list">
+    <li>Activities already in your log (same sport, same start time) are skipped, so it's safe to import after uploading from your watch, or to import twice.</li>
+    <li>Imported activities get only the gear Strava recorded, never your current defaults.</li>
+    <li>Your privacy zones and start/end trimming apply to every imported route.</li>
+    <li>Once federation is on, imported history won't be sent to your followers as new posts.</li>
+  </ul>
+</section>
+{% endblock %}

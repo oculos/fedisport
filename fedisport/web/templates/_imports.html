@@ -1,0 +1,40 @@
+<div id="imports"{% if busy %} hx-get="/import/status" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+  {% for it in items %}
+  {% set i, p = it.imp, it.p %}
+  <article class="card import-card import-{{ i.status }}">
+    <header class="import-head">
+      <strong>{{ i.filename }}</strong>
+      <span class="import-state">
+        {% if i.status == "pending" %}Waiting to start…
+        {% elif i.status == "running" %}Reading the archive…
+        {% elif i.status == "failed" %}Couldn't import
+        {% elif p.pending %}Processing {{ p.pending }} file{{ "s" if p.pending != 1 }}…
+        {% else %}Done{% endif %}
+      </span>
+    </header>
+    {% if i.status == "failed" %}
+      <p class="alert">{{ i.error }}</p>
+    {% elif i.status == "done" or p.parsed or p.pending %}
+      {% set total = p.parsed + p.pending %}
+      {% if total %}
+      <div class="gear-bar" role="img" aria-label="{{ p.parsed }} of {{ total }} files processed">
+        <svg viewBox="0 0 100 6" preserveAspectRatio="none"><rect class="track" width="100" height="6" rx="3" /><rect class="fill" width="{{ (p.parsed / total * 100)|round(1) }}" height="6" rx="3" /></svg>
+      </div>
+      {% endif %}
+      <dl class="import-stats">
+        <div><dt>From files</dt><dd>{{ p.parsed }}</dd></div>
+        <div><dt>Manual</dt><dd>{{ p.manual }}</dd></div>
+        <div><dt>Already in your log</dt><dd>{{ p.skipped }}</dd></div>
+        <div><dt>Gear added</dt><dd>{{ p.gear }}</dd></div>
+        {% if p.failed %}<div><dt>Couldn't read</dt><dd>{{ p.failed }}</dd></div>{% endif %}
+      </dl>
+      {% if p.errors %}
+      <details class="import-errors"><summary>{{ p.errors|length }} problem{{ "s" if p.errors|length != 1 }}</summary>
+        <ul>{% for e in p.errors %}<li>{{ e }}</li>{% endfor %}</ul>
+      </details>
+      {% endif %}
+      {% if i.status == "done" and not p.pending %}<p><a href="/">See your feed</a> · <a href="/gear">Check your gear</a></p>{% endif %}
+    {% endif %}
+  </article>
+  {% endfor %}
+</div>

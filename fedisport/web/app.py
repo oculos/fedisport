@@ -22,6 +22,7 @@ from fedisport.ingest.metrics import downsample, summarize
 from fedisport.ingest.privacy import PrivacyZone, trim
 from fedisport.web import activities as activity_routes
 from fedisport.web import gear as gear_routes
+from fedisport.web import imports as import_routes
 from fedisport.web import profile, routeviz
 from fedisport.web import settings as settings_routes
 from fedisport.web.common import DB, HERE, render
@@ -67,6 +68,7 @@ def create_app(with_queue: bool = True) -> FastAPI:
     # before the /activities/{id} page below, so /activities/new isn't parsed as an id
     app.include_router(activity_routes.router)
     app.include_router(gear_routes.router)
+    app.include_router(import_routes.router)
     app.include_router(settings_routes.router)
     app.include_router(profile.router)
 

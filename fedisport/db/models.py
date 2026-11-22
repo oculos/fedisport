@@ -86,6 +86,28 @@ class Invite(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class Import(Base):
+    """A bulk import (a Strava archive). Progress is derived from its source files."""
+
+    __tablename__ = "imports"
+    __table_args__ = (
+        _check("status", ("pending", "running", "done", "failed")),
+        _check("visibility", VISIBILITIES),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(Text, default="strava")
+    filename: Mapped[str] = mapped_column(Text)
+    archive_path: Mapped[str | None] = mapped_column(Text)  # deleted once unpacked
+    visibility: Mapped[str] = mapped_column(Text, default="followers")
+    status: Mapped[str] = mapped_column(Text, default="pending")
+    error: Mapped[str | None] = mapped_column(Text)
+    totals: Mapped[dict] = mapped_column(JSONB, default=dict)  # rows, manual, gear, skipped…
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class SourceFile(Base):
     """An uploaded original. The row is the source of truth for the ingest queue:
     a periodic sweep re-queues anything still `pending`."""
@@ -93,7 +115,7 @@ class SourceFile(Base):
     __tablename__ = "source_files"
     __table_args__ = (
         UniqueConstraint("user_id", "sha256", name="source_files_dedupe"),
-        _check("status", ("pending", "parsed", "failed")),
+        _check("status", ("pending", "parsed", "failed", "skipped")),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
@@ -104,6 +126,11 @@ class SourceFile(Base):
     storage_key: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(Text, default="pending")
     error: Mapped[str | None] = mapped_column(Text)  # user-safe message
+    import_id: Mapped[int | None] = mapped_column(
+        ForeignKey("imports.id", ondelete="SET NULL"), index=True
+    )
+    # what the import source knew: title, notes, gear names, visibility (Strava CSV)
+    import_meta: Mapped[dict | None] = mapped_column(JSONB)
     uploaded_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

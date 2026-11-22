@@ -6,6 +6,7 @@ anything still pending, so a crash between the two never loses an upload.
 """
 
 from dataclasses import dataclass
+from datetime import timedelta
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,7 +31,15 @@ class UploadResult:
     duplicate: bool
 
 
-async def accept_upload(db: AsyncSession, user_id: int, filename: str, data: bytes) -> UploadResult:
+async def accept_upload(
+    db: AsyncSession,
+    user_id: int,
+    filename: str,
+    data: bytes,
+    *,
+    import_id: int | None = None,
+    import_meta: dict | None = None,
+) -> UploadResult:
     """Store the encrypted original and a pending row. Caller commits, then defers the job."""
     if len(data) > get_settings().max_upload_bytes:
         raise UploadRejected("That file is too large")
@@ -51,6 +60,8 @@ async def accept_upload(db: AsyncSession, user_id: int, filename: str, data: byt
         size_bytes=len(data),
         storage_key=key,
         status="pending",
+        import_id=import_id,
+        import_meta=import_meta,
     )
     db.add(row)
     await db.flush()
@@ -84,6 +95,22 @@ async def process_source_file(db: AsyncSession, source_file_id: int) -> Activity
         return None
 
     s = summarize(parsed.samples, device=parsed.device)
+    meta = sf.import_meta or {}
+    if meta.get("sport"):  # the type chosen in the source app beats the file's guess
+        parsed.sport = meta["sport"]
+        parsed.indoor = parsed.indoor or bool(meta.get("indoor"))
+    duplicate = await db.scalar(
+        select(Activity.id).where(
+            Activity.user_id == sf.user_id,
+            Activity.sport == parsed.sport,
+            Activity.start_time.between(
+                s.start_time - timedelta(seconds=60), s.start_time + timedelta(seconds=60)
+            ),
+        )
+    )
+    if duplicate:  # e.g. the Garmin file you uploaded is also in your Strava archive
+        sf.status, sf.error = "skipped", "Already in your log (same start time)"
+        return None
     user = await db.get(User, sf.user_id)
     zones = await user_zones(db, sf.user_id)
     route = None if parsed.indoor else linestring(parsed.samples)
@@ -94,9 +121,14 @@ async def process_source_file(db: AsyncSession, source_file_id: int) -> Activity
         source_file_id=sf.id,
         sport=parsed.sport,
         indoor=parsed.indoor,
-        title=(parsed.name or default_title(parsed.sport, local, parsed.indoor, parsed.sub_sport))[
-            :120
-        ],
+        title=(
+            meta.get("title")
+            or parsed.name
+            or default_title(parsed.sport, local, parsed.indoor, parsed.sub_sport)
+        )[:120],
+        notes=meta.get("notes"),
+        visibility=meta.get("visibility", "followers"),
+        extra={"imported_from": meta["source"]} if meta.get("source") else {},
         start_time=s.start_time,
         elapsed_s=s.elapsed_s,
         moving_s=s.moving_s,
@@ -119,18 +151,25 @@ async def process_source_file(db: AsyncSession, source_file_id: int) -> Activity
             for x in s.splits
         ],
     )
-    # the sport's default active gear (e.g. your everyday running shoes)
-    activity.gear = list(
-        (
-            await db.scalars(
-                select(Gear).where(
-                    Gear.user_id == sf.user_id,
-                    Gear.retired_on.is_(None),
-                    Gear.default_for_sports.any(parsed.sport),
+    if sf.import_id is not None:
+        # history: only the gear the source recorded, never today's defaults
+        ids = meta.get("gear_ids") or []
+        activity.gear = (
+            list((await db.scalars(select(Gear).where(Gear.id.in_(ids)))).all()) if ids else []
+        )
+    else:
+        # the sport's default active gear (e.g. your everyday running shoes)
+        activity.gear = list(
+            (
+                await db.scalars(
+                    select(Gear).where(
+                        Gear.user_id == sf.user_id,
+                        Gear.retired_on.is_(None),
+                        Gear.default_for_sports.any(parsed.sport),
+                    )
                 )
-            )
-        ).all()
-    )
+            ).all()
+        )
     db.add(activity)
     sf.status, sf.error = "parsed", None
     await db.flush()

@@ -72,6 +72,10 @@ def detect_format(filename: str, head: bytes) -> str:
 
 def parse(filename: str, data: bytes) -> ParsedActivity:
     fmt = detect_format(filename, data[:4096])
+    if fmt in ("gpx", "tcx"):
+        # some exporters (Strava's TCX, for one) put whitespace or a BOM before the
+        # XML declaration, which strict parsers reject
+        data = data.lstrip(b"\xef\xbb\xbf \t\r\n")
     parser = {"fit": parse_fit, "gpx": parse_gpx, "tcx": parse_tcx}[fmt]
     try:
         activity = parser(data)
