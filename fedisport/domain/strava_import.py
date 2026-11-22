@@ -10,6 +10,7 @@ Everything in the archive is untrusted: member sizes are capped before reading,
 gzip is decompressed with a cap, and nothing is ever extracted to disk by name.
 """
 
+import asyncio
 import csv
 import gzip
 import io
@@ -119,6 +120,7 @@ class Row:
 class Archive:
     rows: list[Row] = field(default_factory=list)
     gear: list[dict] = field(default_factory=list)  # {name, brand, model, type}
+    captions: dict[str, str] = field(default_factory=dict)  # media path → caption
 
 
 def _reader(zf: zipfile.ZipFile, name: str) -> list[list[str]] | None:
@@ -192,6 +194,15 @@ def read_archive(zf: zipfile.ZipFile) -> Archive:
                 media=[m.strip() for m in get(row, "media").split("|") if m.strip()][:10],
             )
         )
+
+    media = _reader(zf, "media.csv")  # "Media Filename", "Media Caption"
+    if media and len(media) > 1:
+        mh = [_norm(x) for x in media[0]]
+        if "media filename" in mh and "media caption" in mh:
+            fi, ci = mh.index("media filename"), mh.index("media caption")
+            for r in media[1:]:
+                if len(r) > max(fi, ci) and r[ci].strip():
+                    archive.captions[r[fi].strip()] = r[ci].strip()[:500]
 
     for fname, gtype in (("bikes.csv", "bike"), ("shoes.csv", "shoes")):
         t = _reader(zf, fname)
@@ -289,7 +300,9 @@ async def _gear_for(db, user_id: int, row: Row, lookup: dict[str, int], created:
 PHOTO_EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif")
 
 
-def _stash_photos(zf: zipfile.ZipFile, imp: Import, row: Row) -> list[str]:
+def _stash_photos(
+    zf: zipfile.ZipFile, imp: Import, row: Row, captions: dict[str, str]
+) -> list[dict]:
     """Copy a row's photos out of the archive (it's deleted after unpacking) into
     encrypted holding storage; ingest turns them into stripped photos later."""
     keys = []
@@ -304,7 +317,7 @@ def _stash_photos(zf: zipfile.ZipFile, imp: Import, row: Row) -> list[str]:
             continue
         key = f"{imp.user_id}/pending-photos/{imp.id}-{row.strava_id or 'x'}-{n}"
         storage.put(key, zf.read(member))
-        keys.append(key)
+        keys.append({"key": key, "alt": captions.get(path)})  # captions become alt text
     return keys
 
 
@@ -337,12 +350,12 @@ async def run_import(db: AsyncSession, imp: Import) -> list[int]:
                 # the type chosen on Strava beats whatever sport the file claims
                 "sport": row.sport if row.sport != "other" else None,
                 "indoor": row.indoor,
-                "photos": _stash_photos(zf, imp, row),
+                "photos": await asyncio.to_thread(_stash_photos, zf, imp, row, archive.captions),
             }
             totals["photos"] += len(meta["photos"])
             if row.filename:
                 try:
-                    name, data = read_member(zf, row.filename)
+                    name, data = await asyncio.to_thread(read_member, zf, row.filename)
                     up = await accept_upload(
                         db, imp.user_id, name, data, import_id=imp.id, import_meta=meta
                     )
@@ -352,8 +365,8 @@ async def run_import(db: AsyncSession, imp: Import) -> list[int]:
                     continue
                 if up.duplicate:
                     totals["skipped"] += 1
-                    for key in meta["photos"]:  # same file already imported: drop the copies
-                        storage.delete(key)
+                    for held in meta["photos"]:  # same file already imported: drop the copies
+                        storage.delete(held["key"])
                 else:
                     totals["files"] += 1
                     queued.append(up.source_file.id)

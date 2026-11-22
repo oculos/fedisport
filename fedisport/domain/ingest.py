@@ -5,6 +5,7 @@ commits the row; the job is deferred after commit, and a periodic sweep re-queue
 anything still pending, so a crash between the two never loses an upload.
 """
 
+import asyncio
 from dataclasses import dataclass
 from datetime import timedelta
 
@@ -13,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from fedisport import storage
 from fedisport.config import get_settings
+from fedisport.cpu import TooSlow, run_cpu
 from fedisport.db.models import Activity, Gear, SourceFile, User
 from fedisport.domain.localtime import default_title, local_start
 from fedisport.domain.photos import attach_pending_photos
@@ -53,7 +55,7 @@ async def accept_upload(
     if existing:
         return UploadResult(existing, duplicate=True)
     key = f"{user_id}/{digest}"
-    storage.put(key, data)
+    await asyncio.to_thread(storage.put, key, data)  # encryption + disk off the event loop
     row = SourceFile(
         user_id=user_id,
         sha256=digest,
@@ -90,9 +92,15 @@ async def process_source_file(db: AsyncSession, source_file_id: int) -> Activity
     if sf is None or sf.status != "pending":
         return None
     try:
-        parsed = parse(sf.filename, storage.get(sf.storage_key))
+        parsed = await run_cpu(parse, sf.filename, storage.get(sf.storage_key))
     except ParseError as exc:
         sf.status, sf.error = "failed", str(exc)
+        return None
+    except TooSlow:
+        sf.status, sf.error = "failed", "This file took too long to read"
+        return None
+    except MemoryError:
+        sf.status, sf.error = "failed", "This file needs too much memory to read"
         return None
 
     s = summarize(parsed.samples, device=parsed.device)
@@ -190,7 +198,7 @@ async def reprocess_activity(db: AsyncSession, activity: Activity) -> bool:
     if activity.source_file_id is None:
         return False
     sf = await db.get(SourceFile, activity.source_file_id)
-    parsed = parse(sf.filename, storage.get(sf.storage_key))
+    parsed = await run_cpu(parse, sf.filename, storage.get(sf.storage_key))
     s = summarize(parsed.samples, device=parsed.device)
     user = await db.get(User, activity.user_id)
     zones = await user_zones(db, activity.user_id)

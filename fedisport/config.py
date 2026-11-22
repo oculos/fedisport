@@ -32,6 +32,8 @@ class Settings(BaseSettings):
 
     upload_dir: str = "/data/uploads"
     max_upload_bytes: int = 50 * 1024 * 1024
+    # processes for parsing and photo work: -1 = one per core minus one, 0 = inline
+    cpu_workers: int = -1
     # Strava archives include photos and can be large; only activities are read from them
     max_import_bytes: int = 4 * 1024 * 1024 * 1024
 

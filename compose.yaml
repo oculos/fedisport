@@ -30,7 +30,8 @@ services:
   worker:
     <<: *app
     command: ["procrastinate", "--app=fedisport.jobs.app", "worker",
-              "--queues=ingest,maintenance", "--concurrency=2"]
+              "--queues=ingest,maintenance", "--concurrency=4"]
+    # parsing and photo work run in a process pool inside the worker (fedisport/cpu.py)
     # the image's HTTP healthcheck is for `web`; check the worker process instead
     healthcheck:
       test: ["CMD", "python", "-c", "import os,sys; sys.exit(0 if any(b'procrastinate' in open(f'/proc/{p}/cmdline','rb').read() for p in os.listdir('/proc') if p.isdigit()) else 1)"]

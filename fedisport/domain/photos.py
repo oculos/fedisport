@@ -17,6 +17,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fedisport import storage
+from fedisport.cpu import TooSlow, run_cpu
 from fedisport.db.models import Activity, ActivityPhoto
 
 log = logging.getLogger(__name__)
@@ -93,7 +94,7 @@ def process_image(data: bytes) -> Processed:
 
     def webp(im: Image.Image, quality: int) -> bytes:
         buf = io.BytesIO()
-        im.save(buf, "WEBP", quality=quality, method=5)  # no exif=/icc_profile= passed
+        im.save(buf, "WEBP", quality=quality, method=4)  # no exif=/icc_profile= passed
         return buf.getvalue()
 
     return Processed(webp(display, 82), webp(thumb, 78), display.width, display.height, taken)
@@ -115,7 +116,12 @@ async def add_photo(
     )
     if (count or 0) >= MAX_PHOTOS:
         raise PhotoError(f"An activity can have up to {MAX_PHOTOS} photos")
-    p = process_image(data)
+    try:
+        p = await run_cpu(process_image, data, timeout=60)
+    except TooSlow:
+        raise PhotoError("That photo took too long to process") from None
+    except MemoryError:
+        raise PhotoError("That photo is too large to process") from None
     base = f"{activity.user_id}/photos/{activity.id}-{digest[:16]}"
     storage.put(f"{base}.webp", p.display)
     storage.put(f"{base}-thumb.webp", p.thumb)
@@ -155,14 +161,17 @@ async def delete_photo(db: AsyncSession, photo: ActivityPhoto) -> None:
     await db.flush()
 
 
-async def attach_pending_photos(db: AsyncSession, activity: Activity, keys: list[str]) -> int:
+async def attach_pending_photos(
+    db: AsyncSession, activity: Activity, held: list[dict | str]
+) -> int:
     """Turn photos held during an import into real (stripped) photos on an activity.
     The held copies are deleted either way. A bad photo never fails an import, but it
     is logged, not silently swallowed."""
     added = 0
-    for key in keys:
+    for item in held:
+        key, alt = (item, None) if isinstance(item, str) else (item["key"], item.get("alt"))
         try:
-            if await add_photo(db, activity, storage.get(key)):
+            if await add_photo(db, activity, storage.get(key), alt):
                 added += 1
         except PhotoError as exc:
             log.info("skipped imported photo %s: %s", key, exc)
