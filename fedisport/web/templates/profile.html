@@ -1,8 +1,9 @@
 {% extends "base.html" %}
 {% block title %}{{ owner.display_name }} ({{ handle }}) · Fedisport{% endblock %}
+{% from "_avatar.html" import avatar %}
 {% block content %}
 <section class="profile-head">
-  <span class="avatar avatar-lg" aria-hidden="true">{{ owner.display_name[0]|upper }}</span>
+  {{ avatar(owner, "lg") }}
   <div class="profile-id">
     <h1 class="profile-name">{{ owner.display_name }}</h1>
     <div class="profile-handle">{{ handle }}</div>
@@ -22,7 +23,7 @@
     <div><dt>Activities</dt><dd>{{ all_time[0] }}</dd></div>
     <div><dt>Distance</dt><dd>{{ "{:,.0f}".format(all_time[1] / 1000) if all_time[1] >= 100000 else "{:,.1f}".format(all_time[1] / 1000) }}<small>km</small></dd></div>
     <div><dt>Time</dt><dd>{% if all_time[2] < 36000 %}{{ fmt.duration(all_time[2]) }}{% else %}{{ "{:,}".format((all_time[2] // 3600)|int) }}<small>h</small>{% endif %}</dd></div>
-    <div><dt>Since</dt><dd class="dd-small">{{ all_time[3].strftime("%b %Y") }}</dd></div>
+    <div><dt>First activity</dt><dd class="dd-small">{{ all_time[3].strftime("%b %Y") }}</dd></div>
   </dl>
   {% endif %}
 

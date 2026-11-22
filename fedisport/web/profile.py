@@ -1,11 +1,13 @@
 """Public profile: /@username."""
 
+import asyncio
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
 from sqlalchemy import extract, func, select
 
+from fedisport import storage
 from fedisport.auth import oidc
 from fedisport.config import get_settings
 from fedisport.db.models import Activity, User
@@ -21,6 +23,26 @@ def visible_to(viewer: User | None, owner: User):
     if viewer is not None and viewer.id == owner.id:
         return Activity.user_id == owner.id
     return (Activity.user_id == owner.id) & (Activity.visibility == "public")
+
+
+@router.get("/@{username}/avatar.webp")
+async def avatar(request: Request, db: DB, username: str):
+    """Seen by whoever may see the profile header (everyone, unless it's private)."""
+    owner = await db.scalar(select(User).where(User.username == username.lower()))
+    if owner is None or not owner.avatar_key:
+        raise HTTPException(404)
+    private = owner.profile_mode == "private"
+    if private:
+        viewer = await oidc.current_user(request, db)
+        if viewer is None or viewer.id != owner.id:
+            raise HTTPException(404)
+    data = await asyncio.to_thread(storage.get, owner.avatar_key)
+    return Response(
+        data,
+        media_type="image/webp",
+        # the URL carries ?v=, so a new picture is a new URL
+        headers={"Cache-Control": f"{'private' if private else 'public'}, max-age=31536000"},
+    )
 
 
 @router.get("/@{username}", response_class=HTMLResponse)

@@ -1,11 +1,12 @@
 {% extends "base.html" %}
+{% from "_avatar.html" import avatar %}
 {% block title %}{{ a.title }} · Fedisport{% endblock %}
 {% block content %}
 {% set extra = extra or {} %}
 <article class="activity">
   <header class="activity-head">
     <div class="who">
-      <span class="avatar" aria-hidden="true">{{ a.athlete.name[0] }}</span>
+      {{ avatar(owner if owner is defined else none, name=a.athlete.name) }}
       <div>
         <div class="who-name"><a href="{{ profile_url }}">{{ a.athlete.name }}</a></div>
         <div class="who-meta">{{ a.athlete.handle }} · {{ a.start_time.strftime("%A %-d %B %Y, %H:%M") }}{% if location %} · <span class="where">{{ location }}</span>{% endif %}</div>
@@ -42,10 +43,15 @@
   <section class="card media-card" data-carousel>
     <div class="slides" tabindex="0" aria-label="Route and photos" data-slides>
       {% if a.route %}
-      <figure class="slide slide-map" id="slide-0">
+      <figure class="slide slide-map{% if basemap %} has-basemap{% endif %}" id="slide-0">
       {% set r = a.route %}
+      {% if basemap %}
+      <div class="basemap" data-basemap="{{ basemap|tojson|forceescape }}" role="img"
+           aria-label="Route on a street map"></div>
+      {% endif %}
       <svg class="route" viewBox="0 0 600 420" role="img" data-track="{{ r.track|tojson|forceescape }}"
            aria-label="Route{% if r.legend %}, coloured by {{ r.legend.kind }}: green faster, red slower than typical{% endif %}{% if r.markers %}, with {{ r.markers|length }} distance markers{% endif %}">
+        {% for h in r.hidden %}<path class="route-hidden" d="{{ h.path }}"><title>Hidden from everyone else: only you see this part</title></path>{% endfor %}
         <path class="route-casing" d="{{ r.outline }}" />
         {% for seg in r.segments %}
         <path class="route-seg{% if seg.step >= 0 %} pace-{{ seg.step }}{% endif %}" d="{{ seg.path }}">{% if seg.label %}<title>{{ seg.label }}</title>{% endif %}</path>
@@ -56,6 +62,9 @@
         <g class="km-marker"><circle cx="{{ m.x }}" cy="{{ m.y }}" r="10" /><text x="{{ m.x }}" y="{{ m.y }}" dy="0.35em">{{ m.label }}</text></g>
         {% endfor %}
       </svg>
+      {% if basemap %}
+      <p class="map-attrib"><a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a> · <a href="https://protomaps.com">Protomaps</a></p>
+      {% endif %}
       {% if r.legend %}
       <div class="pace-legend" aria-label="Colour legend">
         <span class="pace-legend-end"><strong>{{ r.legend.slow }}</strong> slower</span>
@@ -66,7 +75,9 @@
         <span class="pace-legend-mid">typical {{ r.legend.typical }}{% if r.markers %} · numbers mark {{ "each km" if r.marker_every_km == 1 else "every " ~ r.marker_every_km ~ " km" }}{% endif %}</span>
       </div>
       {% endif %}
-      {% if a.privacy == "trimmed" %}<p class="map-note">Start and finish hidden by a privacy zone</p>
+      {% if is_owner %}<p class="map-note"><a href="/activities/{{ activity_id }}/picture.png" target="_blank" rel="noopener">Picture for other servers</a> · what Mastodon and others will see</p>{% endif %}
+      {% if a.privacy == "trimmed" and r.hidden %}<p class="map-note"><span class="hidden-key" aria-hidden="true"></span> Dashed: hidden from everyone else by your privacy settings. Only you see it.</p>
+      {% elif a.privacy == "trimmed" %}<p class="map-note">Start and finish hidden by a privacy zone</p>
       {% elif a.privacy == "exposed" %}
       <div class="map-note map-warn">
         <p>Your start and finish are visible to anyone who can see this activity.</p>
@@ -161,3 +172,8 @@
   </footer>
 </article>
 {% endblock %}
+{% block scripts %}{% if basemap %}
+<link rel="stylesheet" href="/static/vendor/maplibre/dist/maplibre-gl.css">
+<script src="/static/vendor/basemaps/dist/basemaps.js" defer></script>
+<script type="module" src="/static/js/basemap.js"></script>
+{% endif %}{% endblock %}

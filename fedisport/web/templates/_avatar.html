@@ -1,0 +1,10 @@
+{# A person's picture, or their initial when there isn't one. #}
+{% macro avatar(person, size="", name=None) -%}
+{%- set label = name or person.display_name -%}
+{%- set url = avatar_url(person) if person else none -%}
+{%- if url -%}
+<img class="avatar{% if size %} avatar-{{ size }}{% endif %}" src="{{ url }}" alt="" width="84" height="84" loading="lazy" decoding="async">
+{%- else -%}
+<span class="avatar{% if size %} avatar-{{ size }}{% endif %}" aria-hidden="true">{{ label[0]|upper }}</span>
+{%- endif -%}
+{%- endmacro %}

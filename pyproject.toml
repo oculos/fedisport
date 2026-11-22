@@ -26,6 +26,7 @@ dependencies = [
     "python-multipart>=0.0.18",
     "pillow>=11",
     "pillow-heif>=0.20",
+    "pmtiles>=3.4",
 ]
 
 [dependency-groups]

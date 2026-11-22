@@ -16,7 +16,7 @@
     </a>
     <nav class="nav">
       {% if user %}
-        <a href="/@{{ user.username }}" class="nav-user{% if path == '/@' ~ user.username %} current{% endif %}">@{{ user.username }}</a>
+        <a href="/@{{ user.username }}" class="nav-user{% if path == '/@' ~ user.username %} current{% endif %}">{% if avatar_url(user) %}<img class="avatar avatar-xs" src="{{ avatar_url(user) }}" alt="" width="24" height="24">{% endif %}@{{ user.username }}</a>
       {% endif %}
       <form method="post" action="/prefs/theme" class="theme-switch" aria-label="Colour theme">
         <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -49,6 +49,7 @@
     </nav>
   </header>
   <main class="page">{% block content %}{% endblock %}</main>
+  {% block scripts %}{% endblock %}
   <footer class="foot">Your data, your server. Federated with ActivityPub.</footer>
 </body>
 </html>

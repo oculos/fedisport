@@ -6,6 +6,27 @@
 <section class="card settings-section" id="profile">
   <h2 class="section-title">Profile</h2>
   {% if saved == "profile" %}<p class="saved" role="status">Saved</p>{% endif %}
+  {% for msg in flash %}<p class="alert" role="alert">{{ msg }}</p>{% endfor %}
+  {% from "_avatar.html" import avatar %}
+  <div class="avatar-edit">
+    {{ avatar(user, "lg") }}
+    <div class="avatar-actions">
+      <form method="post" action="/settings/avatar" enctype="multipart/form-data" class="avatar-upload">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label class="btn btn-quiet btn-small">{{ "Change picture" if user.avatar_key else "Add a picture" }}
+          <input type="file" name="picture" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" required data-autosubmit class="sr-only">
+        </label>
+        <noscript><button class="btn btn-small" type="submit">Upload</button></noscript>
+      </form>
+      {% if user.avatar_key %}
+      <form method="post" action="/settings/avatar/delete">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn-link" type="submit">Remove</button>
+      </form>
+      {% endif %}
+      <small class="hint">Cropped to a square. Location and camera details are removed.{% if user.profile_mode != "private" %} Anyone who can see your profile sees it.{% endif %}</small>
+    </div>
+  </div>
   <form method="post" action="/settings/profile" class="form">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label>Display name

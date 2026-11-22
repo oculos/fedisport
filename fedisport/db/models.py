@@ -67,6 +67,9 @@ class User(Base):
     timezone: Mapped[str] = mapped_column(Text, default="UTC", server_default="UTC")
     # "hide the first and last N metres of every activity", on top of privacy zones
     privacy_trim_m: Mapped[float] = mapped_column(Float, default=0.0, server_default="0")
+    # profile picture: an encrypted 400×400 WebP in storage; the version busts caches
+    avatar_key: Mapped[str | None] = mapped_column(Text)
+    avatar_version: Mapped[int] = mapped_column(default=0, server_default="0")
     public_key_pem: Mapped[str] = mapped_column(Text)
     encrypted_private_key: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -279,6 +282,22 @@ class ActivityPhoto(Base):
     position: Mapped[int] = mapped_column(SmallInteger, default=0)
     taken_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # ordering only
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class MapRegion(Base):
+    """A 0.5° × 0.5° cell of basemap tiles cut from the planet, fetched on demand."""
+
+    __tablename__ = "map_regions"
+    __table_args__ = (_check("status", ("pending", "fetching", "ready", "failed", "skipped")),)
+
+    cell: Mapped[str] = mapped_column(String(16), primary_key=True)  # south-west corner "59.5,10.5"
+    status: Mapped[str] = mapped_column(Text, default="pending")
+    path: Mapped[str | None] = mapped_column(Text)
+    bytes: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    build: Mapped[str | None] = mapped_column(Text)  # which planet build it was cut from
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    ready_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class GeocodeCache(Base):

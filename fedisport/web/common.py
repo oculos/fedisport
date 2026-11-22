@@ -13,6 +13,7 @@ from fedisport.auth import oidc
 from fedisport.db import get_sessionmaker
 from fedisport.db.models import User
 from fedisport.domain import format as fmt
+from fedisport.domain.avatars import avatar_url
 from fedisport.domain.localtime import local_start
 from fedisport.web.views import SPORT_NAMES
 
@@ -27,7 +28,9 @@ def local_time(activity, user_tz: str):
     return local_start(activity.start_time, activity.utc_offset_min, user_tz)
 
 
-templates.env.globals.update(fmt=fmt, sport_names=SPORT_NAMES, local_time=local_time)
+templates.env.globals.update(
+    fmt=fmt, sport_names=SPORT_NAMES, local_time=local_time, avatar_url=avatar_url
+)
 
 
 async def get_db() -> AsyncIterator[AsyncSession]:

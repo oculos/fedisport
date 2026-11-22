@@ -36,6 +36,17 @@ class Settings(BaseSettings):
     geocoder: str = "none"
     geocoder_url: str = "https://nominatim.openstreetmap.org"
     geocoder_language: str = "en"  # place names in this language ("Oslo, Norway")
+    # Basemaps under routes (OpenStreetMap vector tiles, self-hosted; see domain/maps.py):
+    #   "off"      no basemap, routes are drawn as sketches
+    #   "regions"  cut only the areas activities are in out of the remote planet, on demand
+    #   "planet"   serve a whole-planet file you downloaded yourself (map_planet_path)
+    maps: str = "off"
+    map_dir: str = "/data/tiles"
+    map_build_url: str = ""  # empty: the latest Protomaps daily build
+    map_planet_path: str = ""
+    map_max_gb: float = 5.0  # disk budget for regions
+    map_maxzoom: int = 14  # street level; the browser overzooms beyond this
+    pmtiles_bin: str = "pmtiles"
     # processes for parsing and photo work: -1 = one per core minus one, 0 = inline
     cpu_workers: int = -1
     # Strava archives include photos and can be large; only activities are read from them

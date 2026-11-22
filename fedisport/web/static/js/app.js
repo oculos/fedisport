@@ -102,13 +102,16 @@
       if (readout) readout.textContent = parts.join(" · ");
       if (dot && track.length) {
         var inside = km >= track[0][0] && km <= track[track.length - 1][0];
+        var p = inside ? track[nearest(track, km, true)] : null;
         if (inside) {
-          var p = track[nearest(track, km, true)];
           dot.setAttribute("cx", p[1]); dot.setAttribute("cy", p[2]);
         }
         dot.classList.toggle("on", inside);  // hidden over privacy-trimmed parts
+        var near = track.filter(function (t) { return Math.abs(t[0] - km) <= WINDOW_KM; });
+        document.dispatchEvent(new CustomEvent("fedisport:route-focus", { detail: inside ? {
+          point: [p[3], p[4]], line: near.map(function (t) { return [t[3], t[4]]; }) } : {} }));
         if (focus) {
-          var pts = track.filter(function (t) { return Math.abs(t[0] - km) <= WINDOW_KM; });
+          var pts = near;
           focus.setAttribute("d", pts.length > 1
             ? "M" + pts.map(function (t) { return t[1] + "," + t[2]; }).join(" L") : "");
           map.classList.toggle("focusing", inside);
@@ -120,6 +123,7 @@
       if (dot) dot.classList.remove("on");
       if (map) map.classList.remove("focusing");
       if (focus) focus.setAttribute("d", "");
+      document.dispatchEvent(new CustomEvent("fedisport:route-focus", { detail: {} }));
       if (readout) readout.textContent = idle;
     }
     box.querySelectorAll(".chart-plot").forEach(function (plot) {
@@ -195,3 +199,11 @@
     });
   });
 })();
+
+// file inputs that submit their form as soon as a file is picked (profile picture)
+document.addEventListener("change", function (e) {
+  var input = e.target;
+  if (input.matches && input.matches("input[type=file][data-autosubmit]") && input.files.length) {
+    input.form.submit();
+  }
+});

@@ -642,3 +642,35 @@ a.nav-user:hover { color: var(--accent); text-decoration: none; }
 .suggestions-head .sub-title { margin: 0; }
 .card-title-row { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; }
 .card-title-link { font-size: .85rem; }
+
+/* --- Street map under the route (basemap.js); the SVG sketch is the fallback ---- */
+.slide-map.has-basemap { position: relative; }
+/* Lies exactly over the sketch (same 600:420 box). Two classes, so it beats
+   maplibre-gl.css's `.maplibregl-map { position: relative }`, which loads later. */
+.slide-map .basemap, .slide-map .basemap.maplibregl-map { position: absolute; top: 0; left: 0;
+  width: 100%; aspect-ratio: 600 / 420; border-radius: var(--radius-sm); overflow: hidden;
+  visibility: hidden; }
+.slide-map.basemap-on .basemap { visibility: visible; }
+.slide-map.basemap-on svg.route { visibility: hidden; }
+.map-attrib { display: none; margin: 4px 0 0; font-size: 0.72rem; text-align: right; opacity: 0.75; }
+.map-attrib a { color: inherit; }
+.slide-map.basemap-on .map-attrib { display: block; }
+.basemap .maplibregl-ctrl-group { box-shadow: var(--shadow); }
+
+/* Owner's view: the parts privacy settings hide from others, dashed and faint */
+.route-hidden { fill: none; stroke: var(--ink); stroke-opacity: .45; stroke-width: 3;
+  stroke-dasharray: 1 7; stroke-linecap: round; stroke-linejoin: round; }
+.hidden-key { display: inline-block; width: 26px; height: 0; vertical-align: middle;
+  border-top: 3px dotted var(--ink); opacity: .5; margin-right: 4px; }
+
+/* Profile pictures */
+img.avatar { object-fit: cover; padding: 0; background: var(--accent-soft); }
+.avatar-xs { width: 24px; height: 24px; vertical-align: middle; margin-right: .4rem; display: inline-block; }
+.nav-user { display: inline-flex; align-items: center; }
+.avatar-edit { display: flex; gap: 1rem; align-items: center; margin-bottom: 1rem; }
+.avatar-actions { display: grid; gap: .35rem; justify-items: start; }
+.avatar-actions .hint { color: var(--ink-3); }
+.avatar-upload label { cursor: pointer; }
+.avatar-upload label:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.btn-link { background: none; border: 0; padding: 0; color: var(--accent); font: inherit;
+  font-size: .88rem; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }

@@ -52,6 +52,7 @@ async def _process(source_file_id: int) -> int | None:
 async def process_upload(source_file_id: int) -> None:
     await _process(source_file_id)
     await enqueue_fill_locations()  # a place name for the new activity
+    await enqueue_map_regions()  # and a basemap for its area, if new
 
 
 @app.task(name="import.process_file", queue="import", retry=RETRY)
@@ -93,6 +94,7 @@ async def pump_import(import_id: int) -> None:
             )
             await db.commit()
             await enqueue_fill_locations()  # place names for the whole import, politely
+            await enqueue_map_regions()
             return
     for source_file_id in ids:
         # files already waiting keep their place (lock); one being processed right now may
@@ -207,3 +209,32 @@ async def fill_locations_job(timestamp: int | None = None) -> None:
 async def enqueue_fill_locations() -> None:
     with contextlib.suppress(procrastinate.exceptions.AlreadyEnqueued):
         await fill_locations_job.configure(queueing_lock="fill-locations").defer_async()
+
+
+@app.periodic(cron="*/30 * * * *")
+@app.task(name="maintenance.map_regions", queue="maintenance", lock="maps")
+async def map_regions_job(timestamp: int | None = None) -> None:
+    """Fetch basemap regions for areas activities are in, one extract at a time (the job
+    lock), for at most ~25 minutes per run so a big backlog doesn't hog a worker slot."""
+    from fedisport.domain import maps
+
+    if get_settings().maps != "regions":
+        return
+    async with get_sessionmaker()() as db:
+        # we hold the lock, so anything still "fetching" was cut off by a restart
+        await maps.reset_stale(
+            db,
+            retry_failed=bool(timestamp)
+            and datetime.fromtimestamp(timestamp, UTC).strftime("%H") == "04",
+        )
+        await maps.plan_regions(db)
+        deadline = datetime.now(UTC) + timedelta(minutes=25)
+        while datetime.now(UTC) < deadline and await maps.fetch_next_region(db):
+            pass
+
+
+async def enqueue_map_regions() -> None:
+    if get_settings().maps != "regions":
+        return
+    with contextlib.suppress(procrastinate.exceptions.AlreadyEnqueued):
+        await map_regions_job.configure(queueing_lock="map-regions").defer_async()

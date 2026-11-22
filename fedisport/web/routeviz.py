@@ -35,6 +35,7 @@ class Segment:
     step: int  # 0..8, or -1 when there's no speed data
     path: str
     label: str  # e.g. "about 5:12/km", for the native tooltip
+    coords: list = field(default_factory=list)  # [[lon, lat], …] for the basemap
 
 
 @dataclass
@@ -42,6 +43,8 @@ class Marker:
     x: float
     y: float
     label: str
+    lon: float = 0.0
+    lat: float = 0.0
 
 
 @dataclass
@@ -52,6 +55,8 @@ class RouteView:
     legend: dict | None = None  # {"slow": "6:20/km", "typical": ..., "fast": ...}
     marker_every_km: int | None = None
     track: list = field(default_factory=list)  # [km from start, x, y] for the chart crosshair
+    # owner only: the parts privacy settings hide from everyone else (start and finish)
+    hidden: list = field(default_factory=list)  # [{"path": svg d, "coords": [[lon, lat]]}]
 
 
 def _cumulative(points: list[Point]) -> list[float]:
@@ -136,7 +141,10 @@ def build(
     pad: int = 24,
     markers: bool = True,
     max_points: int = 500,
+    show_hidden: bool = False,
 ) -> RouteView:
+    """`show_hidden` (the owner's own view only!) adds the trimmed start and finish from
+    `full`, so owners see their whole route and what others don't."""
     if len(public) < 2:
         return RouteView()
 
@@ -169,7 +177,14 @@ def build(
             frac = (med - v) / max(med - p05, med * MIN_SPREAD)
             return MID + round(min(1.0, frac) * MID)
 
-    project = _projector(public, width, height, pad)
+    hidden_parts: list[list[Point]] = []
+    if show_hidden and full and len(full) >= 2:
+        # privacy only ever cuts the start and the end, so the hidden parts are whatever
+        # lies before the first and after the last visible moment (M = seconds)
+        head = [p for p in full if p[2] <= public[0][2]]
+        tail = [p for p in full if p[2] >= public[-1][2]]
+        hidden_parts = [part for part in (head, tail) if len(part) >= 2]
+    project = _projector(public + [p for part in hidden_parts for p in part], width, height, pad)
 
     # thin out for drawing, keeping the first and last vertex
     min_gap = (dist[-1] - dist[0]) / max_points
@@ -181,10 +196,26 @@ def build(
     xy = {i: project(public[i][0], public[i][1]) for i in keep}
 
     view = RouteView(outline="M" + " L".join(f"{xy[i][0]:.1f},{xy[i][1]:.1f}" for i in keep))
-    view.track = [[round(dist[i] / 1000, 3), round(xy[i][0], 1), round(xy[i][1], 1)] for i in keep]
+    for part in hidden_parts:
+        step = max(1, len(part) // 150)
+        pts = part[::step] + ([part[-1]] if (len(part) - 1) % step else [])
+        view.hidden.append(
+            {
+                "path": "M" + " L".join("{:.1f},{:.1f}".format(*project(p[0], p[1])) for p in pts),
+                "coords": [[round(p[1], 6), round(p[0], 6)] for p in pts],
+            }
+        )
+
+    def ll(i: int) -> list[float]:
+        return [round(public[i][1], 6), round(public[i][0], 6)]  # [lon, lat] for the basemap
+
+    # [km from start, x, y, lon, lat]: the chart crosshair moves a dot on sketch or basemap
+    view.track = [
+        [round(dist[i] / 1000, 3), round(xy[i][0], 1), round(xy[i][1], 1), *ll(i)] for i in keep
+    ]
 
     # group consecutive pieces of the same colour into one path each
-    current, pts, vals = None, [], []
+    current, pts, coords, vals = None, [], [], []
     for a, b in zip(keep, keep[1:], strict=False):
         window = [v for v in speeds[a : b + 1] if v is not None]
         v = sum(window) / len(window) if window else None
@@ -192,18 +223,19 @@ def build(
         if step != current and pts:
             avg = sum(vals) / len(vals) if vals else None
             label = f"about {rate_label(sport, avg)}" if has_rate and avg else ""
-            view.segments.append(Segment(current, "M" + " L".join(pts), label))
-            pts, vals = [pts[-1]], []
+            view.segments.append(Segment(current, "M" + " L".join(pts), label, coords))
+            pts, coords, vals = [pts[-1]], [coords[-1]], []
         if not pts:
-            pts = [f"{xy[a][0]:.1f},{xy[a][1]:.1f}"]
+            pts, coords = [f"{xy[a][0]:.1f},{xy[a][1]:.1f}"], [ll(a)]
         pts.append(f"{xy[b][0]:.1f},{xy[b][1]:.1f}")
+        coords.append(ll(b))
         if v is not None and v >= STOPPED_MS:
             vals.append(v)
         current = step
     if pts:
         avg = sum(vals) / len(vals) if vals else None
         label = f"about {rate_label(sport, avg)}" if has_rate and avg else ""
-        view.segments.append(Segment(current, "M" + " L".join(pts), label))
+        view.segments.append(Segment(current, "M" + " L".join(pts), label, coords))
 
     if markers:
         every = _marker_step(total_distance_m or dist[-1])
@@ -216,7 +248,10 @@ def build(
                     lat = public[i - 1][0] + (public[i][0] - public[i - 1][0]) * f
                     lon = public[i - 1][1] + (public[i][1] - public[i - 1][1]) * f
                     x, y = project(lat, lon)
-                    view.markers.append(Marker(round(x, 1), round(y, 1), f"{int(k // 1000)}"))
+                    label = f"{int(k // 1000)}"
+                    view.markers.append(
+                        Marker(round(x, 1), round(y, 1), label, round(lon, 6), round(lat, 6))
+                    )
                     break
             k += every
 

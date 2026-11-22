@@ -9,11 +9,18 @@ COPY fedisport ./fedisport
 COPY README.md ./
 RUN uv sync --frozen --no-dev
 
+# Map assets and the pmtiles CLI, pinned and checksum-verified (see the script)
+FROM python:3.12-slim AS mapassets
+COPY scripts/fetch_map_assets.py /fetch.py
+RUN python -I /fetch.py /vendor /bin-out
+
 FROM python:3.12-slim
-RUN useradd --system --uid 10001 --home /app fedisport && mkdir -p /data/uploads \
-    && chown fedisport /data/uploads
+COPY --from=mapassets /bin-out/pmtiles /usr/local/bin/pmtiles
+RUN useradd --system --uid 10001 --home /app fedisport && mkdir -p /data/uploads /data/tiles \
+    && chown fedisport /data/uploads /data/tiles
 WORKDIR /app
 COPY --from=build --chown=fedisport /app /app
+COPY --from=mapassets /vendor /app/fedisport/web/static/vendor
 ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1
 USER fedisport
 EXPOSE 8000

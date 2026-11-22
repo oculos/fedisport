@@ -14,7 +14,7 @@ from fedisport.auth import oidc
 from fedisport.config import get_settings
 from fedisport.db.models import Activity, SourceFile, User
 from fedisport.devdata import sample_run
-from fedisport.domain import privacy
+from fedisport.domain import maps, privacy
 from fedisport.domain.ingest import UploadRejected, _streams, accept_upload
 from fedisport.domain.localtime import local_start
 from fedisport.domain.photos import photos_for
@@ -24,7 +24,9 @@ from fedisport.ingest.privacy import PrivacyZone, trim
 from fedisport.web import activities as activity_routes
 from fedisport.web import gear as gear_routes
 from fedisport.web import imports as import_routes
+from fedisport.web import maps as map_routes
 from fedisport.web import photos as photo_routes
+from fedisport.web import picture as picture_routes
 from fedisport.web import profile, routeviz
 from fedisport.web import settings as settings_routes
 from fedisport.web.common import DB, HERE, render
@@ -34,7 +36,7 @@ from fedisport.web.views import activity_view
 log = logging.getLogger(__name__)
 
 CSP = (
-    "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
+    "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; "
     "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
 )
 
@@ -71,6 +73,8 @@ def create_app(with_queue: bool = True) -> FastAPI:
     app.include_router(activity_routes.router)
     app.include_router(gear_routes.router)
     app.include_router(import_routes.router)
+    app.include_router(map_routes.router)
+    app.include_router(picture_routes.router)
     app.include_router(photo_routes.router)
     app.include_router(settings_routes.router)
     app.include_router(profile.router)
@@ -330,7 +334,11 @@ def create_app(with_queue: bool = True) -> FastAPI:
             raise HTTPException(404)
         public = parse_linestring_m(public_wkt)
         route = routeviz.build(
-            public, sport=a.sport, full=parse_linestring_m(full_wkt), total_distance_m=a.distance_m
+            public,
+            sport=a.sport,
+            full=parse_linestring_m(full_wkt),
+            total_distance_m=a.distance_m,
+            show_hidden=is_owner,  # owners see their whole route; nobody else gets these parts
         )
         streams = a.streams or {}
         view = activity_view(
@@ -360,6 +368,19 @@ def create_app(with_queue: bool = True) -> FastAPI:
                 else None
             ),
         )
+        basemap = None
+        if len(public) >= 2:
+            shown = public + [[c[1], c[0]] for h in route.hidden for c in h["coords"]]
+            lats, lons = [p[0] for p in shown], [p[1] for p in shown]
+            bbox = (min(lons), min(lats), max(lons), max(lats))
+            if await maps.covered(db, bbox):
+                basemap = {
+                    "bounds": [round(v, 6) for v in bbox],
+                    "maxzoom": settings.map_maxzoom,
+                    "segments": [{"step": s.step, "coords": s.coords} for s in route.segments],
+                    "markers": [[m.lon, m.lat, m.label] for m in route.markers],
+                    "hidden": [h["coords"] for h in route.hidden],  # empty unless owner
+                }
         gear_ctx = {}
         if is_owner:  # gear is private: only the owner sees what was used
             gear_ctx = await activity_routes._gear_ctx(db, a, owner.id, editing=False)
@@ -373,11 +394,13 @@ def create_app(with_queue: bool = True) -> FastAPI:
                 "location": a.location_name,
                 "location_source": a.location_source,
                 "photos": await photos_for(db, a.id),
+                "basemap": basemap,
                 "effort": a.effort,
                 "extra": a.extra or {},
                 "activity_id": a.id,
                 "is_owner": is_owner,
                 "profile_url": f"/@{owner.username}",
+                "owner": owner,
                 "radius_choices": privacy.RADIUS_CHOICES,
             },
             viewer,

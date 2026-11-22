@@ -9,7 +9,7 @@ x-app: &app
   env_file: .env
   environment:
     FEDISPORT_DATABASE_URL: postgresql+psycopg://fedisport:${POSTGRES_PASSWORD}@db:5432/fedisport
-  volumes: [uploads:/data/uploads]
+  volumes: [uploads:/data/uploads, tiles:/data/tiles]
   restart: unless-stopped
 
 services:
@@ -74,3 +74,4 @@ services:
 volumes:
   pgdata:
   uploads:
+  tiles:

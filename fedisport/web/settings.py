@@ -2,15 +2,16 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Form, HTTPException, Request, Response
+from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import delete, func, select
 
 from fedisport.auth import oidc
 from fedisport.db.models import Activity, User
 from fedisport.db.models import PrivacyZone as ZoneRow
-from fedisport.domain import privacy
+from fedisport.domain import avatars, privacy
 from fedisport.domain.localtime import all_timezones, valid_timezone
+from fedisport.domain.photos import MAX_INPUT_BYTES, PhotoError
 from fedisport.web.common import DB, THEME_COOKIE, THEMES, render, safe_back
 
 router = APIRouter()
@@ -91,6 +92,7 @@ async def settings_page(request: Request, db: DB, uid: int = oidc.RequireUser):
             "trim_choices": privacy.TRIM_CHOICES,
             "radius_choices": privacy.RADIUS_CHOICES,
             "saved": request.query_params.get("saved"),
+            "flash": request.session.pop("flash", []),
         },
         user,
     )
@@ -115,6 +117,35 @@ async def save_profile(
     user.summary = summary.strip()[:500] or None
     user.profile_mode = profile_mode
     user.timezone = timezone
+    await db.commit()
+    return RedirectResponse("/settings?saved=profile#profile", status_code=303)
+
+
+@router.post("/settings/avatar")
+async def upload_avatar(
+    request: Request,
+    db: DB,
+    csrf: Annotated[str, Form()],
+    picture: Annotated[UploadFile, File()],
+    uid: int = oidc.RequireUser,
+):
+    oidc.check_csrf(request, csrf)
+    user = await db.get(User, uid)
+    try:
+        await avatars.set_avatar(db, user, await picture.read(MAX_INPUT_BYTES + 1))
+    except PhotoError as exc:
+        request.session["flash"] = [str(exc)]
+        return RedirectResponse("/settings#profile", status_code=303)
+    await db.commit()
+    return RedirectResponse("/settings?saved=profile#profile", status_code=303)
+
+
+@router.post("/settings/avatar/delete")
+async def delete_avatar(
+    request: Request, db: DB, csrf: Annotated[str, Form()], uid: int = oidc.RequireUser
+):
+    oidc.check_csrf(request, csrf)
+    await avatars.remove_avatar(db, await db.get(User, uid))
     await db.commit()
     return RedirectResponse("/settings?saved=profile#profile", status_code=303)
 

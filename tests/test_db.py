@@ -965,6 +965,7 @@ def test_imports_are_pumped_a_few_files_at_a_time_and_finish(web, monkeypatch):
         return None
 
     monkeypatch.setattr(jobs, "enqueue_fill_locations", no_locations)
+    monkeypatch.setattr(jobs, "enqueue_map_regions", no_locations)  # same: not under test
     import_id, _ = anyio.run(_seed_import, 20)
 
     async def scenario():
