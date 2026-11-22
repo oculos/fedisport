@@ -10,6 +10,7 @@ from geoalchemy2 import Geometry
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
+    Computed,
     Date,
     DateTime,
     Float,
@@ -167,6 +168,9 @@ class Activity(Base):
     title: Mapped[str] = mapped_column(Text)
     notes: Mapped[str | None] = mapped_column(Text)
     effort: Mapped[int | None] = mapped_column(SmallInteger)
+    # e.g. "Oslo, Norway": from reverse geocoding (town level) or typed by the user
+    location_name: Mapped[str | None] = mapped_column(Text)
+    location_source: Mapped[str | None] = mapped_column(Text)  # "geocoded" | "manual"
 
     start_time: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     elapsed_s: Mapped[float] = mapped_column(Float)
@@ -187,6 +191,16 @@ class Activity(Base):
     route = mapped_column(Geometry("LINESTRINGM", srid=4326, spatial_index=True), nullable=True)
     route_public = mapped_column(
         Geometry("LINESTRINGM", srid=4326, spatial_index=False), nullable=True
+    )
+    # computed by Postgres when a route is saved: privacy suggestions read these small
+    # points instead of every full route (owner-only data, never shown to others)
+    start_point = mapped_column(
+        Geometry("POINT", srid=4326, spatial_index=False),
+        Computed("ST_Force2D(ST_StartPoint(route))", persisted=True),
+    )
+    end_point = mapped_column(
+        Geometry("POINT", srid=4326, spatial_index=False),
+        Computed("ST_Force2D(ST_EndPoint(route))", persisted=True),
     )
     streams: Mapped[dict | None] = mapped_column(JSONB)  # downsampled, for charts
     splits: Mapped[list | None] = mapped_column(JSONB)
@@ -267,6 +281,16 @@ class ActivityPhoto(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class GeocodeCache(Base):
+    """Reverse-geocoding answers per ~1 km grid cell, so each place is looked up once."""
+
+    __tablename__ = "geocode_cache"
+
+    cell: Mapped[str] = mapped_column(String(32), primary_key=True)  # "59.90,10.75@en"
+    label: Mapped[str | None] = mapped_column(Text)  # None: looked up, nothing usable
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class PrivacyZone(Base):
     __tablename__ = "privacy_zones"
     __table_args__ = (CheckConstraint("radius_m BETWEEN 100 AND 2000", name="radius_range"),)
@@ -277,3 +301,6 @@ class PrivacyZone(Base):
     center = mapped_column(Geometry("POINT", srid=4326, spatial_index=False), nullable=False)
     radius_m: Mapped[float] = mapped_column(Float)
     extra_trim_m: Mapped[float] = mapped_column(Float)  # random, chosen once at creation
+    # False = a known place left visible on purpose (e.g. an old workplace): routes aren't
+    # cut there, but it isn't suggested again, and it can be switched to hidden any time
+    hidden: Mapped[bool] = mapped_column(default=True, server_default="true")

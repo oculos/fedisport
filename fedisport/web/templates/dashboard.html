@@ -50,15 +50,19 @@
 
 {% if suggestions %}
 <section class="card privacy-card">
-  <h2 class="card-title">Protect your start</h2>
-  {% set s = suggestions[0] %}
+  <div class="card-title-row">
+    <h2 class="card-title">Protect your start{% if suggestions_total > 1 %} · 1 of {{ suggestions_total }}{% endif %}</h2>
+    {% if suggestions_total > 1 %}<a href="/settings#privacy" class="card-title-link">Review all</a>{% endif %}
+  </div>
+  {% set s, sk = suggestions[0] %}
   {% include "_zone_suggestion.html" %}
 </section>
 {% endif %}
 
 {% if uploads %}{% include "_uploads.html" %}{% endif %}
 
-{% if items %}
+{% if page.items %}
+  {% if paged %}<p class="paged-note"><a href="/">← Back to your latest activities</a></p>{% endif %}
   {% include "_feed.html" %}
 {% else %}
 <section class="empty-feed card">

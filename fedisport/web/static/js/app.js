@@ -171,6 +171,17 @@
     document.querySelectorAll("[data-carousel]").forEach(setupCarousel);
   });
 
+  // Privacy-zone suggestion: the sketch's circle follows the chosen radius.
+  document.addEventListener("change", function (event) {
+    var select = event.target;
+    if (!select.matches || !select.matches("[data-zone-radius]")) return;
+    var form = select.closest("form");
+    var svg = form && form.querySelector("[data-m-per-px]");
+    var circle = form && form.querySelector("[data-zone-circle]");
+    if (!svg || !circle) return;
+    circle.setAttribute("r", (parseFloat(select.value) / parseFloat(svg.getAttribute("data-m-per-px"))).toFixed(1));
+  });
+
   // Prefill the timezone field with the browser's zone (onboarding, settings).
   document.addEventListener("DOMContentLoaded", function () {
     var tz;

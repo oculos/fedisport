@@ -82,6 +82,7 @@ async def create_activity(
     avg_hr: Annotated[str, Form()] = "",
     avg_power: Annotated[str, Form()] = "",
     pool_length: Annotated[str, Form()] = "",
+    location: Annotated[str, Form()] = "",
     gear: Annotated[list[int] | None, Form()] = None,
     uid: int = oidc.RequireUser,
 ):
@@ -101,6 +102,7 @@ async def create_activity(
         avg_hr=avg_hr,
         avg_power=avg_power,
         pool_length=_int_or_none(pool_length),
+        location=location,
         gear_ids=tuple(gear or ()),
     )
     try:
@@ -141,12 +143,13 @@ async def save_activity(
     visibility: Annotated[str, Form()],
     notes: Annotated[str, Form()] = "",
     effort: Annotated[str, Form()] = "",
+    location: Annotated[str | None, Form()] = None,
     uid: int = oidc.RequireUser,
 ):
     oidc.check_csrf(request, csrf)
     a = await _owned(db, activity_id, uid)
     try:
-        update_details(a, title, notes, visibility, _int_or_none(effort))
+        update_details(a, title, notes, visibility, _int_or_none(effort), location)
     except ActivityError as exc:
         user = await db.get(User, uid)
         ctx = {"a": a, "error": str(exc), "photos": await photos_for(db, a.id), "flash": []}

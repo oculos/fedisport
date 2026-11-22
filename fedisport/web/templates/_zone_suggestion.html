@@ -1,16 +1,42 @@
+{# A privacy-zone suggestion. Expects `s` (ZoneSuggestion) and `sk` (suggestion_sketch). #}
 <form method="post" action="/settings/zones" class="suggestion">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <input type="hidden" name="lat" value="{{ '%.6f'|format(s.lat) }}">
   <input type="hidden" name="lon" value="{{ '%.6f'|format(s.lon) }}">
-  <div class="suggestion-text">
-    <strong>{{ s.count }} of your routes start or end in the same place</strong>
-    <span>Often that's home. Make it a private area?</span>
+  <input type="hidden" name="period" value="{{ s.period }}">
+  <div class="suggestion-body">
+    {% if sk %}
+    <svg class="zone-sketch" viewBox="0 0 {{ sk.w }} {{ sk.h }}" data-m-per-px="{{ sk.m_per_px }}"
+         role="img" aria-label="Sketch of your routes around this place, with the proposed private area">
+      <rect class="sketch-bg" width="{{ sk.w }}" height="{{ sk.h }}" rx="8" />
+      {% for d in sk.paths %}<path class="sketch-route" d="{{ d }}" />{% endfor %}
+      <circle class="sketch-zone" cx="{{ sk.w / 2 }}" cy="{{ sk.h / 2 }}" r="{{ (400 / sk.m_per_px)|round(1) }}" data-zone-circle />
+      <circle class="sketch-centre" cx="{{ sk.w / 2 }}" cy="{{ sk.h / 2 }}" r="3" />
+      {% set bar = (200 / sk.m_per_px)|round(1) %}
+      <line class="sketch-scale" x1="10" y1="{{ sk.h - 12 }}" x2="{{ 10 + bar }}" y2="{{ sk.h - 12 }}" />
+      <text class="sketch-scale-label" x="10" y="{{ sk.h - 17 }}">200 m</text>
+    </svg>
+    {% endif %}
+    <div class="suggestion-text">
+      <strong>{{ s.count }} of your route starts and ends are in this spot{% if s.period %} <span class="suggestion-period">{{ s.period }}</span>{% endif %}</strong>
+      <span>Often that's home. Hide it, so routes are cut before they reach it? If it doesn't matter any more (an old workplace, say), choose “Don't hide”: it's saved as a visible place you can switch to hidden later.</span>
+      {% if sk and sk.links %}
+      <span class="suggestion-links">Seen in
+        {% for l in sk.links %}<a href="/activities/{{ l.id }}">{{ l.title }}</a> <small>({{ l.when.strftime("%-d %b %Y") }})</small>{{ "," if not loop.last }}{% endfor %}{% if sk.more %} and {{ sk.more }} more{% endif %}.
+      </span>
+      {% endif %}
+      {% if sk %}
+      <span class="suggestion-osm"><a href="{{ sk.osm }}" target="_blank" rel="noopener noreferrer">Open in OpenStreetMap ↗</a>
+        <small>opens openstreetmap.org, which then sees this location</small></span>
+      {% endif %}
+    </div>
   </div>
   <div class="suggestion-actions">
-    <input name="label" value="Home" maxlength="40" aria-label="Name">
-    <select name="radius_m" aria-label="Radius">
+    <input name="label" value="" maxlength="40" aria-label="Name" placeholder="Name it: home, old job…">
+    <select name="radius_m" aria-label="Radius" data-zone-radius>
       <option value="200">200 m</option><option value="400" selected>400 m</option><option value="800">800 m</option>
     </select>
-    <button class="btn" type="submit">Hide this area</button>
+    <button class="btn" type="submit" name="hidden" value="1">Hide this area</button>
+    <button class="btn btn-quiet" type="submit" name="hidden" value="0">Don't hide</button>
   </div>
 </form>

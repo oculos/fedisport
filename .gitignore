@@ -1,19 +1,51 @@
+# --- Python ------------------------------------------------------------------
 __pycache__/
 *.py[cod]
 .venv/
 venv/
+*.egg-info/
+dist/
+build/
 .pytest_cache/
 .ruff_cache/
-dist/
-*.egg-info/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
 
-# secrets and local data: never commit
+# --- Editors & OS ------------------------------------------------------------
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*~
+
+# --- Secrets: never commit ---------------------------------------------------
 .env
 .env*
 !.env.example
 *.pem
+*.key
+*.p12
+*.pfx
+
+# --- Personal sport data: never commit ---------------------------------------
+# Real activity files and archives contain GPS tracks (often of someone's home).
+# Tests build their own synthetic data; real files are passed in via
+# FEDISPORT_FIT_FIXTURE and live outside the repo.
 *.fit
+*.fit.gz
 *.gpx
+*.gpx.gz
 *.tcx
-!tests/fixtures/**
+*.tcx.gz
+*.zip
+export_*/
 uploads/
+data/
+!tests/fixtures/**
+
+# --- Local runtime -----------------------------------------------------------
+*.log
+*.pid
+compose.override.yaml

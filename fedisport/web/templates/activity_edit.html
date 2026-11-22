@@ -7,6 +7,10 @@
   <form method="post" action="/activities/{{ a.id }}/edit" class="form card">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label>Title <input name="title" value="{{ a.title }}" maxlength="120" required></label>
+    <label>Location
+      <input name="location" value="{{ a.location_name or '' }}" maxlength="120" placeholder="e.g. Oslo, Norway">
+      {% if a.location_source == "geocoded" %}<small>Found automatically from where the route starts (town level). Change it to anything you like.</small>{% endif %}
+    </label>
     <label>Notes <textarea name="notes" rows="4" maxlength="5000">{{ a.notes or "" }}</textarea></label>
     <fieldset class="effort">
       <legend>Effort <small>optional</small></legend>

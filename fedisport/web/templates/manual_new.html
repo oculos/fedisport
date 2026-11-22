@@ -29,6 +29,9 @@
 
     <div id="sport-fields">{% include "_manual_fields.html" %}</div>
 
+    <label>Location <small>optional</small>
+      <input name="location" value="{{ v.location or '' }}" maxlength="120" placeholder="Where was it? e.g. Frognerparken, Oslo">
+    </label>
     <label>Title <input name="title" value="{{ v.title or '' }}" maxlength="120" placeholder="Leave empty for an automatic title, like “Morning swim”"></label>
     <label>Notes <textarea name="notes" rows="3" maxlength="5000" placeholder="How did it feel?">{{ v.notes or "" }}</textarea></label>
 

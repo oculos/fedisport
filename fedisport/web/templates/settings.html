@@ -43,22 +43,31 @@
       {% for m in trim_choices %}
       <label class="choice-row">
         <input type="radio" name="privacy_trim_m" value="{{ m }}"{% if user.privacy_trim_m == m %} checked{% endif %}>
-        <span>{% if m == 0 %}Don't hide{% else %}First and last {{ m }} m{% endif %}</span>
+        <span>{% if m == 0 %}Show full routes{% else %}Hide the first and last {{ m }} m{% endif %}</span>
       </label>
       {% endfor %}
     </fieldset>
     <button class="btn btn-quiet" type="submit">Save</button>
   </form>
 
-  <h3 class="sub-title">Private areas</h3>
-  <p class="hint">Routes are cut where they enter one of these areas, plus a little extra so the edge doesn't give the centre away. This applies to everything you've already uploaded too.</p>
+  <h3 class="sub-title">Places</h3>
+  <p class="hint">Routes are cut where they enter a <strong>hidden</strong> place, plus a little extra so the edge doesn't give the centre away. <strong>Visible</strong> places are ones you chose not to hide; they just aren't suggested again. Switching either way updates everything you've already uploaded.</p>
   {% if zones %}
   <ul class="zone-list">
     {% for z in zones %}
-    <li>
-      <span class="zone-dot" aria-hidden="true"></span>
-      <span class="zone-name">{{ z.label }}</span>
-      <span class="zone-meta">{{ z.radius_m|int }} m radius</span>
+    <li class="zone-row{% if not z.hidden %} zone-visible{% endif %}">
+      <span class="zone-dot{% if not z.hidden %} zone-dot-off{% endif %}" aria-hidden="true"></span>
+      <form method="post" action="/settings/zones/{{ z.id }}" class="zone-rename">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input name="label" value="{{ z.label }}" maxlength="40" aria-label="Name of this place">
+        <button class="linkish" type="submit">Rename</button>
+      </form>
+      <span class="zone-chip">{{ "Hidden" if z.hidden else "Visible" }} · {{ z.radius_m|int }} m</span>
+      <form method="post" action="/settings/zones/{{ z.id }}" class="inline">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="hidden" value="{{ '0' if z.hidden else '1' }}">
+        <button class="linkish" type="submit">{{ "Show routes here" if z.hidden else "Hide routes here" }}</button>
+      </form>
       <form method="post" action="/settings/zones/{{ z.id }}/delete" class="inline">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <button class="linkish danger" type="submit">Remove</button>
@@ -70,9 +79,22 @@
   <p class="muted">No private areas yet.</p>
   {% endif %}
 
-  {% for s in suggestions %}
+  {% if suggestions %}
+  <div class="suggestions-head">
+    <h3 class="sub-title">Suggested ({{ suggestions|length }})</h3>
+    {% if suggestions|length > 1 %}
+    <form method="post" action="/settings/zones/leave-visible" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn btn-quiet btn-small" type="submit">Leave all of these visible</button>
+    </form>
+    {% endif %}
+  </div>
+  <p class="hint">Places where at least three of your activities start or end. Hide the ones that matter (home, work); leave the rest visible. You can change your mind for any of them later.</p>
+  {% for s, sk in suggestions %}
   {% include "_zone_suggestion.html" %}
   {% endfor %}
+  {% endif %}
+
   {% if not suggestions and not zones %}
   <p class="hint">Upload a few activities and Fedisport will suggest places you often start from, or use "Hide this start" on any activity.</p>
   {% endif %}

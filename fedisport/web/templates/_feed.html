@@ -1,35 +1,4 @@
-{# A list of activity cards. Expects `items` from web/feed.py. #}
-<ul class="feed feed-cards">
-  {% for it in items %}
-  <li>
-    <a href="/activities/{{ it.id }}" class="feed-card">
-      <div class="feed-card-main">
-        <div class="feed-card-top">
-          <span class="chip">{{ it.sport }}</span>
-          <span class="feed-when">{{ it.when.strftime("%a %-d %b · %H:%M") }}</span>
-          {% if it.manual %}<small class="manual-mark">manual</small>{% endif %}
-          {% if it.visibility == "private" %}<small class="manual-mark">only you</small>{% endif %}
-        </div>
-        <div class="feed-card-title">{{ it.title }}</div>
-        <dl class="feed-stats">
-          {% for t in it.stats %}
-          <div><dt>{{ t.label }}</dt><dd>{{ t.value }}{% if t.unit %}<small>{{ t.unit }}</small>{% endif %}</dd></div>
-          {% endfor %}
-        </dl>
-      </div>
-      {% if it.photo %}
-      <span class="feed-photo">
-        <img src="/photos/{{ it.photo[0] }}/thumb.webp" alt="" width="90" height="90" loading="lazy">
-        {% if it.photo[1] > 1 %}<span class="feed-photo-more">+{{ it.photo[1] - 1 }}</span>{% endif %}
-      </span>
-      {% endif %}
-      {% if it.route %}
-      <svg class="feed-route" viewBox="0 0 120 90" aria-hidden="true">
-        <path class="route-casing" d="{{ it.route.outline }}" />
-        {% for seg in it.route.segments %}<path class="route-seg{% if seg.step >= 0 %} pace-{{ seg.step }}{% endif %}" d="{{ seg.path }}" />{% endfor %}
-      </svg>
-      {% endif %}
-    </a>
-  </li>
-  {% endfor %}
+{# The activity list. Pages after the first are appended by htmx as you scroll. #}
+<ul class="feed feed-cards" aria-label="Activities">
+  {% include "_feed_page.html" %}
 </ul>

@@ -72,13 +72,9 @@ async def settings_page(request: Request, db: DB, uid: int = oidc.RequireUser):
     user = await db.get(User, uid)
     zones = (
         await db.execute(
-            select(
-                ZoneRow.id,
-                ZoneRow.label,
-                ZoneRow.radius_m,
-            )
+            select(ZoneRow.id, ZoneRow.label, ZoneRow.radius_m, ZoneRow.hidden)
             .where(ZoneRow.user_id == uid)
-            .order_by(ZoneRow.id)
+            .order_by(ZoneRow.hidden.desc(), ZoneRow.id)
         )
     ).all()
     return render(
@@ -86,7 +82,10 @@ async def settings_page(request: Request, db: DB, uid: int = oidc.RequireUser):
         "settings.html",
         {
             "zones": zones,
-            "suggestions": await privacy.suggest_zones(db, uid),
+            "suggestions": [
+                (s, await privacy.suggestion_sketch(db, uid, s))
+                for s in (await privacy.suggest_zones(db, uid))[:20]
+            ],
             "modes": PROFILE_MODES,
             "timezones": all_timezones(),
             "trim_choices": privacy.TRIM_CHOICES,
@@ -147,9 +146,13 @@ async def add_zone(
     lat: Annotated[float | None, Form()] = None,
     lon: Annotated[float | None, Form()] = None,
     activity_id: Annotated[int | None, Form()] = None,
+    hidden: Annotated[str, Form()] = "1",
+    period: Annotated[str, Form()] = "",
     uid: int = oidc.RequireUser,
 ):
-    """Either a suggested point (lat/lon), or "hide where this activity started"."""
+    """Either a suggested point (lat/lon), or "hide where this activity started".
+    hidden=0 is "Don't hide": the place is saved as visible (not suggested again),
+    and can be switched to hidden later."""
     oidc.check_csrf(request, csrf)
     if activity_id is not None:
         row = (
@@ -170,16 +173,22 @@ async def add_zone(
     if lat is None or lon is None:
         raise HTTPException(400)
     try:
-        await privacy.add_zone(db, uid, lat, lon, radius_m, label)
+        keep_hidden = hidden != "0"
+        if not label.strip() and period:
+            label = f"{'Private area' if keep_hidden else 'Visible place'} ({period})"
+        await privacy.add_zone(db, uid, lat, lon, radius_m, label, hidden=keep_hidden)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     await _apply_privacy(db, uid)
     if activity_id is not None:
         return RedirectResponse(f"/activities/{activity_id}", status_code=303)
+    back = safe_back(request, "/settings")
+    if back == "/":
+        return RedirectResponse("/", status_code=303)  # stay on the feed
     return RedirectResponse("/settings?saved=zones#privacy", status_code=303)
 
 
-@router.post("/settings/zones/{zone_id}/delete")
+@router.post("/settings/zones/{zone_id:int}/delete")
 async def delete_zone(
     request: Request,
     db: DB,
@@ -190,4 +199,43 @@ async def delete_zone(
     oidc.check_csrf(request, csrf)
     await db.execute(delete(ZoneRow).where(ZoneRow.id == zone_id, ZoneRow.user_id == uid))
     await _apply_privacy(db, uid)
+    return RedirectResponse("/settings?saved=zones#privacy", status_code=303)
+
+
+@router.post("/settings/zones/{zone_id:int}")
+async def edit_zone(
+    request: Request,
+    db: DB,
+    zone_id: int,
+    csrf: Annotated[str, Form()],
+    label: Annotated[str | None, Form()] = None,
+    hidden: Annotated[str | None, Form()] = None,
+    uid: int = oidc.RequireUser,
+):
+    """Rename a place, or switch it between hidden and visible (routes are re-trimmed)."""
+    oidc.check_csrf(request, csrf)
+    zone = await db.get(ZoneRow, zone_id)
+    if zone is None or zone.user_id != uid:
+        raise HTTPException(404)
+    if label is not None:
+        zone.label = label.strip()[:40] or zone.label
+    if hidden is not None and (hidden != "0") != zone.hidden:
+        zone.hidden = hidden != "0"
+        await db.flush()
+        await _apply_privacy(db, uid)  # cutting starts or stops on every route
+    await db.commit()
+    return RedirectResponse("/settings?saved=zones#privacy", status_code=303)
+
+
+@router.post("/settings/zones/leave-visible")
+async def leave_all_visible(
+    request: Request, db: DB, csrf: Annotated[str, Form()], uid: int = oidc.RequireUser
+):
+    """Triage in one click: every place currently suggested is saved as visible. Each
+    can still be renamed or switched to hidden later."""
+    oidc.check_csrf(request, csrf)
+    for s in await privacy.suggest_zones(db, uid):
+        label = f"Visible place ({s.period})" if s.period else "Visible place"
+        await privacy.add_zone(db, uid, s.lat, s.lon, 400, label, hidden=False)
+    await db.commit()  # visible places don't change any route: no re-trim needed
     return RedirectResponse("/settings?saved=zones#privacy", status_code=303)

@@ -50,6 +50,7 @@ class ManualInput:
     avg_hr: str = ""
     avg_power: str = ""
     pool_length: int | None = None  # 25 | 50 | 0 (open water)
+    location: str = ""
     gear_ids: tuple[int, ...] = ()
 
 
@@ -127,6 +128,8 @@ async def create_manual_activity(db: AsyncSession, user: User, f: ManualInput) -
         avg_hr=avg_hr,
         avg_power=avg_power,
         totals_source="manual",
+        location_name=f.location.strip()[:120] or None,
+        location_source="manual" if f.location.strip() else None,
         extra=extra,
         visibility=f.visibility,
     )

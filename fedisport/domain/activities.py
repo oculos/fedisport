@@ -12,7 +12,12 @@ class ActivityError(ValueError):
 
 
 def update_details(
-    activity: Activity, title: str, notes: str, visibility: str, effort: int | None
+    activity: Activity,
+    title: str,
+    notes: str,
+    visibility: str,
+    effort: int | None,
+    location: str | None = None,
 ) -> None:
     if visibility not in ("public", "followers", "private"):
         raise ActivityError("Pick who can see it")
@@ -22,6 +27,10 @@ def update_details(
     activity.notes = notes.strip()[:5000] or None
     activity.visibility = visibility
     activity.effort = effort
+    if location is not None and location.strip() != (activity.location_name or ""):
+        # typed by the user: wins over geocoding, and an emptied field stays empty
+        activity.location_name = location.strip()[:120] or None
+        activity.location_source = "manual"
 
 
 async def delete_activity(db: AsyncSession, activity: Activity) -> None:

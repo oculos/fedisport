@@ -8,7 +8,7 @@
       <span class="avatar" aria-hidden="true">{{ a.athlete.name[0] }}</span>
       <div>
         <div class="who-name"><a href="{{ profile_url }}">{{ a.athlete.name }}</a></div>
-        <div class="who-meta">{{ a.athlete.handle }} · {{ a.start_time.strftime("%A %-d %B %Y, %H:%M") }}</div>
+        <div class="who-meta">{{ a.athlete.handle }} · {{ a.start_time.strftime("%A %-d %B %Y, %H:%M") }}{% if location %} · <span class="where">{{ location }}</span>{% endif %}</div>
       </div>
     </div>
     <span class="chip">{{ a.sport_name }}</span>
@@ -157,7 +157,7 @@
 
   <footer class="activity-foot">
     <span class="visibility">{{ a.visibility }}</span>
-    <span>{{ a.source_note }}</span>
+    <span>{{ a.source_note }}{% if location_source == "geocoded" %} · place names © <a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">OpenStreetMap</a> contributors{% endif %}</span>
   </footer>
 </article>
 {% endblock %}

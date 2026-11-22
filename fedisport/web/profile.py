@@ -10,7 +10,7 @@ from fedisport.auth import oidc
 from fedisport.config import get_settings
 from fedisport.db.models import Activity, User
 from fedisport.web.common import DB, render
-from fedisport.web.feed import feed_items
+from fedisport.web.feed import feed_page
 
 router = APIRouter()
 
@@ -36,7 +36,7 @@ async def profile(request: Request, db: DB, username: str):
     show_activities = is_owner or owner.profile_mode == "open"
 
     year = datetime.now(UTC).year
-    year_totals, all_time, recent = [], None, []
+    year_totals, all_time, page = [], None, None
     if show_activities:
         cond = visible_to(viewer, owner)
         year_totals = (
@@ -62,7 +62,19 @@ async def profile(request: Request, db: DB, username: str):
                 ).where(cond)
             )
         ).one()
-        recent = await feed_items(db, cond, viewer.timezone if viewer else owner.timezone, limit=12)
+        page = await feed_page(
+            db,
+            cond,
+            viewer.timezone if viewer else owner.timezone,
+            before=request.query_params.get("before"),
+        )
+        if request.query_params.get("before") and request.headers.get("hx-request") == "true":
+            ctx = {
+                "page": page,
+                "more_base": f"/@{owner.username}",
+                "prev_month": request.query_params.get("m"),
+            }
+            return render(request, "_feed_page.html", ctx, viewer)
 
     return render(
         request,
@@ -75,7 +87,9 @@ async def profile(request: Request, db: DB, username: str):
             "year": year,
             "year_totals": year_totals,
             "all_time": all_time,
-            "recent": recent,
+            "page": page,
+            "more_base": f"/@{owner.username}",
+            "prev_month": request.query_params.get("m"),
             "tz": viewer.timezone if viewer else owner.timezone,
         },
         viewer,

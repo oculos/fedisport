@@ -1,0 +1,52 @@
+{# One page of feed cards, with month headings and the "older" loader at the end.
+   Expects `page` (feed.FeedPage), `more_base` (URL to append ?before= to), `prev_month`. #}
+{% set ns = namespace(month=prev_month or "") %}
+{% for it in page.items %}
+  {% if it.month != ns.month %}
+  {% set ns.month = it.month %}
+  {% set mt = page.months.get(it.month) %}
+  <li class="feed-month">
+    <h2>{{ mt.label if mt else it.when.strftime("%B %Y") }}</h2>
+    {% if mt %}<span>{{ mt.n }} {{ "activity" if mt.n == 1 else "activities" }}{% if mt.km >= 0.1 %} · {{ "{:,.0f}".format(mt.km) if mt.km >= 100 else "{:,.1f}".format(mt.km) }} km{% endif %} · {{ fmt.duration(mt.time_s) }}</span>{% endif %}
+  </li>
+  {% endif %}
+  <li>
+    <a href="/activities/{{ it.id }}" class="feed-card">
+      <div class="feed-card-main">
+        <div class="feed-card-top">
+          <span class="chip">{{ it.sport }}</span>
+          <span class="feed-when">{{ it.when.strftime("%a %-d %b · %H:%M") }}{% if it.location %} · {{ it.location }}{% endif %}</span>
+          {% if it.manual %}<small class="manual-mark">manual</small>{% endif %}
+          {% if it.visibility == "private" %}<small class="manual-mark">only you</small>{% endif %}
+        </div>
+        <div class="feed-card-title">{{ it.title }}</div>
+        <dl class="feed-stats">
+          {% for t in it.stats %}
+          <div><dt>{{ t.label }}</dt><dd>{{ t.value }}{% if t.unit %}<small>{{ t.unit }}</small>{% endif %}</dd></div>
+          {% endfor %}
+        </dl>
+      </div>
+      {% if it.photo %}
+      <span class="feed-photo">
+        <img src="/photos/{{ it.photo[0] }}/thumb.webp" alt="" width="90" height="90" loading="lazy">
+        {% if it.photo[1] > 1 %}<span class="feed-photo-more">+{{ it.photo[1] - 1 }}</span>{% endif %}
+      </span>
+      {% endif %}
+      {% if it.route %}
+      <svg class="feed-route" viewBox="0 0 120 90" aria-hidden="true">
+        <path class="route-casing" d="{{ it.route.outline }}" />
+        {% for seg in it.route.segments %}<path class="route-seg{% if seg.step >= 0 %} pace-{{ seg.step }}{% endif %}" d="{{ seg.path }}" />{% endfor %}
+      </svg>
+      {% endif %}
+    </a>
+  </li>
+{% endfor %}
+{% if page.next_cursor %}
+{% set more_url = more_base ~ ("&" if "?" in more_base else "?") ~ "before=" ~ page.next_cursor ~ "&m=" ~ ns.month %}
+<li class="feed-more" hx-get="{{ more_url }}" hx-trigger="revealed" hx-swap="outerHTML">
+  <a href="{{ more_url }}" class="btn btn-quiet">Show older activities</a>
+  <span class="feed-more-loading" aria-hidden="true">Loading…</span>
+</li>
+{% elif page.items %}
+<li class="feed-end">That's everything</li>
+{% endif %}

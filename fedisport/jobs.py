@@ -51,6 +51,7 @@ async def _process(source_file_id: int) -> int | None:
 @app.task(name="ingest.process_upload", queue="ingest", retry=RETRY)
 async def process_upload(source_file_id: int) -> None:
     await _process(source_file_id)
+    await enqueue_fill_locations()  # a place name for the new activity
 
 
 @app.task(name="import.process_file", queue="import", retry=RETRY)
@@ -91,6 +92,7 @@ async def pump_import(import_id: int) -> None:
                 .values(finished_at=datetime.now(UTC))
             )
             await db.commit()
+            await enqueue_fill_locations()  # place names for the whole import, politely
             return
     for source_file_id in ids:
         # files already waiting keep their place (lock); one being processed right now may
@@ -187,3 +189,21 @@ async def import_archive(import_id: int) -> None:
                 os.remove(imp.archive_path)  # originals now live encrypted in storage
             imp.archive_path = None
     await pump_import(import_id)
+
+
+@app.periodic(cron="*/15 * * * *")
+@app.task(name="maintenance.fill_locations", queue="maintenance", lock="geocoder")
+async def fill_locations_job(timestamp: int | None = None) -> None:
+    """Town-level place names for new activities. One run at a time (job lock) keeps
+    requests to the geocoder at ≤1/s even if runs overlap."""
+    from fedisport.domain.geocode import fill_locations
+
+    async with get_sessionmaker()() as db:
+        stats = await fill_locations(db)
+    if stats.get("enabled") and stats["activities"]:
+        log.info("locations: %s", stats)
+
+
+async def enqueue_fill_locations() -> None:
+    with contextlib.suppress(procrastinate.exceptions.AlreadyEnqueued):
+        await fill_locations_job.configure(queueing_lock="fill-locations").defer_async()

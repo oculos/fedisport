@@ -255,7 +255,9 @@ async def test_trim_setting_applies_to_uploads_and_new_zones_rewrite_old_routes(
 
     async def public_points():
         return await db.scalar(
-            select(func.ST_NPoints(Activity.route_public)).where(Activity.id == activity.id)
+            select(func.coalesce(func.ST_NPoints(Activity.route_public), 0)).where(
+                Activity.id == activity.id
+            )
         )
 
     trimmed = await public_points()
@@ -958,6 +960,11 @@ def test_imports_are_pumped_a_few_files_at_a_time_and_finish(web, monkeypatch):
     monkeypatch.setattr(
         jobs.process_import_file, "configure", lambda **o: RecordingTask(deferred, **o)
     )
+
+    async def no_locations():  # the location job needs an open queue; not under test here
+        return None
+
+    monkeypatch.setattr(jobs, "enqueue_fill_locations", no_locations)
     import_id, _ = anyio.run(_seed_import, 20)
 
     async def scenario():
@@ -1072,4 +1079,402 @@ def test_progress_estimates_time_left_and_the_feed_shows_a_banner(web):
     assert "import-banner" in home and "10 of 30" in home and "min" in home
     # the import's pending files belong to the banner, not the "Processing…" upload box
     assert "Processing…" not in home and 'hx-get="/uploads/status"' not in home
+    web.cookies.clear()
+
+
+# --- feed paging ----------------------------------------------------------------------
+
+
+async def _seed_many(username: str, n: int):
+    """n activities, one a day going back from 2026-11-20, every 7th followers-only."""
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from fedisport.config import get_settings
+    from fedisport.db.models import Activity
+
+    engine = create_async_engine(get_settings().database_url)
+    async with async_sessionmaker(engine, expire_on_commit=False)() as s:
+        u = await make_user(s, username)
+        u.profile_mode = "open"
+        for i in range(n):
+            s.add(
+                Activity(
+                    user_id=u.id,
+                    source="manual",
+                    sport="run",
+                    title=f"Run {i:03d}",
+                    start_time=datetime(2026, 11, 20, 7, tzinfo=UTC) - timedelta(days=i),
+                    elapsed_s=1800,
+                    moving_s=1800,
+                    distance_m=5000,
+                    visibility="followers" if i % 7 == 3 else "public",
+                )
+            )
+        await s.commit()
+        uid = u.id
+    await engine.dispose()
+    return uid
+
+
+def test_feed_pages_through_everything_once_with_month_headings(web):
+    import re
+
+    import anyio
+
+    uid = anyio.run(_seed_many, "pager", 45)
+    login_as(web, uid)
+    titles, months, url, pages = [], [], "/", 0
+    while url:
+        r = web.get(url, headers={"HX-Request": "true"} if pages else {})
+        assert r.status_code == 200
+        if pages:
+            assert "<html" not in r.text  # htmx gets just the next cards
+        titles += re.findall(r'feed-card-title">(Run \d+)<', r.text)
+        months += re.findall(r'class="feed-month">\s*<h2>([^<]+)</h2>', r.text)
+        tail = r.text.split('class="feed-more"', 1)
+        nxt = re.search(r'hx-get="([^"]+)"', tail[1]) if len(tail) > 1 else None
+        url = nxt.group(1).replace("&amp;", "&") if nxt else None
+        pages += 1
+    assert titles == [f"Run {i:03d}" for i in range(45)]  # all, newest first, no repeats
+    assert pages == 3
+    assert months == ["November 2026", "October 2026"]  # never repeated across pages
+    assert "everything" in r.text  # the end is marked
+    web.cookies.clear()
+
+
+def test_profile_pages_only_show_what_visitors_may_see(web):
+    import re
+
+    import anyio
+
+    anyio.run(_seed_many, "publicpager", 30)
+    first = web.get("/@publicpager").text  # anonymous visitor
+    shown = re.findall(r'feed-card-title">(Run \d+)<', first)
+    nxt = re.search(r'hx-get="([^"]+)"', first)
+    rest = web.get(nxt.group(1).replace("&amp;", "&"), headers={"HX-Request": "true"}).text
+    shown += re.findall(r'feed-card-title">(Run \d+)<', rest)
+    hidden = {f"Run {i:03d}" for i in range(30) if i % 7 == 3}
+    assert set(shown) == {f"Run {i:03d}" for i in range(30)} - hidden
+    assert len(shown) == len(set(shown))
+
+
+def test_bad_cursor_starts_from_the_newest(web):
+    import anyio
+
+    uid = anyio.run(_seed_many, "badcursor", 3)
+    login_as(web, uid)
+    r = web.get("/?before=garbage", headers={"HX-Request": "true"})
+    assert r.status_code == 200 and "Run 000" in r.text
+    web.cookies.clear()
+
+
+async def test_zone_suggestion_comes_with_a_local_sketch_of_your_own_routes(db):
+    from fedisport.domain.ingest import accept_upload, process_source_file
+    from fedisport.domain.privacy import suggest_zones, suggestion_sketch
+
+    from .conftest import straight_line, to_gpx
+
+    user = await make_user(db, "sketchy")
+    for k in range(3):  # three runs leaving the same spot, slightly different paths
+        pts = straight_line(101)
+        for i, s in enumerate(pts):
+            s.lon += 0.0002 * k * (i / 100)
+            s.time = s.time.replace(day=1 + k)
+        up = await accept_upload(db, user.id, f"r{k}.gpx", to_gpx(pts))
+        await process_source_file(db, up.source_file.id)
+
+    [s, *_] = await suggest_zones(db, user.id)
+    assert s.count >= 3 and len(s.activity_ids) == 3  # starts read from stored points
+    sk = await suggestion_sketch(db, user.id, s)
+    assert len(sk["paths"]) == 3 and all(p.startswith("M") for p in sk["paths"])
+    assert len(sk["links"]) == 3 and sk["more"] == 0
+    assert sk["osm"].startswith("https://www.openstreetmap.org/?mlat=60.0")
+    assert 7 < sk["m_per_px"] < 8  # ±900 m across 240 px
+
+
+def test_dont_hide_saves_a_visible_place_that_can_be_renamed_and_hidden_later(web):
+    import re
+    from datetime import UTC, datetime, timedelta
+
+    import anyio
+
+    async def seed():
+        from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+        from fedisport.config import get_settings
+        from fedisport.domain.ingest import accept_upload, process_source_file
+
+        from .conftest import straight_line, to_gpx
+
+        engine = create_async_engine(get_settings().database_url)
+        async with async_sessionmaker(engine, expire_on_commit=False)() as s:
+            u = await make_user(s, "oldjob")
+            this_year = datetime.now(UTC).year
+            # "old job": 3 runs from (60, 10) in 2018; "home": 3 recent runs from (61, 11)
+            for k, (lat0, lon0, year) in enumerate(
+                [(60, 10, 2018)] * 3 + [(61, 11, this_year)] * 3
+            ):
+                pts = straight_line(30)
+                for i, pt in enumerate(pts):
+                    pt.lat, pt.lon = lat0 + i * 0.0001, lon0 + 0.00005 * k
+                    pt.time = datetime(year, 3, 1 + k, 7, tzinfo=UTC) + timedelta(seconds=3 * i)
+                up = await accept_upload(s, u.id, f"{k}.gpx", to_gpx(pts))
+                await process_source_file(s, up.source_file.id)
+            await s.commit()
+            uid = u.id
+        await engine.dispose()
+        return uid
+
+    def suggested_lats(html):
+        return re.findall(r'name="lat" value="(\d+)\.\d+">', html)
+
+    uid = anyio.run(seed)
+    login_as(web, uid)
+    page = web.get("/settings").text
+    assert "2018" in re.findall(r'class="suggestion-period">([^<]+)<', page)
+    old = re.search(
+        r'name="lat" value="(60\.\d+)">\s*<input type="hidden" name="lon" value="([\d.]+)">', page
+    )
+    csrf = page.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+
+    r = web.post(
+        "/settings/zones",
+        follow_redirects=False,
+        headers={"referer": "http://testserver/"},
+        data={
+            "csrf": csrf,
+            "lat": old.group(1),
+            "lon": old.group(2),
+            "radius_m": "400",
+            "label": "",
+            "period": "2018",
+            "hidden": "0",
+        },
+    )
+    assert r.status_code == 303 and r.headers["location"] == "/"  # back on the feed
+    page = web.get("/settings").text
+    assert "60" not in suggested_lats(page)  # the old job (start and end points) isn't offered
+    assert "61" in suggested_lats(page)  # home still is
+    assert 'value="Visible place (2018)"' in page and "Hide routes here" in page
+
+    zone_id = re.search(r'action="/settings/zones/(\d+)" class="zone-rename"', page).group(1)
+    web.post(f"/settings/zones/{zone_id}", data={"csrf": csrf, "label": "Old job"})
+    assert 'value="Old job"' in web.get("/settings").text
+
+    async def public_points():
+        from sqlalchemy import func, select
+
+        from fedisport.db import get_sessionmaker
+        from fedisport.db.models import Activity
+
+        async with get_sessionmaker()() as db:
+            return sorted(
+                (
+                    await db.scalars(
+                        select(func.coalesce(func.ST_NPoints(Activity.route_public), 0)).where(
+                            Activity.user_id == uid
+                        )
+                    )
+                ).all()
+            )
+
+    before = anyio.run(public_points)
+    web.post(f"/settings/zones/{zone_id}", data={"csrf": csrf, "hidden": "1"})  # regret: hide it
+    after = anyio.run(public_points)
+    assert sum(after) < sum(before)  # the old-job runs are now cut at that place
+    assert "Show routes here" in web.get("/settings").text
+    web.cookies.clear()
+
+
+# --- place names (reverse geocoding) ----------------------------------------------------
+
+
+@pytest.fixture
+def geocoder_on(monkeypatch):
+    from fedisport import config
+    from fedisport.domain import geocode
+
+    monkeypatch.setenv("FEDISPORT_GEOCODER", "nominatim")
+    monkeypatch.setattr(geocode, "MIN_INTERVAL_S", 0)
+    config.get_settings.cache_clear()
+    yield
+    monkeypatch.undo()
+    config.get_settings.cache_clear()
+
+
+def test_place_labels_and_grid_cells():
+    from fedisport.domain.geocode import cell_for, label_from
+
+    assert cell_for(59.91234, 10.75678) == "59.90,10.75"  # ~5 km cells: a town, not a home
+    assert cell_for(59.93, 10.78) == "59.95,10.80"
+    assert label_from({"address": {"city": "Oslo", "country": "Norway"}}) == "Oslo, Norway"
+    assert (
+        label_from({"address": {"village": "Lom", "county": "Innlandet", "country": "Norway"}})
+        == "Lom, Norway"
+    )
+    assert label_from({"address": {"country": "Norway"}}) == "Norway"
+    assert label_from({}) is None
+
+
+async def test_locations_are_looked_up_once_per_place_politely_and_never_overwrite_yours(
+    db, geocoder_on
+):
+    import httpx
+    from sqlalchemy import select
+
+    from fedisport.db.models import Activity
+    from fedisport.domain import geocode
+    from fedisport.domain.ingest import accept_upload, process_source_file
+
+    from .conftest import straight_line, to_gpx
+
+    user = await make_user(db, "wanderer")
+    user.privacy_trim_m = 500
+    starts = [(60.0, 10.0), (60.0, 10.00005), (61.5, 9.0)]  # two side by side, one far away
+    for k, (lat0, lon0) in enumerate(starts):
+        pts = straight_line(120)
+        for i, p in enumerate(pts):
+            p.lat, p.lon = lat0 + i * 0.0001, lon0
+            p.time = p.time.replace(day=1 + k)
+        up = await accept_upload(db, user.id, f"{k}.gpx", to_gpx(pts))
+        await process_source_file(db, up.source_file.id)
+    typed = (await db.scalars(select(Activity).where(Activity.user_id == user.id))).all()[0]
+    typed.location_name, typed.location_source = "My secret trail", "manual"
+    await db.commit()
+
+    calls = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        lat = float(request.url.params["lat"])
+        town = "Oslo" if lat < 61 else "Lillehammer"
+        return httpx.Response(200, json={"address": {"city": town, "country": "Norway"}})
+
+    stats = await geocode.fill_locations(db, transport=httpx.MockTransport(answer))
+    names = {
+        a.location_name
+        for a in (await db.scalars(select(Activity).where(Activity.user_id == user.id))).all()
+    }
+    assert names == {"My secret trail", "Oslo, Norway", "Lillehammer, Norway"}
+    # the job covers every user's activities; what matters: each ~1 km cell is asked once,
+    # and our two side-by-side runs shared a single request
+    cells = [(req.url.params["lat"], req.url.params["lon"]) for req in calls]
+    assert len(cells) == len(set(cells)) == stats["requests"]
+    assert sum(1 for lat, _ in cells if lat.startswith("60.0")) == 1
+    for req in calls:
+        assert req.headers["user-agent"].startswith("Fedisport/")
+        assert req.url.params["zoom"] == "10"  # town level, never streets
+        for v in (float(req.url.params["lat"]), float(req.url.params["lon"])):
+            assert abs(v / 0.05 - round(v / 0.05)) < 1e-9  # only the coarse cell is sent
+
+    calls.clear()
+    second = await geocode.fill_locations(db, transport=httpx.MockTransport(answer))
+    assert calls == [] and second["activities"] == 0  # nothing left to do
+
+
+async def test_geocoding_is_off_unless_the_instance_enables_it(db, monkeypatch):
+    from fedisport import config
+    from fedisport.domain import geocode
+
+    assert config.Settings.model_fields["geocoder"].default == "none"  # the code's default
+    monkeypatch.setenv("FEDISPORT_GEOCODER", "none")  # beats this machine's .env
+    config.get_settings.cache_clear()
+    try:
+        assert (await geocode.fill_locations(db)) == {"enabled": False}
+    finally:
+        monkeypatch.undo()
+        config.get_settings.cache_clear()
+
+
+async def test_geocoding_stops_when_told_to_slow_down(db, geocoder_on):
+    import httpx
+
+    from fedisport.domain import geocode
+    from fedisport.domain.ingest import accept_upload, process_source_file
+
+    from .conftest import straight_line, to_gpx
+
+    user = await make_user(db, "throttled")
+    for k in range(3):
+        pts = straight_line(50)
+        for i, p in enumerate(pts):
+            p.lat, p.lon = 62 + k + i * 0.0001, 8.0
+            p.time = p.time.replace(day=1 + k)
+        up = await accept_upload(db, user.id, f"t{k}.gpx", to_gpx(pts))
+        await process_source_file(db, up.source_file.id)
+    await db.commit()
+    calls = []
+
+    def busy(request):
+        calls.append(request)
+        return httpx.Response(429)
+
+    stats = await geocode.fill_locations(db, transport=httpx.MockTransport(busy))
+    assert len(calls) == 1 and stats["failed"] == 1  # stopped at the first 429
+
+
+async def test_manual_entries_and_edits_set_the_location(db):
+    from datetime import date, time
+
+    from fedisport.domain.activities import update_details
+    from fedisport.domain.manual import ManualInput, create_manual_activity
+
+    user = await make_user(db, "typist")
+    a = await create_manual_activity(
+        db,
+        user,
+        ManualInput("run", date(2026, 11, 20), time(8, 0), "30", "5", location="Sognsvann, Oslo"),
+    )
+    assert (a.location_name, a.location_source) == ("Sognsvann, Oslo", "manual")
+    update_details(a, a.title, "", "followers", None, "")
+    assert a.location_name is None and a.location_source == "manual"  # cleared on purpose
+
+
+def test_suggestions_need_three_activities_and_can_be_cleared_in_one_click(web):
+    from datetime import UTC, datetime, timedelta
+
+    import anyio
+
+    async def seed():
+        from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+        from fedisport.config import get_settings
+        from fedisport.domain.ingest import accept_upload, process_source_file
+
+        from .conftest import straight_line, to_gpx
+
+        engine = create_async_engine(get_settings().database_url)
+        async with async_sessionmaker(engine, expire_on_commit=False)() as s:
+            u = await make_user(s, "traveller")
+            # one loop on holiday (start = end), and three trips from two other places each
+            places = [(45.0, 2.0)] + [(50.0, 3.0)] * 3 + [(52.0, 4.0)] * 3
+            for k, (lat0, lon0) in enumerate(places):
+                n = 40
+                pts = straight_line(n)
+                for i, p in enumerate(pts):
+                    back = i if i <= n // 2 else n - i  # out and back: a loop
+                    p.lat, p.lon = lat0 + back * 0.0001, lon0 + 0.00003 * k
+                    p.time = datetime(2020 + k, 5, 1, 7, tzinfo=UTC) + timedelta(seconds=3 * i)
+                up = await accept_upload(s, u.id, f"{k}.gpx", to_gpx(pts))
+                await process_source_file(s, up.source_file.id)
+            await s.commit()
+            uid = u.id
+        await engine.dispose()
+        return uid
+
+    uid = anyio.run(seed)
+    login_as(web, uid)
+    page = web.get("/settings").text
+    assert "Suggested (2)" in page  # the single holiday loop doesn't count
+    assert page.index('value="52.') < page.index('value="50.')  # most recently used first
+    home = web.get("/").text
+    assert "1 of 2" in home and "Review all" in home
+
+    csrf = page.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+    web.post("/settings/zones/leave-visible", data={"csrf": csrf})
+    page = web.get("/settings").text
+    assert "Suggested (" not in page and page.count("Hide routes here") == 2
+    assert "Protect your start" not in web.get("/").text
     web.cookies.clear()

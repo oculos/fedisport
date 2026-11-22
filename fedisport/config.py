@@ -32,6 +32,10 @@ class Settings(BaseSettings):
 
     upload_dir: str = "/data/uploads"
     max_upload_bytes: int = 50 * 1024 * 1024
+    # town-level place names: "none" (default) or "nominatim" (see domain/geocode.py)
+    geocoder: str = "none"
+    geocoder_url: str = "https://nominatim.openstreetmap.org"
+    geocoder_language: str = "en"  # place names in this language ("Oslo, Norway")
     # processes for parsing and photo work: -1 = one per core minus one, 0 = inline
     cpu_workers: int = -1
     # Strava archives include photos and can be large; only activities are read from them

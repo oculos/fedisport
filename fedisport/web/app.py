@@ -28,7 +28,7 @@ from fedisport.web import photos as photo_routes
 from fedisport.web import profile, routeviz
 from fedisport.web import settings as settings_routes
 from fedisport.web.common import DB, HERE, render
-from fedisport.web.feed import feed_items
+from fedisport.web.feed import feed_page
 from fedisport.web.views import activity_view
 
 log = logging.getLogger(__name__)
@@ -194,6 +194,11 @@ def create_app(with_queue: bool = True) -> FastAPI:
         user = await oidc.current_user(request, db)
         if not user:
             return render(request, "home.html", {})
+        before = request.query_params.get("before")
+        page = await feed_page(db, Activity.user_id == user.id, user.timezone, before=before)
+        paging = {"page": page, "more_base": "/", "prev_month": request.query_params.get("m")}
+        if before and request.headers.get("hx-request") == "true":
+            return render(request, "_feed_page.html", paging, user)  # the next cards only
         year = datetime.now(UTC).year
         totals = (
             await db.execute(
@@ -218,14 +223,20 @@ def create_app(with_queue: bool = True) -> FastAPI:
             {
                 "year": year,
                 "totals": totals,
-                "items": await feed_items(db, Activity.user_id == user.id, user.timezone),
+                **paging,
+                "paged": bool(before),  # no-JS "older" link: offer a way back
                 "flash": request.session.pop("flash", []),
                 "importing": await import_routes.running_import(db, user.id),
-                "suggestions": await privacy.suggest_zones(db, user.id),
+                **await _suggestion_ctx(db, user.id),
                 **await _uploads(db, user.id),
             },
             user,
         )
+
+    async def _suggestion_ctx(db: AsyncSession, user_id: int) -> dict:
+        found = await privacy.suggest_zones(db, user_id)
+        first = [(s, await privacy.suggestion_sketch(db, user_id, s)) for s in found[:1]]
+        return {"suggestions": first, "suggestions_total": len(found)}
 
     async def _uploads(db: AsyncSession, user_id: int) -> dict:
         rows = (
@@ -359,6 +370,8 @@ def create_app(with_queue: bool = True) -> FastAPI:
                 "a": view,
                 **gear_ctx,
                 "notes": a.notes,
+                "location": a.location_name,
+                "location_source": a.location_source,
                 "photos": await photos_for(db, a.id),
                 "effort": a.effort,
                 "extra": a.extra or {},

@@ -41,8 +41,7 @@
   {% endif %}
 
   <h2 class="card-title">Activities</h2>
-  {% if recent %}
-  {% set items = recent %}
+  {% if page and page.items %}
   {% include "_feed.html" %}
   {% else %}
   <p class="muted">{% if is_owner %}Nothing here yet. Public activities show up on your profile; everything else stays visible only to you (and later, your followers).{% else %}No public activities yet.{% endif %}</p>

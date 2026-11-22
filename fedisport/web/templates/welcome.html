@@ -30,7 +30,7 @@
       {% for m in trim_choices %}
       <label class="choice-row">
         <input type="radio" name="privacy_trim_m" value="{{ m }}"{% if m == trim_m %} checked{% endif %}>
-        <span>{% if m == 0 %}Show the full route{% else %}Hide the first and last {{ m }} m{% endif %}
+        <span>{% if m == 0 %}Show full routes{% else %}Hide the first and last {{ m }} m{% endif %}
           {% if m == 500 %}<em class="rec">Recommended</em>{% endif %}</span>
       </label>
       {% endfor %}
