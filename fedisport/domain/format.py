@@ -1,8 +1,13 @@
 """Human formatting shared by templates and federated content."""
 
 SPORT_LABEL = {
-    "run": "run", "ride": "ride", "swim": "swim", "walk": "walk",
-    "hike": "hike", "ski": "ski", "other": "workout",
+    "run": "run",
+    "ride": "ride",
+    "swim": "swim",
+    "walk": "walk",
+    "hike": "hike",
+    "ski": "ski",
+    "other": "workout",
 }
 
 

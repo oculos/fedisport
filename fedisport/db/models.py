@@ -1,0 +1,216 @@
+"""Database schema. Enumerations are TEXT + CHECK (cheap to evolve, unlike PG enums).
+
+Federation tables (actors, follows, inbox, deliveries, comments, likes) arrive with
+their own migrations in M2/M3.
+"""
+
+from datetime import date, datetime
+
+from geoalchemy2 import Geometry
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    Date,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    SmallInteger,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.ext.asyncio import AsyncAttrs
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+
+class Base(AsyncAttrs, DeclarativeBase):
+    pass
+
+
+def _check(column: str, values: tuple[str, ...]) -> CheckConstraint:
+    allowed = ", ".join(f"'{v}'" for v in values)
+    return CheckConstraint(f"{column} IN ({allowed})", name=f"{column}_valid")
+
+
+PROFILE_MODES = ("open", "approval", "private")
+VISIBILITIES = ("public", "followers", "private")
+COMMENT_POLICIES = ("everyone", "followers", "nobody")
+GEAR_TYPES = ("shoes", "bike", "skis", "other")
+SPORTS = ("run", "ride", "swim", "walk", "hike", "ski", "strength", "yoga", "other")
+
+
+class User(Base):
+    __tablename__ = "users"
+    __table_args__ = (
+        UniqueConstraint("oidc_issuer", "oidc_subject", name="users_oidc_identity"),
+        _check("profile_mode", PROFILE_MODES),
+        CheckConstraint("username ~ '^[a-z0-9_]{1,30}$'", name="username_format"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    # (issuer, subject) and not subject alone: switching providers is then a re-link
+    oidc_issuer: Mapped[str] = mapped_column(Text)
+    oidc_subject: Mapped[str] = mapped_column(Text)
+    username: Mapped[str] = mapped_column(String(30), unique=True)  # permanent fediverse handle
+    display_name: Mapped[str] = mapped_column(Text)
+    summary: Mapped[str | None] = mapped_column(Text)
+    profile_mode: Mapped[str] = mapped_column(Text, default="approval")
+    is_admin: Mapped[bool] = mapped_column(default=False)
+    public_key_pem: Mapped[str] = mapped_column(Text)
+    encrypted_private_key: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    activities: Mapped[list["Activity"]] = relationship(back_populates="user")
+
+
+class Invite(Base):
+    __tablename__ = "invites"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    code_hash: Mapped[str] = mapped_column(Text, unique=True)  # sha256 of the code; never the code
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    used_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    note: Mapped[str | None] = mapped_column(Text)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class SourceFile(Base):
+    """An uploaded original. The row is the source of truth for the ingest queue:
+    a periodic sweep re-queues anything still `pending`."""
+
+    __tablename__ = "source_files"
+    __table_args__ = (
+        UniqueConstraint("user_id", "sha256", name="source_files_dedupe"),
+        _check("status", ("pending", "parsed", "failed")),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    sha256: Mapped[str] = mapped_column(String(64))
+    filename: Mapped[str] = mapped_column(Text)
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    storage_key: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text, default="pending")
+    error: Mapped[str | None] = mapped_column(Text)  # user-safe message
+    uploaded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class Activity(Base):
+    __tablename__ = "activities"
+    __table_args__ = (
+        _check("source", ("file", "manual")),
+        _check("sport", SPORTS),
+        _check("visibility", VISIBILITIES),
+        _check("comment_policy", COMMENT_POLICIES),
+        CheckConstraint("effort IS NULL OR effort BETWEEN 1 AND 10", name="effort_range"),
+        CheckConstraint(
+            "(source = 'file') = (source_file_id IS NOT NULL)", name="source_consistent"
+        ),
+        Index("activities_user_start", "user_id", "start_time"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    source: Mapped[str] = mapped_column(Text)
+    source_file_id: Mapped[int | None] = mapped_column(
+        ForeignKey("source_files.id", ondelete="SET NULL"), unique=True
+    )
+
+    sport: Mapped[str] = mapped_column(Text)
+    indoor: Mapped[bool] = mapped_column(default=False)
+    title: Mapped[str] = mapped_column(Text)
+    notes: Mapped[str | None] = mapped_column(Text)
+    effort: Mapped[int | None] = mapped_column(SmallInteger)
+
+    start_time: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    elapsed_s: Mapped[float] = mapped_column(Float)
+    moving_s: Mapped[float] = mapped_column(Float)
+    timer_s: Mapped[float | None] = mapped_column(Float)
+    distance_m: Mapped[float | None] = mapped_column(Float)  # NULL for strength, yoga…
+    elevation_gain_m: Mapped[float | None] = mapped_column(Float)
+    elevation_loss_m: Mapped[float | None] = mapped_column(Float)
+    avg_hr: Mapped[float | None] = mapped_column(Float)
+    max_hr: Mapped[int | None] = mapped_column(SmallInteger)
+    avg_power: Mapped[float | None] = mapped_column(Float)
+    totals_source: Mapped[str] = mapped_column(Text, default="computed")  # computed|device|manual
+
+    # Full-resolution route, kept so segments can be matched retroactively later.
+    # Never served raw: pages and federation use route_public (privacy-trimmed).
+    route = mapped_column(Geometry("LINESTRING", srid=4326, spatial_index=True), nullable=True)
+    route_public = mapped_column(
+        Geometry("LINESTRING", srid=4326, spatial_index=False), nullable=True
+    )
+    streams: Mapped[dict | None] = mapped_column(JSONB)  # downsampled, for charts
+    splits: Mapped[list | None] = mapped_column(JSONB)
+    extra: Mapped[dict] = mapped_column(JSONB, default=dict)  # sport-specific manual fields
+
+    visibility: Mapped[str] = mapped_column(Text, default="followers")
+    comment_policy: Mapped[str] = mapped_column(Text, default="followers")
+    ap_id: Mapped[str | None] = mapped_column(Text, unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    user: Mapped[User] = relationship(back_populates="activities")
+    gear: Mapped[list["Gear"]] = relationship(
+        secondary="activity_gear", back_populates="activities"
+    )
+
+
+class Gear(Base):
+    __tablename__ = "gear"
+    __table_args__ = (
+        _check("type", GEAR_TYPES),
+        CheckConstraint(
+            "retired_on IS NULL OR retired_on >= started_on", name="retired_after_start"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    type: Mapped[str] = mapped_column(Text)
+    name: Mapped[str] = mapped_column(Text)
+    model: Mapped[str | None] = mapped_column(Text)
+    started_on: Mapped[date] = mapped_column(Date, server_default=func.current_date())
+    retired_on: Mapped[date | None] = mapped_column(Date)
+    initial_distance_m: Mapped[float] = mapped_column(Float, default=0.0)
+    alert_distance_m: Mapped[float | None] = mapped_column(Float)
+    default_for_sports: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
+    notes: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    activities: Mapped[list[Activity]] = relationship(
+        secondary="activity_gear", back_populates="gear"
+    )
+
+
+class ActivityGear(Base):
+    __tablename__ = "activity_gear"
+
+    activity_id: Mapped[int] = mapped_column(
+        ForeignKey("activities.id", ondelete="CASCADE"), primary_key=True
+    )
+    gear_id: Mapped[int] = mapped_column(
+        ForeignKey("gear.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+
+
+class PrivacyZone(Base):
+    __tablename__ = "privacy_zones"
+    __table_args__ = (CheckConstraint("radius_m BETWEEN 100 AND 2000", name="radius_range"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    label: Mapped[str] = mapped_column(Text, default="Home")
+    center = mapped_column(Geometry("POINT", srid=4326, spatial_index=False), nullable=False)
+    radius_m: Mapped[float] = mapped_column(Float)
+    extra_trim_m: Mapped[float] = mapped_column(Float)  # random, chosen once at creation

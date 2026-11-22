@@ -15,12 +15,20 @@ dependencies = [
     "gpxpy>=1.6",
     "defusedxml>=0.7",
     "nh3>=0.2",
+    "sqlalchemy[asyncio]>=2.0.36",
+    "psycopg[binary,pool]>=3.2",
+    "geoalchemy2>=0.16",
+    "alembic>=1.14",
+    "procrastinate>=3.0",
+    "authlib>=1.4",
+    "httpx>=0.27",  # Authlib's async client (OIDC discovery, token exchange)
+    "itsdangerous>=2.2",
+    "python-multipart>=0.0.18",
 ]
 
 [dependency-groups]
 dev = [
     "pytest>=8",
-    "httpx>=0.27",
     "ruff>=0.8",
 ]
 
@@ -41,6 +49,7 @@ ignore = ["S101"]  # assert is fine in tests
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S"]
+"fedisport/db/migrations/*" = ["E501", "F401", "I001"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

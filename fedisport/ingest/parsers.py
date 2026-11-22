@@ -18,16 +18,35 @@ MAX_SAMPLES = 200_000  # ~55 h at 1 Hz
 SEMICIRCLE = 180.0 / 2**31
 
 _SPORTS = {
-    "running": "run", "run": "run", "trail_running": "run", "treadmill": "run",
-    "treadmill_running": "run", "indoor_running": "run", "street_running": "run",
-    "track_running": "run", "virtual_run": "run",
-    "cycling": "ride", "biking": "ride", "ride": "ride", "mountain": "ride", "road": "ride",
-    "road_biking": "ride", "mountain_biking": "ride", "gravel_cycling": "ride",
-    "indoor_cycling": "ride", "virtual_ride": "ride",
-    "swimming": "swim", "lap_swimming": "swim", "open_water": "swim",
-    "walking": "walk", "walk": "walk",
-    "hiking": "hike", "hike": "hike",
-    "cross_country_skiing": "ski", "alpine_skiing": "ski", "backcountry": "ski",
+    "running": "run",
+    "run": "run",
+    "trail_running": "run",
+    "treadmill": "run",
+    "treadmill_running": "run",
+    "indoor_running": "run",
+    "street_running": "run",
+    "track_running": "run",
+    "virtual_run": "run",
+    "cycling": "ride",
+    "biking": "ride",
+    "ride": "ride",
+    "mountain": "ride",
+    "road": "ride",
+    "road_biking": "ride",
+    "mountain_biking": "ride",
+    "gravel_cycling": "ride",
+    "indoor_cycling": "ride",
+    "virtual_ride": "ride",
+    "swimming": "swim",
+    "lap_swimming": "swim",
+    "open_water": "swim",
+    "walking": "walk",
+    "walk": "walk",
+    "hiking": "hike",
+    "hike": "hike",
+    "cross_country_skiing": "ski",
+    "alpine_skiing": "ski",
+    "backcountry": "ski",
 }
 
 
@@ -85,8 +104,16 @@ def _append(samples: list[Sample], s: Sample) -> None:
 
 # --- FIT -------------------------------------------------------------------
 
-INDOOR_SUB_SPORTS = {"treadmill", "indoor_cycling", "indoor_running", "lap_swimming",
-                     "virtual_activity", "indoor_rowing", "spin", "indoor_walking"}
+INDOOR_SUB_SPORTS = {
+    "treadmill",
+    "indoor_cycling",
+    "indoor_running",
+    "lap_swimming",
+    "virtual_activity",
+    "indoor_rowing",
+    "spin",
+    "indoor_walking",
+}
 
 
 def _num(v) -> float | None:
@@ -121,24 +148,30 @@ def parse_fit(data: bytes) -> ParsedActivity:
                 ele = frame.get_value("enhanced_altitude", fallback=None)
                 if ele is None:
                     ele = frame.get_value("altitude", fallback=None)
-                _append(samples, Sample(
-                    time=_utc(ts),
-                    lat=lat * SEMICIRCLE if lat is not None else None,
-                    lon=lon * SEMICIRCLE if lon is not None else None,
-                    ele=float(ele) if ele is not None else None,
-                    hr=frame.get_value("heart_rate", fallback=None),
-                    cadence=frame.get_value("cadence", fallback=None),
-                    power=frame.get_value("power", fallback=None),
-                    distance=frame.get_value("distance", fallback=None),
-                ))
+                _append(
+                    samples,
+                    Sample(
+                        time=_utc(ts),
+                        lat=lat * SEMICIRCLE if lat is not None else None,
+                        lon=lon * SEMICIRCLE if lon is not None else None,
+                        ele=float(ele) if ele is not None else None,
+                        hr=frame.get_value("heart_rate", fallback=None),
+                        cadence=frame.get_value("cadence", fallback=None),
+                        power=frame.get_value("power", fallback=None),
+                        distance=frame.get_value("distance", fallback=None),
+                    ),
+                )
     return ParsedActivity(
-        sport=normalize_sport(sport), samples=samples, source_format="fit",
+        sport=normalize_sport(sport),
+        samples=samples,
+        source_format="fit",
         indoor=str(sub_sport) in INDOOR_SUB_SPORTS or not any(s.has_position for s in samples),
         device=device,
     )
 
 
 # --- GPX -------------------------------------------------------------------
+
 
 def _ext_values(extensions) -> dict[str, str]:
     """Flatten Garmin TrackPointExtension (gpxtpx:hr, gpxtpx:cad, ...) into {tag: text}."""
@@ -173,16 +206,25 @@ def parse_gpx(data: bytes) -> ParsedActivity:
                 if p.time is None:
                     continue
                 ext = _ext_values(p.extensions)
-                _append(samples, Sample(
-                    time=_utc(p.time), lat=p.latitude, lon=p.longitude, ele=p.elevation,
-                    hr=_int(ext.get("hr")), cadence=_int(ext.get("cad")),
-                    power=_int(ext.get("power")),
-                ))
-    return ParsedActivity(sport=normalize_sport(sport_raw), samples=samples,
-                          source_format="gpx", name=name)
+                _append(
+                    samples,
+                    Sample(
+                        time=_utc(p.time),
+                        lat=p.latitude,
+                        lon=p.longitude,
+                        ele=p.elevation,
+                        hr=_int(ext.get("hr")),
+                        cadence=_int(ext.get("cad")),
+                        power=_int(ext.get("power")),
+                    ),
+                )
+    return ParsedActivity(
+        sport=normalize_sport(sport_raw), samples=samples, source_format="gpx", name=name
+    )
 
 
 # --- TCX -------------------------------------------------------------------
+
 
 def _local(el) -> str:
     return el.tag.rsplit("}", 1)[-1]
@@ -224,14 +266,21 @@ def parse_tcx(data: bytes) -> ParsedActivity:
             t = _text(tp, "Time")
             if not t:
                 continue
-            _append(samples, Sample(
-                time=_utc(datetime.fromisoformat(t.replace("Z", "+00:00"))),
-                lat=_float(_text(tp, "Position", "LatitudeDegrees")),
-                lon=_float(_text(tp, "Position", "LongitudeDegrees")),
-                ele=_float(_text(tp, "AltitudeMeters")),
-                distance=_float(_text(tp, "DistanceMeters")),
-                hr=_int(_text(tp, "HeartRateBpm", "Value")),
-                cadence=_int(_text(tp, "Cadence")),
-            ))
-    return ParsedActivity(sport=normalize_sport(sport_raw), samples=samples, source_format="tcx",
-                          indoor=not any(s.has_position for s in samples))
+            _append(
+                samples,
+                Sample(
+                    time=_utc(datetime.fromisoformat(t.replace("Z", "+00:00"))),
+                    lat=_float(_text(tp, "Position", "LatitudeDegrees")),
+                    lon=_float(_text(tp, "Position", "LongitudeDegrees")),
+                    ele=_float(_text(tp, "AltitudeMeters")),
+                    distance=_float(_text(tp, "DistanceMeters")),
+                    hr=_int(_text(tp, "HeartRateBpm", "Value")),
+                    cadence=_int(_text(tp, "Cadence")),
+                ),
+            )
+    return ParsedActivity(
+        sport=normalize_sport(sport_raw),
+        samples=samples,
+        source_format="tcx",
+        indoor=not any(s.has_position for s in samples),
+    )

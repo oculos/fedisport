@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Fedisport{% endblock %}</title>
   <link rel="stylesheet" href="/static/css/app.css">
+  <script src="/static/js/htmx.min.js" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -13,9 +14,16 @@
       fedisport
     </a>
     <nav class="nav">
-      <a href="/preview/activity">Activities</a>
-      <a href="#">Stats</a>
-      <a href="#" class="btn btn-quiet">Upload</a>
+      {% if user %}
+        <span class="nav-user">@{{ user.username }}</span>
+        <form method="post" action="/auth/logout" class="inline">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="linkish" type="submit">Log out</button>
+        </form>
+      {% else %}
+        <a href="/preview/activity">Preview</a>
+        <a href="/auth/login" class="btn btn-quiet">Log in</a>
+      {% endif %}
     </nav>
   </header>
   <main class="page">{% block content %}{% endblock %}</main>

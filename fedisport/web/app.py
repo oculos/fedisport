@@ -1,19 +1,34 @@
+import json
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Annotated
 
-from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from sqlalchemy import extract, func, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.middleware.sessions import SessionMiddleware
 
+from fedisport.auth import oidc
+from fedisport.config import get_settings
+from fedisport.db import get_sessionmaker
+from fedisport.db.models import Activity, SourceFile, User
 from fedisport.devdata import sample_run
 from fedisport.domain import format as fmt
+from fedisport.domain.ingest import UploadRejected, accept_upload
 from fedisport.ingest.metrics import downsample, summarize
 from fedisport.ingest.privacy import PrivacyZone, trim
-from fedisport.web import charts
+from fedisport.web.views import SPORT_NAMES, activity_view
 
+log = logging.getLogger(__name__)
 HERE = Path(__file__).parent
 templates = Jinja2Templates(directory=HERE / "templates")
-templates.env.globals["fmt"] = fmt
+templates.env.globals.update(fmt=fmt, sport_names=SPORT_NAMES)
 
 CSP = (
     "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
@@ -21,9 +36,47 @@ CSP = (
 )
 
 
-def create_app() -> FastAPI:
-    app = FastAPI(title="Fedisport", docs_url=None, redoc_url=None, openapi_url=None)
+async def get_db() -> AsyncIterator[AsyncSession]:
+    async with get_sessionmaker()() as session:
+        yield session
+
+
+DB = Annotated[AsyncSession, Depends(get_db)]
+
+
+def render(request: Request, name: str, ctx: dict, user: User | None = None, status: int = 200):
+    ctx = {"user": user, "csrf": oidc.csrf_token(request), **ctx}
+    return templates.TemplateResponse(request, name, ctx, status_code=status)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Open the job queue's connection pool so requests can defer jobs."""
+    from fedisport.jobs import app as jobs_app
+
+    async with jobs_app.open_async():
+        yield
+
+
+def create_app(with_queue: bool = True) -> FastAPI:
+    settings = get_settings()
+    app = FastAPI(
+        title="Fedisport",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+        lifespan=lifespan if with_queue else None,
+    )
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+    app.add_middleware(
+        SessionMiddleware,
+        secret_key=settings.session_secret.get_secret_value() or "dev-only-not-secret",
+        session_cookie="fedisport_session",
+        max_age=14 * 24 * 3600,
+        same_site="lax",
+        https_only=settings.public_url.startswith("https://"),
+    )
+    oidc.configure_oauth()
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
@@ -33,18 +86,235 @@ def create_app() -> FastAPI:
         response.headers["Referrer-Policy"] = "same-origin"
         return response
 
+    # --- health -------------------------------------------------------------------
+
     @app.get("/healthz")
     async def healthz():
         return JSONResponse({"status": "ok"})
 
     @app.get("/readyz")
-    async def readyz():
-        # becomes a database round-trip once Postgres is wired in
+    async def readyz(db: DB):
+        await db.execute(text("SELECT 1"))
         return JSONResponse({"status": "ready"})
 
+    # --- auth ---------------------------------------------------------------------
+
+    @app.get("/auth/login")
+    async def login(request: Request):
+        if not oidc.enabled():
+            raise HTTPException(503, "No identity provider configured (FEDISPORT_OIDC_ISSUER)")
+        return await oidc.oauth.idp.authorize_redirect(
+            request, f"{settings.public_url}/auth/callback"
+        )
+
+    @app.get("/auth/callback")
+    async def callback(request: Request, db: DB):
+        token = await oidc.oauth.idp.authorize_access_token(request)
+        claims = token["userinfo"]  # validated ID token claims (iss, aud, exp, nonce)
+        request.session["id_token"] = token.get("id_token")
+        user = await db.scalar(
+            select(User).where(
+                User.oidc_issuer == claims["iss"], User.oidc_subject == claims["sub"]
+            )
+        )
+        if user:
+            request.session.pop("pending", None)
+            request.session["uid"] = user.id
+            return RedirectResponse("/", status_code=303)
+        request.session["pending"] = {
+            "iss": claims["iss"],
+            "sub": claims["sub"],
+            "name": claims.get("name") or "",
+            "suggested": oidc.suggest_username(claims),
+        }
+        return RedirectResponse("/welcome", status_code=303)
+
+    @app.get("/welcome", response_class=HTMLResponse)
+    async def welcome(request: Request):
+        pending = request.session.get("pending")
+        if not pending:
+            return RedirectResponse("/", status_code=303)
+        return render(request, "welcome.html", {"pending": pending, "error": None})
+
+    @app.post("/welcome", response_class=HTMLResponse)
+    async def welcome_submit(
+        request: Request,
+        db: DB,
+        csrf: Annotated[str, Form()],
+        invite: Annotated[str, Form()],
+        username: Annotated[str, Form()],
+        display_name: Annotated[str, Form()] = "",
+    ):
+        oidc.check_csrf(request, csrf)
+        pending = request.session.get("pending")
+        if not pending:
+            return RedirectResponse("/", status_code=303)
+        try:
+            user = await oidc.complete_onboarding(db, pending, invite, username, display_name)
+            await db.commit()
+        except oidc.OnboardingError as exc:
+            await db.rollback()
+            form = {**pending, "suggested": username, "name": display_name}
+            return render(request, "welcome.html", {"pending": form, "error": str(exc)}, status=400)
+        request.session.pop("pending", None)
+        request.session["uid"] = user.id
+        return RedirectResponse("/", status_code=303)
+
+    @app.post("/auth/logout")
+    async def logout(request: Request, csrf: Annotated[str, Form()]):
+        oidc.check_csrf(request, csrf)
+        id_token = request.session.get("id_token")
+        request.session.clear()
+        target = "/"
+        if oidc.enabled():
+            meta = await oidc.oauth.idp.load_server_metadata()
+            if end := meta.get("end_session_endpoint"):
+                from urllib.parse import urlencode
+
+                params = {"post_logout_redirect_uri": f"{settings.public_url}/"}
+                if id_token:
+                    params["id_token_hint"] = id_token
+                target = f"{end}?{urlencode(params)}"
+        return RedirectResponse(target, status_code=303)
+
+    # --- pages --------------------------------------------------------------------
+
     @app.get("/", response_class=HTMLResponse)
-    async def home(request: Request):
-        return templates.TemplateResponse(request, "home.html", {})
+    async def home(request: Request, db: DB):
+        user = await oidc.current_user(request, db)
+        if not user:
+            return render(request, "home.html", {})
+        year = datetime.now(UTC).year
+        totals = (
+            await db.execute(
+                select(
+                    Activity.sport,
+                    func.count(Activity.id),
+                    func.coalesce(func.sum(Activity.distance_m), 0),
+                    func.coalesce(func.sum(Activity.moving_s), 0),
+                    func.coalesce(func.sum(Activity.elevation_gain_m), 0),
+                )
+                .where(
+                    Activity.user_id == user.id,
+                    extract("year", Activity.start_time) == year,
+                )
+                .group_by(Activity.sport)
+                .order_by(func.sum(Activity.moving_s).desc())
+            )
+        ).all()
+        recent = (
+            await db.scalars(
+                select(Activity)
+                .where(Activity.user_id == user.id)
+                .order_by(Activity.start_time.desc())
+                .limit(20)
+            )
+        ).all()
+        return render(
+            request,
+            "dashboard.html",
+            {"year": year, "totals": totals, "recent": recent, **await _uploads(db, user.id)},
+            user,
+        )
+
+    async def _uploads(db: AsyncSession, user_id: int) -> dict:
+        rows = (
+            await db.scalars(
+                select(SourceFile)
+                .where(SourceFile.user_id == user_id, SourceFile.status != "parsed")
+                .order_by(SourceFile.uploaded_at.desc())
+                .limit(10)
+            )
+        ).all()
+        return {"uploads": rows, "processing": any(r.status == "pending" for r in rows)}
+
+    @app.get("/uploads/status", response_class=HTMLResponse)
+    async def upload_status(request: Request, db: DB, uid: int = oidc.RequireUser):
+        ctx = await _uploads(db, uid)
+        resp = render(request, "_uploads.html", ctx)
+        if not ctx["processing"]:
+            resp.headers["HX-Refresh"] = "true"  # done: reload to show the new activity
+        return resp
+
+    @app.post("/upload")
+    async def upload(
+        request: Request,
+        db: DB,
+        csrf: Annotated[str, Form()],
+        files: Annotated[list[UploadFile], File()],
+        uid: int = oidc.RequireUser,
+    ):
+        oidc.check_csrf(request, csrf)
+        from fedisport.jobs import enqueue_upload
+
+        queued = []
+        max_bytes = get_settings().max_upload_bytes
+        for f in files[:20]:
+            data = await f.read(max_bytes + 1)
+            try:
+                result = await accept_upload(db, uid, f.filename or "upload", data)
+            except UploadRejected as exc:
+                log.info("upload rejected: %s", exc)
+                continue
+            if not result.duplicate:
+                queued.append(result.source_file.id)
+        await db.commit()  # the row is the source of truth; queue only after commit
+        for sid in queued:
+            await enqueue_upload(sid)
+        return RedirectResponse("/", status_code=303)
+
+    @app.get("/activities/{activity_id}", response_class=HTMLResponse)
+    async def activity_page(request: Request, db: DB, activity_id: int):
+        viewer = await oidc.current_user(request, db)
+        row = (
+            await db.execute(
+                select(
+                    Activity,
+                    User,
+                    # display copy only: ~2 m simplification removes GPS jitter
+                    func.ST_AsGeoJSON(func.ST_Simplify(Activity.route_public, 0.00002)),
+                    func.ST_NPoints(Activity.route),
+                    func.ST_NPoints(Activity.route_public),
+                )
+                .join(User, User.id == Activity.user_id)
+                .where(Activity.id == activity_id)
+            )
+        ).one_or_none()
+        if row is None:
+            raise HTTPException(404)
+        a, owner, geojson, n_full, n_public = row
+        # Followers-only visibility needs follows (M2); until then only the owner sees it.
+        if a.visibility != "public" and (viewer is None or viewer.id != owner.id):
+            raise HTTPException(404)
+        points = [(lat, lon) for lon, lat in json.loads(geojson)["coordinates"]] if geojson else []
+        streams = a.streams or {}
+        view = activity_view(
+            title=a.title,
+            sport=a.sport,
+            start_time=a.start_time,
+            athlete_name=owner.display_name,
+            handle=f"@{owner.username}@{settings.domain}",
+            distance_m=a.distance_m,
+            moving_s=a.moving_s,
+            elevation_gain_m=a.elevation_gain_m,
+            avg_hr=a.avg_hr,
+            route_points=points,
+            stream_d=streams.get("d", []),
+            stream_ele=streams.get("ele", []),
+            splits=a.splits or [],
+            indoor=a.indoor or not points,
+            visibility=a.visibility,
+            source_note="Entered manually" if a.source == "manual" else "Recorded on a device",
+            # honest about privacy: only claim trimming when points were actually removed
+            privacy=(
+                "trimmed"
+                if n_full and (n_public or 0) < n_full
+                else "exposed"
+                if n_full and viewer is not None and viewer.id == owner.id
+                else None
+            ),
+        )
+        return render(request, "activity.html", {"a": view}, viewer)
 
     @app.get("/preview/activity", response_class=HTMLResponse)
     async def preview_activity(request: Request):
@@ -54,26 +324,29 @@ def create_app() -> FastAPI:
         zone = PrivacyZone(first.lat, first.lon, radius_m=200, extra_trim_m=120)
         public = downsample(trim(activity.samples, [zone]), step_m=15)
         s = summarize(activity.samples)
-        ele_line, ele_area = charts.elevation_area(public, width=800, height=140)
-        paces = [sp.elapsed_s / (sp.distance_m / 1000) for sp in s.splits]
-        full = [p for sp, p in zip(s.splits, paces, strict=True) if sp.distance_m >= 1000] or paces
-        fastest, slowest = min(full), max(paces)
-        rows = [{
-            "label": str(sp.index) if sp.distance_m >= 1000 else f"{sp.distance_m / 1000:.1f}",
-            "pace": fmt.pace(p),
-            # bar length: faster is longer, scaled into 35–100 so slow splits stay visible
-            "bar": round(35 + 65 * (slowest - p) / ((slowest - fastest) or 1), 1),
-            "fastest": p == fastest,
-        } for sp, p in zip(s.splits, paces, strict=True)]
-        return templates.TemplateResponse(request, "activity.html", {
-            "activity": activity,
-            "s": s,
-            "route": charts.route_path(public, 600, 420),
-            "ele_line": ele_line,
-            "ele_area": ele_area,
-            "splits": rows,
-            "athlete": {"name": "Francis", "handle": "@francis@fedisports.no"},
-        })
+        thin = downsample(activity.samples, step_m=10)
+        from fedisport.ingest.metrics import cumulative_distance
+
+        view = activity_view(
+            title=activity.name or "Run",
+            sport=activity.sport,
+            start_time=s.start_time,
+            athlete_name="Francis",
+            handle="@francis@fedisports.no",
+            distance_m=s.distance_m,
+            moving_s=s.moving_s,
+            elevation_gain_m=s.elevation_gain_m,
+            avg_hr=s.avg_hr,
+            route_points=[(p.lat, p.lon) for p in public],
+            stream_d=cumulative_distance(thin),
+            stream_ele=[p.ele for p in thin],
+            splits=[{"m": x.distance_m, "s": x.elapsed_s} for x in s.splits],
+            indoor=False,
+            visibility="followers",
+            source_note="Synthetic preview",
+            privacy="trimmed",
+        )
+        return render(request, "activity.html", {"a": view})
 
     return app
 

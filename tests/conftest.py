@@ -15,8 +15,13 @@ def straight_line(n: int = 101, step_deg: float = 0.0001, dt: int = 3, ele=None)
     """Due north from (60, 10); 0.0001° lat ≈ 11.12 m."""
     t0 = datetime(2026, 1, 1, 8, 0, tzinfo=UTC)
     return [
-        Sample(time=t0 + timedelta(seconds=i * dt), lat=60 + i * step_deg, lon=10.0,
-               ele=(ele(i) if ele else None), hr=140 + i % 10)
+        Sample(
+            time=t0 + timedelta(seconds=i * dt),
+            lat=60 + i * step_deg,
+            lon=10.0,
+            ele=(ele(i) if ele else None),
+            hr=140 + i % 10,
+        )
         for i in range(n)
     ]
 
@@ -24,7 +29,7 @@ def straight_line(n: int = 101, step_deg: float = 0.0001, dt: int = 3, ele=None)
 def to_gpx(samples: list[Sample], sport: str = "running") -> bytes:
     pts = "\n".join(
         f'<trkpt lat="{s.lat}" lon="{s.lon}"><ele>{s.ele or 0}</ele>'
-        f'<time>{s.time.isoformat().replace("+00:00", "Z")}</time>'
+        f"<time>{s.time.isoformat().replace('+00:00', 'Z')}</time>"
         f"<extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>{s.hr}</gpxtpx:hr>"
         f"</gpxtpx:TrackPointExtension></extensions></trkpt>"
         for s in samples

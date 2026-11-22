@@ -11,6 +11,7 @@ class Settings(BaseSettings):
 
     # Public identity of this instance: actors live at https://{domain}/users/{name}
     domain: str = "localhost"
+    public_url: str = "http://localhost:8000"  # where browsers reach this instance
 
     database_url: str = "postgresql+psycopg://fedisport:fedisport@db:5432/fedisport"
 
@@ -20,7 +21,10 @@ class Settings(BaseSettings):
     session_secret: SecretStr = SecretStr("")
 
     # Any standards-compliant OpenID Connect provider.
-    oidc_issuer: str = ""
+    oidc_issuer: str = ""  # must equal the `iss` in tokens (the provider's public URL)
+    # Optional: where *this server* fetches discovery from, when that differs from the
+    # public issuer (e.g. Keycloak in the same compose network). Empty = derive from issuer.
+    oidc_discovery_url: str = ""
     oidc_client_id: str = "fedisport"
     oidc_client_secret: SecretStr = SecretStr("")
     # "none" or "keycloak": optional admin conveniences (invite emails, IdP-side deletion)

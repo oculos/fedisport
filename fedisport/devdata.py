@@ -28,5 +28,6 @@ def sample_run(start: datetime | None = None, laps: float = 1.0) -> ParsedActivi
         radius_m = 0.0105 * 111_320 * wobble
         theta += step_m / radius_m * 0.75
         t += timedelta(seconds=2)
-    return ParsedActivity(sport="run", samples=samples, source_format="synthetic",
-                          name="Sunday loop")
+    return ParsedActivity(
+        sport="run", samples=samples, source_format="synthetic", name="Sunday loop"
+    )

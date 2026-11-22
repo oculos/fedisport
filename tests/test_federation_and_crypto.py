@@ -19,7 +19,11 @@ def workout(**kw):
         followers_id="https://fedisports.no/users/francis/followers",
         detail_id="https://fedisports.no/users/francis/workouts/1/detail",
         published=datetime(2026, 11, 14, 9, 12, tzinfo=UTC),
-        sport="run", distance_m=10_234.0, moving_s=3134, elapsed_s=3301, elevation_gain_m=86,
+        sport="run",
+        distance_m=10_234.0,
+        moving_s=3134,
+        elapsed_s=3301,
+        elevation_gain_m=86,
         caption="Frosty <b>loop</b> around the lake",
         map_png_url="https://fedisports.no/media/1.png",
     )
@@ -62,7 +66,8 @@ def test_actor_keys_roundtrip_and_sign():
     key = load_private_key(kek, pair.encrypted_private)
     sig = key.sign(b"(request-target): post /inbox", padding.PKCS1v15(), hashes.SHA256())
     load_pem_public_key(pair.public_pem.encode()).verify(
-        sig, b"(request-target): post /inbox", padding.PKCS1v15(), hashes.SHA256())
+        sig, b"(request-target): post /inbox", padding.PKCS1v15(), hashes.SHA256()
+    )
 
 
 def test_wrong_kek_cannot_decrypt():

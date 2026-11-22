@@ -43,11 +43,62 @@ def cmd_inspect(args: argparse.Namespace) -> None:
     print(json.dumps(out, indent=2))
 
 
+def cmd_migrate(args: argparse.Namespace) -> None:
+    """Apply database migrations (ours via Alembic, then Procrastinate's queue schema)."""
+    import psycopg
+    from alembic import command
+    from alembic.config import Config
+
+    from fedisport.config import get_settings
+    from fedisport.db import libpq_url
+
+    cfg = Config()  # alembic.ini is for developers; the image only ships the package
+    cfg.set_main_option("script_location", str(Path(__file__).parent / "db" / "migrations"))
+    command.upgrade(cfg, "head")
+
+    with psycopg.connect(libpq_url(get_settings().database_url)) as conn:
+        has_queue = conn.execute("SELECT to_regclass('procrastinate_jobs') IS NOT NULL").fetchone()
+        if has_queue and has_queue[0]:
+            print("procrastinate schema present")
+            return
+    import asyncio
+
+    from fedisport.jobs import app as jobs_app
+
+    async def apply() -> None:
+        async with jobs_app.open_async():
+            await jobs_app.schema_manager.apply_schema_async()
+
+    asyncio.run(apply())
+    print("procrastinate schema applied")
+
+
+def cmd_invite(args: argparse.Namespace) -> None:
+    """Create an invite code. The first person to sign up with one becomes the admin."""
+    import asyncio
+
+    from fedisport.auth.oidc import create_invite
+    from fedisport.db import get_sessionmaker
+
+    async def run() -> str:
+        async with get_sessionmaker()() as db, db.begin():
+            return await create_invite(db, created_by=None, note=args.note, days=args.days)
+
+    code = asyncio.run(run())
+    print(f"Invite code (valid {args.days} days, single use): {code}")
+
+
 def make_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="fedisport", description="Fedisport instance tools")
     sub = p.add_subparsers(dest="command", required=True)
+    sub.add_parser("migrate", help="apply database migrations").set_defaults(func=cmd_migrate)
+    inv = sub.add_parser("invite", help="create a single-use invite code")
+    inv.add_argument("--note", help="who it's for (stored, shown to admins)")
+    inv.add_argument("--days", type=int, default=14)
+    inv.set_defaults(func=cmd_invite)
     sub.add_parser("gen-secret", help="print a new key-encryption key").set_defaults(
-        func=cmd_gen_secret)
+        func=cmd_gen_secret
+    )
     i = sub.add_parser("inspect", help="parse a .fit/.gpx/.tcx file and print the summary")
     i.add_argument("file")
     i.set_defaults(func=cmd_inspect)

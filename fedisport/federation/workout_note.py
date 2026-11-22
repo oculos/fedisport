@@ -91,10 +91,12 @@ def build_note(w: WorkoutPublic, visibility: str) -> dict:
         },
     }
     if w.map_png_url:
-        note["attachment"].append({
-            "type": "Image",
-            "mediaType": "image/png",
-            "url": w.map_png_url,
-            "name": w.map_alt or f"Map of a {headline}",
-        })
+        note["attachment"].append(
+            {
+                "type": "Image",
+                "mediaType": "image/png",
+                "url": w.map_png_url,
+                "name": w.map_alt or f"Map of a {headline}",
+            }
+        )
     return note

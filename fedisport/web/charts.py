@@ -1,23 +1,22 @@
 """Server-side SVG for route sketches and elevation profiles.
 
 Used where a full map isn't needed (cards, previews, no-JS) and works with a strict CSP.
-Takes already privacy-trimmed samples only.
+Takes already privacy-trimmed coordinates only.
 """
 
 import math
 
-from fedisport.ingest.metrics import cumulative_distance
-from fedisport.ingest.model import Sample
 
-
-def route_path(samples: list[Sample], width: int = 600, height: int = 400, pad: int = 24) -> str:
-    pts = [(s.lat, s.lon) for s in samples if s.has_position]
-    if len(pts) < 2:
+def route_path(
+    points: list[tuple[float, float]], width: int = 600, height: int = 400, pad: int = 24
+) -> str:
+    """points: (lat, lon) pairs → SVG path in a width×height box, aspect preserved."""
+    if len(points) < 2:
         return ""
-    lat0 = sum(p[0] for p in pts) / len(pts)
+    lat0 = sum(p[0] for p in points) / len(points)
     k = math.cos(math.radians(lat0))  # equirectangular is fine at workout scale
-    xs = [lon * k for _, lon in pts]
-    ys = [-lat for lat, _ in pts]
+    xs = [lon * k for _, lon in points]
+    ys = [-lat for lat, _ in points]
     minx, maxx, miny, maxy = min(xs), max(xs), min(ys), max(ys)
     span = max(maxx - minx, maxy - miny) or 1e-9
     scale = min(
@@ -33,19 +32,19 @@ def route_path(samples: list[Sample], width: int = 600, height: int = 400, pad: 
     return "M" + " L".join(coords)
 
 
-def elevation_area(samples: list[Sample], width: int = 600, height: int = 120) -> tuple[str, str]:
+def elevation_area(
+    distances: list[float], elevations: list[float | None], width: int = 800, height: int = 140
+) -> tuple[str, str]:
     """(line path, closed area path) of elevation over distance."""
-    with_ele = [s for s in samples if s.ele is not None]
-    if len(with_ele) < 2:
+    pairs = [(d, e) for d, e in zip(distances, elevations, strict=True) if e is not None]
+    if len(pairs) < 2:
         return "", ""
-    dist = cumulative_distance(with_ele, use_device=False)
-    eles = [s.ele for s in with_ele]
+    eles = [e for _, e in pairs]
     lo, hi = min(eles), max(eles)
     rng = (hi - lo) or 1.0
-    total = dist[-1] or 1.0
+    d0, total = pairs[0][0], (pairs[-1][0] - pairs[0][0]) or 1.0
     pts = [
-        (d / total * width, height - 8 - (e - lo) / rng * (height - 16))  # type: ignore[operator]
-        for d, e in zip(dist, eles, strict=True)
+        ((d - d0) / total * width, height - 8 - (e - lo) / rng * (height - 16)) for d, e in pairs
     ]
     line = "M" + " L".join(f"{x:.1f},{y:.1f}" for x, y in pts)
     area = line + f" L{width},{height} L0,{height} Z"

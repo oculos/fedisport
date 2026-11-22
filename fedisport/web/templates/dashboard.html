@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="year">
+  <h1 class="page-title">{{ year }}</h1>
+  {% if totals %}
+  <div class="year-grid">
+    {% for sport, n, dist, moving, elev in totals %}
+    <div class="year-card">
+      <div class="year-sport">{{ sport_names.get(sport, "Workout") }}</div>
+      {% if dist %}<div class="year-big">{{ ("{:,.1f}" if dist < 100000 else "{:,.0f}").format(dist / 1000) }}<small>km</small></div>{% endif %}
+      <div class="year-meta">{{ n }} {{ "activity" if n == 1 else "activities" }} · {{ fmt.duration(moving) }}{% if elev %} · {{ "{:,.0f}".format(elev) }} m up{% endif %}</div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="lede">Nothing yet this year. Upload a .fit, .tcx or .gpx file to get started.</p>
+  {% endif %}
+</section>
+
+<section class="card upload-card">
+  <form method="post" action="/upload" enctype="multipart/form-data" class="upload-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label class="file-pick">
+      <input type="file" name="files" accept=".fit,.tcx,.gpx" multiple required>
+      <span>Choose files from your watch</span>
+      <small>.fit is best · .tcx and .gpx work too</small>
+    </label>
+    <button class="btn" type="submit">Upload</button>
+  </form>
+  {% include "_uploads.html" %}
+</section>
+
+<section>
+  <h2 class="card-title">Recent</h2>
+  {% if recent %}
+  <ul class="feed">
+    {% for a in recent %}
+    <li>
+      <a href="/activities/{{ a.id }}" class="feed-item">
+        <span class="chip">{{ sport_names.get(a.sport, "Workout") }}</span>
+        <span class="feed-title">{{ a.title }}</span>
+        <span class="feed-meta">{{ a.start_time.strftime("%-d %b") }}{% if a.distance_m %} · {{ "%.2f"|format(a.distance_m / 1000) }} km{% endif %} · {{ fmt.duration(a.moving_s) }}</span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">Your activities will show up here.</p>
+  {% endif %}
+</section>
+{% endblock %}

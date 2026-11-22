@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Welcome · Fedisport{% endblock %}
+{% block content %}
+<section class="narrow">
+  <p class="eyebrow">Almost there</p>
+  <h1 class="page-title">Pick your handle</h1>
+  <p class="lede">This is how people across the fediverse will find you. It can't be changed later.</p>
+
+  {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+
+  <form method="post" action="/welcome" class="form card">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Invite code
+      <input name="invite" required autocomplete="off" spellcheck="false" placeholder="3f9a1c-77b2e0-0c4d91">
+    </label>
+    <label>Handle
+      <span class="handle-input"><span>@</span><input name="username" required pattern="[a-z0-9_]{1,30}"
+        value="{{ pending.suggested }}" autocomplete="off" spellcheck="false"></span>
+      <small>Lowercase letters, digits and _ · up to 30</small>
+    </label>
+    <label>Display name
+      <input name="display_name" value="{{ pending.name }}" maxlength="80">
+    </label>
+    <button class="btn" type="submit">Create my profile</button>
+  </form>
+</section>
+{% endblock %}

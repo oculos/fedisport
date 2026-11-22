@@ -63,8 +63,10 @@ def test_xml_formats_roundtrip(builder, fmt):
 
 
 def test_xml_entity_bombs_are_rejected():
-    bomb = (b'<?xml version="1.0"?><!DOCTYPE gpx [<!ENTITY a "aaaaaaaaaa">'
-            b'<!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;">]><gpx>&b;</gpx>')
+    bomb = (
+        b'<?xml version="1.0"?><!DOCTYPE gpx [<!ENTITY a "aaaaaaaaaa">'
+        b'<!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;">]><gpx>&b;</gpx>'
+    )
     with pytest.raises(ParseError):
         parse("evil.gpx", bomb)
 
@@ -132,6 +134,7 @@ def test_device_totals_win_but_moving_time_is_capped_by_the_timer():
 
 
 # --- privacy zones -----------------------------------------------------------
+
 
 def test_zone_trims_start_and_end():
     samples = straight_line(101)  # 0 → ~1112 m north

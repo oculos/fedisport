@@ -1,0 +1,107 @@
+"""View models: turn stored or computed activities into what templates show."""
+
+from datetime import datetime
+
+from fedisport.domain import format as fmt
+from fedisport.web import charts
+
+PACE_SPORTS = {"run", "walk", "hike"}
+SPORT_NAMES = {
+    "run": "Run",
+    "ride": "Ride",
+    "swim": "Swim",
+    "walk": "Walk",
+    "hike": "Hike",
+    "ski": "Ski",
+    "strength": "Strength",
+    "yoga": "Yoga",
+    "other": "Workout",
+}
+
+
+def stat_tiles(
+    sport: str,
+    distance_m: float | None,
+    moving_s: float,
+    elevation_gain_m: float | None,
+    avg_hr: float | None,
+) -> list[dict]:
+    tiles = []
+    if distance_m:
+        tiles.append({"label": "Distance", "value": f"{distance_m / 1000:.2f}", "unit": "km"})
+    tiles.append({"label": "Moving time", "value": fmt.duration(moving_s), "unit": ""})
+    if distance_m and moving_s:
+        if sport in PACE_SPORTS:
+            p = fmt.pace(moving_s / (distance_m / 1000)).removesuffix("/km")
+            tiles.append({"label": "Pace", "value": p, "unit": "/km"})
+        else:
+            tiles.append(
+                {"label": "Speed", "value": f"{distance_m / moving_s * 3.6:.1f}", "unit": "km/h"}
+            )
+    if elevation_gain_m:
+        tiles.append({"label": "Elevation", "value": f"{elevation_gain_m:.0f}", "unit": "m"})
+    if avg_hr:
+        tiles.append({"label": "Heart rate", "value": f"{avg_hr:.0f}", "unit": "bpm"})
+    return tiles
+
+
+def split_rows(splits: list[dict]) -> list[dict]:
+    """splits: [{"m": metres, "s": seconds}] → rows with pace and a relative bar."""
+    if not splits:
+        return []
+    paces = [sp["s"] / (sp["m"] / 1000) for sp in splits]
+    full = [p for sp, p in zip(splits, paces, strict=True) if sp["m"] >= 1000] or paces
+    fastest, slowest = min(full), max(paces)
+    return [
+        {
+            "label": str(i) if sp["m"] >= 1000 else f"{sp['m'] / 1000:.1f}",
+            "pace": fmt.pace(p),
+            # faster is longer, scaled into 35–100 so slow splits stay visible
+            "bar": round(35 + 65 * (slowest - p) / ((slowest - fastest) or 1), 1),
+            "fastest": p == fastest and len(splits) > 1,
+        }
+        for i, (sp, p) in enumerate(zip(splits, paces, strict=True), start=1)
+    ]
+
+
+def activity_view(
+    *,
+    title: str,
+    sport: str,
+    start_time: datetime,
+    athlete_name: str,
+    handle: str,
+    distance_m: float | None,
+    moving_s: float,
+    elevation_gain_m: float | None,
+    avg_hr: float | None,
+    route_points: list[tuple[float, float]],
+    stream_d: list[float],
+    stream_ele: list[float | None],
+    splits: list[dict],
+    indoor: bool,
+    visibility: str,
+    source_note: str,
+    privacy: str | None,  # "trimmed" | "exposed" (owner only) | None
+) -> dict:
+    ele_line, ele_area = charts.elevation_area(stream_d, stream_ele)
+    return {
+        "title": title,
+        "sport": sport,
+        "sport_name": SPORT_NAMES.get(sport, "Workout"),
+        "start_time": start_time,
+        "athlete": {"name": athlete_name, "handle": handle},
+        "tiles": stat_tiles(sport, distance_m, moving_s, elevation_gain_m, avg_hr),
+        "route": "" if indoor else charts.route_path(route_points, 600, 420),
+        "privacy": privacy,
+        "ele_line": ele_line,
+        "ele_area": ele_area,
+        "splits": split_rows(splits),
+        "indoor": indoor,
+        "visibility": {
+            "public": "Public",
+            "followers": "Visible to followers",
+            "private": "Only you",
+        }[visibility],
+        "source_note": source_note,
+    }

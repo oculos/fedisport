@@ -1,18 +1,42 @@
 # docker compose up                      -> Fedisport + Postgres/PostGIS, bring your own OIDC provider
 # docker compose --profile keycloak up   -> also runs the bundled Keycloak with the fedisport realm
+# Dev: COMPOSE_FILE=compose.yaml:compose.dev.yaml (in .env) also exposes Postgres on localhost.
 name: fedisport
 
+x-app: &app
+  build: .
+  image: fedisport:dev
+  env_file: .env
+  environment:
+    FEDISPORT_DATABASE_URL: postgresql+psycopg://fedisport:${POSTGRES_PASSWORD}@db:5432/fedisport
+  volumes: [uploads:/data/uploads]
+  restart: unless-stopped
+
 services:
-  web:
-    build: .
-    env_file: .env
-    environment:
-      FEDISPORT_DATABASE_URL: postgresql+psycopg://fedisport:${POSTGRES_PASSWORD}@db:5432/fedisport
-    ports: ["127.0.0.1:8000:8000"]
-    volumes: [uploads:/data/uploads]
+  migrate:
+    <<: *app
+    command: ["fedisport", "migrate"]
+    restart: "no"
+    healthcheck: { disable: true }
     depends_on:
       db: { condition: service_healthy }
-    restart: unless-stopped
+
+  web:
+    <<: *app
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  worker:
+    <<: *app
+    command: ["procrastinate", "--app=fedisport.jobs.app", "worker",
+              "--queues=ingest,maintenance", "--concurrency=2"]
+    # the image's HTTP healthcheck is for `web`; check the worker process instead
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,sys; sys.exit(0 if any(b'procrastinate' in open(f'/proc/{p}/cmdline','rb').read() for p in os.listdir('/proc') if p.isdigit()) else 1)"]
+      interval: 30s
+    depends_on:
+      migrate: { condition: service_completed_successfully }
 
   db:
     image: postgis/postgis:16-3.5
@@ -22,15 +46,20 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U fedisport"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U fedisport -d fedisport"]
       interval: 5s
       retries: 10
     restart: unless-stopped
 
   keycloak:
     profiles: [keycloak]
-    image: quay.io/keycloak/keycloak:26.0
-    command: ["start-dev", "--import-realm"]
+    image: quay.io/keycloak/keycloak:26.4
+    # Browsers reach Keycloak at KEYCLOAK_PUBLIC_URL; containers at http://keycloak:8080.
+    # backchannel-dynamic makes discovery return internal token/JWKS URLs to containers
+    # while the issuer and the login page stay on the public URL.
+    command: ["start-dev", "--import-realm",
+              "--hostname=${KEYCLOAK_PUBLIC_URL:-http://localhost:8080}",
+              "--hostname-backchannel-dynamic=true"]
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set KEYCLOAK_ADMIN_PASSWORD in .env}

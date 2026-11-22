@@ -1,50 +1,56 @@
 {% extends "base.html" %}
-{% block title %}{{ activity.name or "Activity" }} · Fedisport{% endblock %}
+{% block title %}{{ a.title }} · Fedisport{% endblock %}
 {% block content %}
 <article class="activity">
   <header class="activity-head">
     <div class="who">
-      <span class="avatar" aria-hidden="true">{{ athlete.name[0] }}</span>
+      <span class="avatar" aria-hidden="true">{{ a.athlete.name[0] }}</span>
       <div>
-        <div class="who-name">{{ athlete.name }}</div>
-        <div class="who-meta">{{ athlete.handle }} · {{ s.start_time.strftime("%A %-d %B %Y, %H:%M") }}</div>
+        <div class="who-name">{{ a.athlete.name }}</div>
+        <div class="who-meta">{{ a.athlete.handle }} · {{ a.start_time.strftime("%A %-d %B %Y, %H:%M") }}</div>
       </div>
     </div>
-    <span class="chip chip-{{ activity.sport }}">{{ activity.sport|capitalize }}</span>
+    <span class="chip">{{ a.sport_name }}</span>
   </header>
 
-  <h1 class="activity-title">{{ activity.name }}</h1>
+  <h1 class="activity-title">{{ a.title }}</h1>
 
   <dl class="stats">
-    <div><dt>Distance</dt><dd>{{ "%.2f"|format(s.distance_m / 1000) }}<small>km</small></dd></div>
-    <div><dt>Moving time</dt><dd>{{ fmt.duration(s.moving_s) }}</dd></div>
-    <div><dt>Pace</dt><dd>{{ fmt.pace(s.pace_s_per_km).removesuffix("/km") }}<small>/km</small></dd></div>
-    <div><dt>Elevation</dt><dd>{{ s.elevation_gain_m|round|int }}<small>m</small></dd></div>
-    {% if s.avg_hr %}<div><dt>Heart rate</dt><dd>{{ s.avg_hr|round|int }}<small>bpm</small></dd></div>{% endif %}
+    {% for t in a.tiles %}
+    <div><dt>{{ t.label }}</dt><dd>{{ t.value }}{% if t.unit %}<small>{{ t.unit }}</small>{% endif %}</dd></div>
+    {% endfor %}
   </dl>
 
+  {% if a.route %}
   <section class="card map-card">
-    <svg class="route" viewBox="0 0 600 420" role="img" aria-label="Route sketch, start and finish hidden by a privacy zone">
-      <path class="route-shadow" d="{{ route }}" />
-      <path class="route-line" d="{{ route }}" />
+    <svg class="route" viewBox="0 0 600 420" role="img" aria-label="Route sketch">
+      <path class="route-shadow" d="{{ a.route }}" />
+      <path class="route-line" d="{{ a.route }}" />
     </svg>
-    <p class="map-note">Start and finish hidden by a privacy zone</p>
+    {% if a.privacy == "trimmed" %}<p class="map-note">Start and finish hidden by a privacy zone</p>
+    {% elif a.privacy == "exposed" %}<p class="map-note map-warn">Your start and finish are visible to anyone who can see this activity. Add a privacy zone to hide them.</p>{% endif %}
   </section>
+  {% elif a.indoor %}
+  <p class="muted">Indoor activity · no route</p>
+  {% endif %}
 
+  {% if a.ele_line %}
   <section class="card">
     <h2 class="card-title">Elevation</h2>
     <svg class="elevation" viewBox="0 0 800 140" preserveAspectRatio="none" role="img" aria-label="Elevation profile">
-      <path class="ele-area" d="{{ ele_area }}" />
-      <path class="ele-line" d="{{ ele_line }}" />
+      <path class="ele-area" d="{{ a.ele_area }}" />
+      <path class="ele-line" d="{{ a.ele_line }}" />
     </svg>
   </section>
+  {% endif %}
 
+  {% if a.splits %}
   <section class="card">
     <h2 class="card-title">Splits</h2>
     <table class="splits">
       <thead><tr><th>Km</th><th>Pace</th><th class="bar-col"></th></tr></thead>
       <tbody>
-      {% for sp in splits %}
+      {% for sp in a.splits %}
         <tr{% if sp.fastest %} class="fastest"{% endif %}>
           <td>{{ sp.label }}</td>
           <td>{{ sp.pace }}</td>
@@ -54,10 +60,11 @@
       </tbody>
     </table>
   </section>
+  {% endif %}
 
   <footer class="activity-foot">
-    <span class="visibility">Visible to followers</span>
-    <span>Recorded as {{ activity.source_format }}</span>
+    <span class="visibility">{{ a.visibility }}</span>
+    <span>{{ a.source_note }}</span>
   </footer>
 </article>
 {% endblock %}
