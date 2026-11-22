@@ -1,0 +1,211 @@
+"""Manual entry, editing, deleting, and the gear picker on activities."""
+
+from datetime import date, datetime, time
+from typing import Annotated
+
+from fastapi import APIRouter, Form, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from sqlalchemy import select
+
+from fedisport.auth import oidc
+from fedisport.db.models import Activity, Gear, User
+from fedisport.domain import sports
+from fedisport.domain.activities import ActivityError, delete_activity, update_details
+from fedisport.domain.gear import GearError, active_gear_for, gear_ids_on, set_activity_gear
+from fedisport.domain.localtime import local_start
+from fedisport.domain.manual import ManualEntryError, ManualInput, create_manual_activity
+from fedisport.web.common import DB, render
+
+router = APIRouter()
+
+
+def _is_htmx(request: Request) -> bool:
+    return request.headers.get("hx-request") == "true"
+
+
+async def _owned(db, activity_id: int, uid: int) -> Activity:
+    a = await db.get(Activity, activity_id)
+    if a is None or a.user_id != uid:
+        raise HTTPException(404)  # not yours = doesn't exist
+    return a
+
+
+def _int_or_none(text: str) -> int | None:
+    text = (text or "").strip()
+    return int(text) if text.isdigit() else None
+
+
+# --- manual entry ------------------------------------------------------------------------
+
+
+async def _form_ctx(db, user: User, sport: str, values: dict, error: str | None) -> dict:
+    now = local_start(datetime.now().astimezone(), None, user.timezone)
+    choices = await active_gear_for(db, user.id, sport)
+    return {
+        "sports": sports.SPORTS,
+        "sport": sports.get(sport),
+        "pool_lengths": sports.POOL_LENGTHS,
+        "gear": choices,
+        "defaults": values.get("gear_ids", {g.id for g in choices if sport in g.default_for_sports}),
+        "v": {"day": now.date().isoformat(), "start": now.strftime("%H:%M"), **values},
+        "error": error,
+    }
+
+
+@router.get("/activities/new", response_class=HTMLResponse)
+async def new_activity(request: Request, db: DB, sport: str = "run", uid: int = oidc.RequireUser):
+    user = await db.get(User, uid)
+    ctx = await _form_ctx(db, user, sport if sport in sports.SPORTS else "run", {}, None)
+    if _is_htmx(request):  # sport changed: swap just the sport-specific fields
+        return render(request, "_manual_fields.html", ctx, user)
+    return render(request, "manual_new.html", ctx, user)
+
+
+@router.post("/activities/new", response_class=HTMLResponse)
+async def create_activity(
+    request: Request,
+    db: DB,
+    csrf: Annotated[str, Form()],
+    sport: Annotated[str, Form()],
+    day: Annotated[date, Form()],
+    start: Annotated[time, Form()],
+    duration: Annotated[str, Form()],
+    distance: Annotated[str, Form()] = "",
+    title: Annotated[str, Form()] = "",
+    notes: Annotated[str, Form()] = "",
+    visibility: Annotated[str, Form()] = "followers",
+    effort: Annotated[str, Form()] = "",
+    elevation: Annotated[str, Form()] = "",
+    avg_hr: Annotated[str, Form()] = "",
+    avg_power: Annotated[str, Form()] = "",
+    pool_length: Annotated[str, Form()] = "",
+    gear: Annotated[list[int] | None, Form()] = None,
+    uid: int = oidc.RequireUser,
+):
+    oidc.check_csrf(request, csrf)
+    user = await db.get(User, uid)
+    form = ManualInput(
+        sport=sport,
+        day=day,
+        start=start,
+        duration=duration,
+        distance=distance,
+        title=title,
+        notes=notes,
+        visibility=visibility,
+        effort=_int_or_none(effort),
+        elevation=elevation,
+        avg_hr=avg_hr,
+        avg_power=avg_power,
+        pool_length=_int_or_none(pool_length),
+        gear_ids=tuple(gear or ()),
+    )
+    try:
+        activity = await create_manual_activity(db, user, form)
+        await db.commit()
+    except (ManualEntryError, GearError) as exc:
+        await db.rollback()
+        values = {**form.__dict__, "day": day.isoformat(), "start": start.strftime("%H:%M")}
+        values["gear_ids"] = set(form.gear_ids)
+        ctx = await _form_ctx(db, user, sport, values, str(exc))
+        return render(request, "manual_new.html", ctx, user, status=400)
+    return RedirectResponse(f"/activities/{activity.id}", status_code=303)
+
+
+# --- edit & delete -------------------------------------------------------------------------
+
+
+@router.get("/activities/{activity_id}/edit", response_class=HTMLResponse)
+async def edit_activity(request: Request, db: DB, activity_id: int, uid: int = oidc.RequireUser):
+    a = await _owned(db, activity_id, uid)
+    user = await db.get(User, uid)
+    return render(request, "activity_edit.html", {"a": a, "error": None}, user)
+
+
+@router.post("/activities/{activity_id}/edit", response_class=HTMLResponse)
+async def save_activity(
+    request: Request,
+    db: DB,
+    activity_id: int,
+    csrf: Annotated[str, Form()],
+    title: Annotated[str, Form()],
+    visibility: Annotated[str, Form()],
+    notes: Annotated[str, Form()] = "",
+    effort: Annotated[str, Form()] = "",
+    uid: int = oidc.RequireUser,
+):
+    oidc.check_csrf(request, csrf)
+    a = await _owned(db, activity_id, uid)
+    try:
+        update_details(a, title, notes, visibility, _int_or_none(effort))
+    except ActivityError as exc:
+        user = await db.get(User, uid)
+        return render(request, "activity_edit.html", {"a": a, "error": str(exc)}, user, 400)
+    await db.commit()
+    return RedirectResponse(f"/activities/{activity_id}", status_code=303)
+
+
+@router.post("/activities/{activity_id}/delete")
+async def remove_activity(
+    request: Request,
+    db: DB,
+    activity_id: int,
+    csrf: Annotated[str, Form()],
+    uid: int = oidc.RequireUser,
+):
+    oidc.check_csrf(request, csrf)
+    a = await _owned(db, activity_id, uid)
+    await delete_activity(db, a)
+    await db.commit()
+    return RedirectResponse("/", status_code=303)
+
+
+# --- gear picker ---------------------------------------------------------------------------
+
+
+async def _gear_ctx(db, a: Activity, uid: int, editing: bool) -> dict:
+    on = await gear_ids_on(db, a.id)
+    attached = (await db.scalars(select(Gear).where(Gear.id.in_(on)))).all() if on else []
+    choices = await active_gear_for(db, uid, a.sport)
+    # keep retired gear that's already attached selectable, so saving doesn't drop it
+    choices += [g for g in attached if g.retired_on is not None]
+    return {
+        "activity_id": a.id,
+        "attached": attached,
+        "choices": choices,
+        "on": on,
+        "editing": editing,
+    }
+
+
+@router.get("/activities/{activity_id}/gear", response_class=HTMLResponse)
+async def gear_picker(
+    request: Request, db: DB, activity_id: int, edit: bool = True, uid: int = oidc.RequireUser
+):
+    a = await _owned(db, activity_id, uid)
+    ctx = await _gear_ctx(db, a, uid, editing=edit)
+    if _is_htmx(request):
+        return render(request, "_activity_gear.html", ctx)
+    user = await db.get(User, uid)
+    return render(request, "activity_gear_page.html", {**ctx, "a": a}, user)
+
+
+@router.post("/activities/{activity_id}/gear", response_class=HTMLResponse)
+async def save_gear_on_activity(
+    request: Request,
+    db: DB,
+    activity_id: int,
+    csrf: Annotated[str, Form()],
+    gear: Annotated[list[int] | None, Form()] = None,
+    uid: int = oidc.RequireUser,
+):
+    oidc.check_csrf(request, csrf)
+    a = await _owned(db, activity_id, uid)
+    try:
+        await set_activity_gear(db, uid, a, gear or [])
+    except GearError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    await db.commit()
+    if _is_htmx(request):
+        return render(request, "_activity_gear.html", await _gear_ctx(db, a, uid, editing=False))
+    return RedirectResponse(f"/activities/{activity_id}", status_code=303)

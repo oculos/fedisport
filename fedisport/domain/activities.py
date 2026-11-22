@@ -1,0 +1,34 @@
+"""Owner actions on activities: edit details, delete."""
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from fedisport import storage
+from fedisport.db.models import Activity, SourceFile
+
+
+class ActivityError(ValueError):
+    pass
+
+
+def update_details(
+    activity: Activity, title: str, notes: str, visibility: str, effort: int | None
+) -> None:
+    if visibility not in ("public", "followers", "private"):
+        raise ActivityError("Pick who can see it")
+    if effort is not None and not 1 <= effort <= 10:
+        raise ActivityError("Effort goes from 1 to 10")
+    activity.title = title.strip()[:120] or activity.title
+    activity.notes = notes.strip()[:5000] or None
+    activity.visibility = visibility
+    activity.effort = effort
+
+
+async def delete_activity(db: AsyncSession, activity: Activity) -> None:
+    """Really gone: the row, its gear links (cascade), the upload record and the
+    encrypted original. Uploading the same file again later works normally."""
+    source = await db.get(SourceFile, activity.source_file_id) if activity.source_file_id else None
+    await db.delete(activity)
+    if source is not None:
+        storage.delete(source.storage_key)
+        await db.delete(source)
+    await db.flush()

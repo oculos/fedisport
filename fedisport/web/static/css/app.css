@@ -275,3 +275,104 @@ a.nav-user:hover { color: var(--accent); text-decoration: none; }
 @media (max-width: 560px) {
   .nav { gap: .6rem; }
 }
+
+/* Layout helpers */
+.narrow.wide { max-width: 40rem; }
+.title-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+.toolbar { display: flex; gap: .5rem; }
+.form .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: 1rem; }
+.form-actions { display: flex; gap: 1rem; align-items: center; }
+.unit-input { position: relative; display: block; }
+.unit-input input { padding-right: 3.2rem; }
+.unit-input > span { position: absolute; right: .75rem; top: 50%; transform: translateY(-50%); color: var(--ink-3); font-weight: 500; font-size: .88rem; pointer-events: none; }
+.choice-inline { display: flex; flex-wrap: wrap; gap: .45rem; }
+.choice-inline legend { width: 100%; }
+.choice-inline .choice-row { padding: .45rem .75rem; align-items: center; }
+.choice-inline .choice-row input { margin-top: 0; }
+.legend-note, .choice legend small, .form label small { color: var(--ink-3); font-weight: 400; }
+
+/* Sport picker: big tappable pills */
+.sport-pick { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: .4rem; }
+.sport-pick legend { font-weight: 600; font-size: .92rem; margin-bottom: .45rem; padding: 0; width: 100%; }
+.sport-option input { position: absolute; opacity: 0; pointer-events: none; }
+.sport-option span {
+  display: inline-block; padding: .45rem .95rem; border-radius: 999px; border: 1px solid var(--line);
+  font-weight: 600; font-size: .92rem; color: var(--ink-2); cursor: pointer; background: var(--paper);
+}
+.sport-option input:checked + span { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+.sport-option input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Effort 1–10 */
+.effort { border: 0; padding: 0; margin: 0; }
+.effort legend { font-weight: 600; font-size: .92rem; margin-bottom: .45rem; padding: 0; }
+.effort-scale { display: grid; grid-template-columns: repeat(10, 1fr); gap: 4px; }
+.effort-scale label { display: block !important; }
+.effort-scale input { position: absolute; opacity: 0; pointer-events: none; }
+.effort-scale span {
+  display: grid; place-items: center; height: 2.3rem; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--line); font-weight: 600; color: var(--ink-2); font-variant-numeric: tabular-nums;
+}
+.effort-scale label:nth-child(n+8) input:checked + span { background: var(--warm); border-color: var(--warm); color: var(--surface); }
+.effort-scale input:checked + span { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+.effort-scale input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+.effort-ends { display: flex; justify-content: space-between; color: var(--ink-3); font-size: .8rem; margin-top: .3rem; }
+
+/* Activity extras */
+.activity-notes { margin: -.5rem 0 0; color: var(--ink-2); white-space: pre-line; max-width: 40rem; }
+.activity-tags { display: flex; gap: .5rem; flex-wrap: wrap; }
+.tag { font-size: .85rem; padding: .25rem .7rem; border-radius: 999px; border: 1px solid var(--line); color: var(--ink-2); }
+.tag strong { color: var(--ink); }
+.manual-mark { font-size: .72rem; font-weight: 600; color: var(--ink-3); border: 1px solid var(--line); border-radius: 999px; padding: .05rem .45rem; margin-left: .35rem; vertical-align: middle; }
+
+/* Gear icons (masks follow currentColor) */
+.gear-ico { display: inline-block; width: 18px; height: 18px; background: currentColor; flex: none;
+  -webkit-mask: var(--ico) center / contain no-repeat; mask: var(--ico) center / contain no-repeat; }
+.gear-ico-lg { width: 30px; height: 30px; }
+.gear-shoes { --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 16v-5.5L7 7l2.5 3.5c1.6.6 3.3.8 5 .9l4.3.6A3 3 0 0 1 21.5 15v1z'/%3E%3Cpath d='M3 16h18.5v1.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z'/%3E%3Cpath d='M10 11l1.5-1.5M12.5 11.5 14 10'/%3E%3C/svg%3E"); }
+.gear-bike { --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='5.5' cy='16' r='3.5'/%3E%3Ccircle cx='18.5' cy='16' r='3.5'/%3E%3Cpath d='M5.5 16 9 9h6l3.5 7M9 9 12 16h-1M15 9l-1-3h2'/%3E%3C/svg%3E"); }
+.gear-skis { --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 20 17 3.5a1.5 1.5 0 0 1 2.3 1.9L7 21M9 21l11-14'/%3E%3Cpath d='M9 13.5l3 2.5'/%3E%3C/svg%3E"); }
+.gear-other { --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3 20 7.5v9L12 21 4 16.5v-9z'/%3E%3Cpath d='M4 7.5l8 4.5 8-4.5M12 12v9'/%3E%3C/svg%3E"); }
+
+/* Gear on an activity */
+.gear-box { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: .7rem 0; }
+.gear-chips { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+.gear-label { color: var(--ink-3); font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; font-weight: 600; margin-right: .25rem; }
+.gear-chip { display: inline-flex; gap: .4rem; align-items: center; padding: .3rem .75rem; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-weight: 600; font-size: .9rem; }
+.gear-chip:hover { text-decoration: none; filter: brightness(.97); }
+.gear-chips .btn-small { margin-left: auto; }
+.gear-pick { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.gear-option { display: inline-flex; gap: .45rem; align-items: center; padding: .4rem .8rem; border: 1px solid var(--line); border-radius: 999px; cursor: pointer; font-size: .92rem; }
+.gear-option:has(input:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent-soft) 60%, transparent); color: var(--accent); font-weight: 600; }
+.gear-option input { accent-color: var(--accent); }
+.gear-actions { display: flex; gap: 1rem; align-items: center; width: 100%; margin-top: .25rem; font-size: .92rem; }
+.gear-manage { margin-left: auto; }
+
+/* Gear page */
+.gear-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: .9rem; margin-bottom: 1.5rem; }
+.gear-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.1rem 1.2rem; box-shadow: var(--shadow); display: grid; gap: .45rem; align-content: start; }
+.gear-card:target { outline: 2px solid var(--accent); outline-offset: 2px; }
+.gear-card-head { display: flex; gap: .75rem; align-items: center; color: var(--accent); }
+.gear-card-id { flex: 1; min-width: 0; color: var(--ink); }
+.gear-card-id h3 { margin: 0; font-size: 1.05rem; }
+.gear-card-sub { color: var(--ink-3); font-size: .85rem; }
+.gear-edit { font-size: .88rem; }
+.gear-km { font: 650 2.3rem/1.05 var(--font-num); letter-spacing: -.03em; font-variant-numeric: tabular-nums; margin-top: .2rem; }
+.gear-km small { font-size: .42em; font-weight: 500; color: var(--ink-2); margin-left: .2em; letter-spacing: 0; }
+.gear-bar svg { width: 100%; height: 6px; display: block; }
+.gear-bar .track { fill: var(--line); }
+.gear-bar .fill { fill: var(--accent); }
+.is-due .gear-bar .fill { fill: var(--warm); }
+.gear-alert { font-size: .85rem; color: var(--ink-2); }
+.is-due .gear-alert { color: var(--warm); font-weight: 600; }
+.gear-meta { color: var(--ink-3); font-size: .85rem; }
+.gear-retire { margin-top: .25rem; }
+.gear-retire .linkish { font-size: .88rem; }
+.is-retired { opacity: .72; box-shadow: none; }
+.is-retired .gear-card-head { color: var(--ink-3); }
+.retired-title { margin-top: 2rem; }
+.gear-add { margin-bottom: 1.5rem; }
+
+/* Danger zone */
+.danger-zone { margin-top: 1.5rem; border: 1px solid var(--line); border-radius: var(--radius); padding: .8rem 1.1rem; }
+.danger-zone summary { cursor: pointer; color: var(--ink-2); font-weight: 600; }
+.btn-danger { background: var(--warm); color: var(--surface); }

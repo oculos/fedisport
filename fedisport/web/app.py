@@ -20,6 +20,8 @@ from fedisport.domain.ingest import UploadRejected, accept_upload
 from fedisport.domain.localtime import local_start
 from fedisport.ingest.metrics import downsample, summarize
 from fedisport.ingest.privacy import PrivacyZone, trim
+from fedisport.web import activities as activity_routes
+from fedisport.web import gear as gear_routes
 from fedisport.web import profile
 from fedisport.web import settings as settings_routes
 from fedisport.web.common import DB, HERE, render
@@ -61,6 +63,9 @@ def create_app(with_queue: bool = True) -> FastAPI:
         https_only=settings.public_url.startswith("https://"),
     )
     oidc.configure_oauth()
+    # before the /activities/{id} page below, so /activities/new isn't parsed as an id
+    app.include_router(activity_routes.router)
+    app.include_router(gear_routes.router)
     app.include_router(settings_routes.router)
     app.include_router(profile.router)
 
@@ -322,11 +327,18 @@ def create_app(with_queue: bool = True) -> FastAPI:
                 else None
             ),
         )
+        gear_ctx = {}
+        if is_owner:  # gear is private: only the owner sees what was used
+            gear_ctx = await activity_routes._gear_ctx(db, a, owner.id, editing=False)
         return render(
             request,
             "activity.html",
             {
                 "a": view,
+                **gear_ctx,
+                "notes": a.notes,
+                "effort": a.effort,
+                "extra": a.extra or {},
                 "activity_id": a.id,
                 "is_owner": is_owner,
                 "profile_url": f"/@{owner.username}",

@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ a.title }} · Fedisport{% endblock %}
 {% block content %}
+{% set extra = extra or {} %}
 <article class="activity">
   <header class="activity-head">
     <div class="who">
@@ -13,13 +14,27 @@
     <span class="chip">{{ a.sport_name }}</span>
   </header>
 
-  <h1 class="activity-title">{{ a.title }}</h1>
+  <div class="title-row">
+    <h1 class="activity-title">{{ a.title }}</h1>
+    {% if is_owner %}<a class="btn btn-quiet btn-small" href="/activities/{{ activity_id }}/edit">Edit</a>{% endif %}
+  </div>
+  {% if notes %}<p class="activity-notes">{{ notes }}</p>{% endif %}
 
   <dl class="stats">
     {% for t in a.tiles %}
     <div><dt>{{ t.label }}</dt><dd>{{ t.value }}{% if t.unit %}<small>{{ t.unit }}</small>{% endif %}</dd></div>
     {% endfor %}
   </dl>
+
+  {% if effort or extra.pool_length_m or extra.open_water %}
+  <div class="activity-tags">
+    {% if effort %}<span class="tag">Effort <strong>{{ effort }}</strong>/10</span>{% endif %}
+    {% if extra.pool_length_m %}<span class="tag">{{ extra.pool_length_m }} m pool</span>{% endif %}
+    {% if extra.open_water %}<span class="tag">Open water</span>{% endif %}
+  </div>
+  {% endif %}
+
+  {% if is_owner %}{% include "_activity_gear.html" %}{% endif %}
 
   {% if a.route %}
   <section class="card map-card">
@@ -42,7 +57,7 @@
     </div>
     {% endif %}
   </section>
-  {% elif a.indoor %}
+  {% elif a.indoor and a.source_note != "Entered manually" %}
   <p class="muted">Indoor activity · no route</p>
   {% endif %}
 

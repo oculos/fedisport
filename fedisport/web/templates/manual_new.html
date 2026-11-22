@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Add an activity · Fedisport{% endblock %}
+{% block content %}
+<section class="narrow wide">
+  <p class="eyebrow">No file? No problem</p>
+  <h1 class="page-title">Add an activity</h1>
+  {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+
+  <form method="post" action="/activities/new" class="form card">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+
+    <fieldset class="sport-pick">
+      <legend>Sport</legend>
+      {% for key, s in sports.items() %}
+      <label class="sport-option">
+        <input type="radio" name="sport" value="{{ key }}"{% if key == sport.key %} checked{% endif %}
+          hx-get="/activities/new?sport={{ key }}" hx-target="#sport-fields" hx-swap="innerHTML" hx-trigger="change">
+        <span>{{ s.label }}</span>
+      </label>
+      {% endfor %}
+    </fieldset>
+    <noscript><p class="hint">Changed the sport? <button class="linkish" formmethod="get" formaction="/activities/new">Update the fields</button></p></noscript>
+
+    <div class="row">
+      <label>Date <input type="date" name="day" value="{{ v.day }}" required></label>
+      <label>Start <input type="time" name="start" value="{{ v.start }}" required></label>
+      <label>Duration <input name="duration" value="{{ v.duration or '' }}" placeholder="45:00" required inputmode="numeric"></label>
+    </div>
+
+    <div id="sport-fields">{% include "_manual_fields.html" %}</div>
+
+    <label>Title <input name="title" value="{{ v.title or '' }}" maxlength="120" placeholder="Leave empty for an automatic title, like “Morning swim”"></label>
+    <label>Notes <textarea name="notes" rows="3" maxlength="5000" placeholder="How did it feel?">{{ v.notes or "" }}</textarea></label>
+
+    <fieldset class="effort">
+      <legend>Effort <small>optional</small></legend>
+      <div class="effort-scale">
+        {% for n in range(1, 11) %}
+        <label><input type="radio" name="effort" value="{{ n }}"{% if v.effort == n %} checked{% endif %}><span>{{ n }}</span></label>
+        {% endfor %}
+      </div>
+      <div class="effort-ends"><span>Easy</span><span>All out</span></div>
+    </fieldset>
+
+    <label>Who can see it
+      <select name="visibility">
+        {% for key, text in [("followers", "Followers"), ("public", "Everyone"), ("private", "Only me")] %}
+        <option value="{{ key }}"{% if (v.visibility or "followers") == key %} selected{% endif %}>{{ text }}</option>
+        {% endfor %}
+      </select>
+    </label>
+
+    <button class="btn" type="submit">Save activity</button>
+  </form>
+</section>
+{% endblock %}

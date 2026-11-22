@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Edit {{ g.name }} · Fedisport{% endblock %}
+{% block content %}
+<section class="narrow">
+  <p class="eyebrow">{{ types[g.type] }}</p>
+  <h1 class="page-title">{{ g.name }}</h1>
+  {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+  <form method="post" action="/gear/{{ g.id }}" class="form card">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Name <input name="name" value="{{ g.name }}" maxlength="60" required></label>
+    <label>Make and model <input name="model" value="{{ g.model or '' }}" maxlength="80"></label>
+    <div class="row">
+      <label>In use since <input type="date" name="started_on" value="{{ g.started_on.isoformat() }}"></label>
+      <label>Km from before <span class="unit-input"><input name="initial_km" value="{{ '%g'|format(g.initial_distance_m / 1000) }}" inputmode="decimal"><span>km</span></span></label>
+      <label>Remind me at <span class="unit-input"><input name="alert_km" value="{{ '%g'|format(g.alert_distance_m / 1000) if g.alert_distance_m else '' }}" inputmode="decimal"><span>km</span></span></label>
+    </div>
+    {% if sports and not g.retired_on %}
+    <fieldset class="choice choice-inline">
+      <legend>Use automatically for</legend>
+      {% for s in sports %}
+      <label class="choice-row"><input type="checkbox" name="default_for" value="{{ s.key }}"{% if s.key in g.default_for_sports %} checked{% endif %}><span>{{ s.label }}</span></label>
+      {% endfor %}
+    </fieldset>
+    <p class="hint">Only one item of each type is used automatically per sport; choosing this one replaces the previous default.</p>
+    {% endif %}
+    <label>Notes <textarea name="notes" rows="3" maxlength="1000">{{ g.notes or "" }}</textarea></label>
+    <div class="form-actions">
+      <button class="btn" type="submit">Save</button>
+      <a href="/gear">Cancel</a>
+    </div>
+  </form>
+</section>
+{% endblock %}

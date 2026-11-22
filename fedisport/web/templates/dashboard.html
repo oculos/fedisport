@@ -1,13 +1,20 @@
 {% extends "base.html" %}
 {% block content %}
 <section class="year">
-  <h1 class="page-title">{{ year }}</h1>
+  <div class="title-row">
+    <h1 class="page-title">{{ year }}</h1>
+    <div class="toolbar">
+      <a class="btn btn-quiet btn-small" href="/activities/new">Add manually</a>
+      <a class="btn btn-quiet btn-small" href="/gear">Gear</a>
+    </div>
+  </div>
   {% if totals %}
   <div class="year-grid">
     {% for sport, n, dist, moving, elev in totals %}
     <div class="year-card">
       <div class="year-sport">{{ sport_names.get(sport, "Workout") }}</div>
-      {% if dist %}<div class="year-big">{{ ("{:,.1f}" if dist < 100000 else "{:,.0f}").format(dist / 1000) }}<small>km</small></div>{% endif %}
+      {% if dist and sport == "swim" %}<div class="year-big">{{ "{:,.0f}".format(dist) }}<small>m</small></div>
+      {% elif dist %}<div class="year-big">{{ ("{:,.1f}" if dist < 100000 else "{:,.0f}").format(dist / 1000) }}<small>km</small></div>{% endif %}
       <div class="year-meta">{{ n }} {{ "activity" if n == 1 else "activities" }} · {{ fmt.duration(moving) }}{% if elev %} · {{ "{:,.0f}".format(elev) }} m up{% endif %}</div>
     </div>
     {% endfor %}
@@ -47,8 +54,8 @@
     <li>
       <a href="/activities/{{ a.id }}" class="feed-item">
         <span class="chip">{{ sport_names.get(a.sport, "Workout") }}</span>
-        <span class="feed-title">{{ a.title }}</span>
-        <span class="feed-meta">{{ t.strftime("%-d %b") }}{% if a.distance_m %} · {{ "%.2f"|format(a.distance_m / 1000) }} km{% endif %} · {{ fmt.duration(a.moving_s) }}</span>
+        <span class="feed-title">{{ a.title }}{% if a.source == "manual" %} <small class="manual-mark">manual</small>{% endif %}</span>
+        <span class="feed-meta">{{ t.strftime("%-d %b") }}{% if a.distance_m and a.sport == "swim" %} · {{ "{:,.0f}".format(a.distance_m) }} m{% elif a.distance_m %} · {{ "%.2f"|format(a.distance_m / 1000) }} km{% endif %} · {{ fmt.duration(a.moving_s) }}</span>
       </a>
     </li>
     {% endfor %}

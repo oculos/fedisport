@@ -1,0 +1,42 @@
+{# The sport-specific part of the manual form; swapped by htmx when the sport changes. #}
+<div class="row">
+  {% if sport.distance != "none" %}
+  <label>Distance{% if sport.distance == "optional" %} <small>optional</small>{% endif %}
+    <span class="unit-input"><input name="distance" value="{{ v.distance or '' }}" inputmode="decimal"
+      {% if sport.distance == "required" %}required{% endif %} placeholder="{{ '1500' if sport.key == 'swim' else '10.0' }}">
+      <span>{{ "m" if sport.key == "swim" else "km" }}</span></span>
+  </label>
+  {% endif %}
+  {% if "elevation" in sport.extra_fields %}
+  <label>Elevation gain <small>optional</small>
+    <span class="unit-input"><input name="elevation" value="{{ v.elevation or '' }}" inputmode="numeric"><span>m</span></span>
+  </label>
+  {% endif %}
+  {% if "avg_hr" in sport.extra_fields %}
+  <label>Avg heart rate <small>optional</small>
+    <span class="unit-input"><input name="avg_hr" value="{{ v.avg_hr or '' }}" inputmode="numeric"><span>bpm</span></span>
+  </label>
+  {% endif %}
+  {% if "avg_power" in sport.extra_fields %}
+  <label>Avg power <small>optional</small>
+    <span class="unit-input"><input name="avg_power" value="{{ v.avg_power or '' }}" inputmode="numeric"><span>W</span></span>
+  </label>
+  {% endif %}
+</div>
+{% if "pool_length" in sport.extra_fields %}
+<fieldset class="choice choice-inline">
+  <legend>Where</legend>
+  {% for m in pool_lengths %}
+  <label class="choice-row"><input type="radio" name="pool_length" value="{{ m }}"{% if v.get('pool_length') == m or (v.get('pool_length') is none and m == 25) %} checked{% endif %}><span>{{ m }} m pool</span></label>
+  {% endfor %}
+  <label class="choice-row"><input type="radio" name="pool_length" value="0"{% if v.get('pool_length') == 0 %} checked{% endif %}><span>Open water</span></label>
+</fieldset>
+{% endif %}
+{% if gear %}
+<fieldset class="choice choice-inline">
+  <legend>Gear</legend>
+  {% for g in gear %}
+  <label class="choice-row"><input type="checkbox" name="gear" value="{{ g.id }}"{% if g.id in defaults %} checked{% endif %}><span>{{ g.name }}</span></label>
+  {% endfor %}
+</fieldset>
+{% endif %}

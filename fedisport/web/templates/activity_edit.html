@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Edit {{ a.title }} · Fedisport{% endblock %}
+{% block content %}
+<section class="narrow">
+  <h1 class="page-title">Edit activity</h1>
+  {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+  <form method="post" action="/activities/{{ a.id }}/edit" class="form card">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Title <input name="title" value="{{ a.title }}" maxlength="120" required></label>
+    <label>Notes <textarea name="notes" rows="4" maxlength="5000">{{ a.notes or "" }}</textarea></label>
+    <fieldset class="effort">
+      <legend>Effort <small>optional</small></legend>
+      <div class="effort-scale">
+        {% for n in range(1, 11) %}
+        <label><input type="radio" name="effort" value="{{ n }}"{% if a.effort == n %} checked{% endif %}><span>{{ n }}</span></label>
+        {% endfor %}
+      </div>
+      <div class="effort-ends"><span>Easy</span><span>All out</span></div>
+    </fieldset>
+    <label>Who can see it
+      <select name="visibility">
+        {% for key, text in [("followers", "Followers"), ("public", "Everyone"), ("private", "Only me")] %}
+        <option value="{{ key }}"{% if a.visibility == key %} selected{% endif %}>{{ text }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <div class="form-actions">
+      <button class="btn" type="submit">Save</button>
+      <a href="/activities/{{ a.id }}">Cancel</a>
+    </div>
+  </form>
+
+  <details class="danger-zone">
+    <summary>Delete this activity</summary>
+    <p class="hint">This removes the activity{% if a.source == "file" %} and the original file{% endif %} from this server for good.
+      Copies that were already sent to other servers can only be asked to delete theirs.</p>
+    <form method="post" action="/activities/{{ a.id }}/delete">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn btn-danger" type="submit">Delete permanently</button>
+    </form>
+  </details>
+</section>
+{% endblock %}

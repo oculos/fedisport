@@ -3,20 +3,10 @@
 from datetime import datetime
 
 from fedisport.domain import format as fmt
+from fedisport.domain import sports
 from fedisport.web import charts
 
-PACE_SPORTS = {"run", "walk", "hike"}
-SPORT_NAMES = {
-    "run": "Run",
-    "ride": "Ride",
-    "swim": "Swim",
-    "walk": "Walk",
-    "hike": "Hike",
-    "ski": "Ski",
-    "strength": "Strength",
-    "yoga": "Yoga",
-    "other": "Workout",
-}
+SPORT_NAMES = {k: v.label for k, v in sports.SPORTS.items()}
 
 
 def stat_tiles(
@@ -27,13 +17,19 @@ def stat_tiles(
     avg_hr: float | None,
 ) -> list[dict]:
     tiles = []
-    if distance_m:
+    if distance_m and sport == "swim":
+        tiles.append({"label": "Distance", "value": f"{distance_m:,.0f}", "unit": "m"})
+    elif distance_m:
         tiles.append({"label": "Distance", "value": f"{distance_m / 1000:.2f}", "unit": "km"})
     tiles.append({"label": "Moving time", "value": fmt.duration(moving_s), "unit": ""})
-    if distance_m and moving_s:
-        if sport in PACE_SPORTS:
+    rate = sports.get(sport).rate
+    if distance_m and moving_s and rate:
+        if rate == "pace_km":
             p = fmt.pace(moving_s / (distance_m / 1000)).removesuffix("/km")
             tiles.append({"label": "Pace", "value": p, "unit": "/km"})
+        elif rate == "pace_100m":
+            p = fmt.pace(moving_s / (distance_m / 100)).removesuffix("/km")
+            tiles.append({"label": "Pace", "value": p, "unit": "/100 m"})
         else:
             tiles.append(
                 {"label": "Speed", "value": f"{distance_m / moving_s * 3.6:.1f}", "unit": "km/h"}
@@ -88,7 +84,7 @@ def activity_view(
     return {
         "title": title,
         "sport": sport,
-        "sport_name": SPORT_NAMES.get(sport, "Workout"),
+        "sport_name": sports.label(sport),
         "start_time": start_time,
         "athlete": {"name": athlete_name, "handle": handle},
         "tiles": stat_tiles(sport, distance_m, moving_s, elevation_gain_m, avg_hr),

@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}Gear · Fedisport{% endblock %}
+{% macro gear_card(t, csrf) %}
+{% set g = t.gear %}
+<article class="gear-card{% if g.retired_on %} is-retired{% endif %}{% if t.alert_reached %} is-due{% endif %}" id="gear-{{ g.id }}">
+  <header class="gear-card-head">
+    <span class="gear-ico gear-ico-lg gear-{{ g.type }}" aria-hidden="true"></span>
+    <div class="gear-card-id">
+      <h3>{{ g.name }}</h3>
+      <div class="gear-card-sub">{{ g.model or types[g.type] }}{% if g.default_for_sports %} · default for {{ g.default_for_sports|map("capitalize")|join(", ") }}{% endif %}</div>
+    </div>
+    <a class="linkish gear-edit" href="/gear/{{ g.id }}/edit">Edit</a>
+  </header>
+  <div class="gear-km">{{ "{:,.0f}".format(t.distance_m / 1000) if t.distance_m >= 100000 else "{:,.1f}".format(t.distance_m / 1000) }}<small>km</small></div>
+  {% if t.alert_progress is not none and not g.retired_on %}
+  <div class="gear-bar" role="img" aria-label="{{ (t.alert_progress * 100)|round|int }}% of {{ (g.alert_distance_m / 1000)|int }} km">
+    <svg viewBox="0 0 100 6" preserveAspectRatio="none"><rect class="track" width="100" height="6" rx="3" /><rect class="fill" width="{{ (t.alert_progress * 100)|round(1) }}" height="6" rx="3" /></svg>
+  </div>
+  <div class="gear-alert">{% if t.alert_reached %}Time to think about a new pair: {{ (g.alert_distance_m / 1000)|int }} km reached{% else %}{{ "{:,.0f}".format((g.alert_distance_m - t.distance_m) / 1000) }} km to your {{ (g.alert_distance_m / 1000)|int }} km reminder{% endif %}</div>
+  {% endif %}
+  <div class="gear-meta">
+    {{ t.activities }} {{ "activity" if t.activities == 1 else "activities" }} · {{ fmt.duration(t.moving_s) }}
+    {% if t.last_used %} · last used {{ t.last_used.strftime("%-d %b %Y") }}{% endif %}
+    {% if g.initial_distance_m %} · includes {{ "{:,.0f}".format(g.initial_distance_m / 1000) }} km from before{% endif %}
+  </div>
+  <div class="gear-meta">Since {{ g.started_on.strftime("%-d %b %Y") }}{% if g.retired_on %} · retired {{ g.retired_on.strftime("%-d %b %Y") }}{% endif %}</div>
+  <form method="post" action="/gear/{{ g.id }}/{{ 'unretire' if g.retired_on else 'retire' }}" class="gear-retire">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="linkish" type="submit">{{ "Bring back" if g.retired_on else "Retire" }}</button>
+  </form>
+</article>
+{% endmacro %}
+{% block content %}
+<h1 class="page-title">Gear</h1>
+
+{% if active %}
+<div class="gear-grid">{% for t in active %}{{ gear_card(t, csrf) }}{% endfor %}</div>
+{% else %}
+<p class="lede">Add your shoes, bike or skis and Fedisport keeps count of every kilometre.</p>
+{% endif %}
+
+<section class="card gear-add" id="add">
+  <h2 class="section-title">Add gear</h2>
+  {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+  <form method="post" action="/gear" class="form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <fieldset class="choice choice-inline">
+      <legend>Type</legend>
+      {% for key, label in types.items() %}
+      <label class="choice-row"><input type="radio" name="type" value="{{ key }}"{% if form.type == key %} checked{% endif %}><span>{{ label }}</span></label>
+      {% endfor %}
+    </fieldset>
+    <div class="row">
+      <label>Name <input name="name" value="{{ form.name or '' }}" maxlength="60" required placeholder="Blue racers"></label>
+      <label>Make and model <small>optional</small><input name="model" value="{{ form.model or '' }}" maxlength="80" placeholder="Brand Model 3"></label>
+    </div>
+    <div class="row">
+      <label>In use since <input type="date" name="started_on" value="{{ today }}"></label>
+      <label>Km already on it <small>optional</small><span class="unit-input"><input name="initial_km" value="{{ form.initial_km or '' }}" inputmode="decimal" placeholder="0"><span>km</span></span></label>
+      <label>Remind me at <small>optional</small><span class="unit-input"><input name="alert_km" value="{{ form.alert_km or '' }}" inputmode="decimal" placeholder="700"><span>km</span></span></label>
+    </div>
+    <fieldset class="choice choice-inline">
+      <legend>Use automatically for <small>new activities of these sports (where it fits the type)</small></legend>
+      {% for s in default_sports %}
+      <label class="choice-row"><input type="checkbox" name="default_for" value="{{ s.key }}"><span>{{ s.label }}</span></label>
+      {% endfor %}
+    </fieldset>
+    <label>Notes <small>optional</small><textarea name="notes" rows="2" maxlength="1000">{{ form.notes or "" }}</textarea></label>
+    <button class="btn" type="submit">Add gear</button>
+  </form>
+</section>
+
+{% if retired %}
+<h2 class="card-title retired-title">Retired</h2>
+<div class="gear-grid">{% for t in retired %}{{ gear_card(t, csrf) }}{% endfor %}</div>
+{% endif %}
+{% endblock %}

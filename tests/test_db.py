@@ -287,6 +287,13 @@ def session_cookie(uid: int) -> str:
     return itsdangerous.TimestampSigner(secret).sign(data).decode()
 
 
+def login_as(client, uid: int) -> None:
+    """Switch the signed-in user. Clear first: the server's own session cookie (set when it
+    issued a CSRF token) would otherwise keep being sent next to ours."""
+    client.cookies.clear()
+    client.cookies.set("fedisport_session", session_cookie(uid))
+
+
 @pytest.fixture
 def web(test_db_url):
     from fastapi.testclient import TestClient
@@ -351,7 +358,7 @@ def test_profile_visibility_rules(web):
     assert web.get("/@ghost").status_code == 404
     assert web.get("/@nobody").status_code == 404
 
-    web.cookies.set("fedisport_session", session_cookie(open_uid))
+    login_as(web, open_uid)
     r = web.get("/@openrunner")
     assert "Secret run" in r.text and "Edit profile" in r.text  # the owner sees everything
     web.cookies.clear()
@@ -361,7 +368,7 @@ def test_signed_in_theme_is_stored_on_the_user(web):
     import anyio
 
     uid = anyio.run(_seed_profile, "themer", "open")
-    web.cookies.set("fedisport_session", session_cookie(uid))
+    login_as(web, uid)
     page = web.get("/settings")
     assert page.status_code == 200 and "Route privacy" in page.text
     csrf = page.text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
@@ -370,4 +377,169 @@ def test_signed_in_theme_is_stored_on_the_user(web):
     )
     assert r.status_code == 204 and "set-cookie" not in r.headers  # saved on the account
     assert 'data-theme="light"' in web.get("/settings").text
+    web.cookies.clear()
+
+
+# --- manual entry & gear ------------------------------------------------------------------
+
+
+async def test_manual_entries_validate_per_sport_and_store_local_time(db):
+    from datetime import date, time
+
+    from fedisport.domain.manual import ManualEntryError, ManualInput, create_manual_activity
+
+    user = await make_user(db, "manual")
+    user.timezone = "Europe/Oslo"
+    run = await create_manual_activity(
+        db, user, ManualInput("run", date(2026, 11, 20), time(18, 30), "52:10", "10,2")
+    )
+    assert run.distance_m == pytest.approx(10_200) and run.moving_s == 3130
+    assert run.start_time.hour == 17 and run.utc_offset_min == 60  # 18:30 Oslo = 17:30 UTC
+    assert run.title == "Evening run" and run.source == "manual" and run.route is None
+
+    swim = await create_manual_activity(
+        db, user, ManualInput("swim", date(2026, 11, 20), time(7, 0), "40", "1500", pool_length=25)
+    )
+    assert swim.distance_m == 1500 and swim.extra == {"pool_length_m": 25, "open_water": False}
+
+    gym = await create_manual_activity(
+        db, user, ManualInput("strength", date(2026, 11, 20), time(12, 0), "1:00:00", "99")
+    )
+    assert gym.distance_m is None  # distance is ignored where it means nothing
+
+    for bad in (
+        ManualInput("run", date(2026, 11, 20), time(8, 0), "30"),  # no distance
+        ManualInput("swim", date(2026, 11, 20), time(8, 0), "30", "1000", pool_length=33),
+        ManualInput("run", date(2099, 1, 1), time(8, 0), "30", "5"),  # future
+        ManualInput("run", date(2026, 11, 20), time(8, 0), "30", "5", avg_hr="400"),
+        ManualInput("run", date(2026, 11, 20), time(8, 0), "0:30", "5"),  # 30 seconds
+    ):
+        with pytest.raises(ManualEntryError):
+            await create_manual_activity(db, user, bad)
+
+
+async def test_gear_defaults_are_exclusive_per_type_and_retired_gear_cannot_be_added(db):
+    from datetime import UTC, date, datetime
+
+    from fedisport.db.models import Activity, Gear
+    from fedisport.domain.gear import GearError, gear_ids_on, retire, save_gear, set_activity_gear
+
+    user = await make_user(db, "shoefan")
+    other = await make_user(db, "stranger")
+    common = dict(model="", started_on=date(2026, 1, 1), initial_km=0, alert_km=None, notes="")
+    a = await save_gear(
+        db, user.id, gear=None, type="shoes", name="A", default_for=["run"], **common
+    )
+    b = await save_gear(
+        db, user.id, gear=None, type="shoes", name="B", default_for=["run", "ride"], **common
+    )
+    bike = await save_gear(
+        db, user.id, gear=None, type="bike", name="Bike", default_for=["ride", "run"], **common
+    )
+    assert a.default_for_sports == [] and b.default_for_sports == ["run", "ride"]
+    assert bike.default_for_sports == ["ride"]  # a bike can't be a running default
+    theirs = Gear(user_id=other.id, type="shoes", name="Not yours")
+    db.add(theirs)
+    activity = Activity(
+        user_id=user.id,
+        source="manual",
+        sport="run",
+        title="Run",
+        start_time=datetime(2026, 11, 1, tzinfo=UTC),
+        elapsed_s=60,
+        moving_s=60,
+    )
+    db.add(activity)
+    await db.flush()
+
+    await set_activity_gear(db, user.id, activity, [a.id])
+    assert await gear_ids_on(db, activity.id) == {a.id}
+    with pytest.raises(GearError):
+        await set_activity_gear(db, user.id, activity, [theirs.id])
+    retire(a)
+    await set_activity_gear(db, user.id, activity, [a.id, b.id])  # keeping retired history: ok
+    retire(b)
+    fresh = Activity(
+        user_id=user.id,
+        source="manual",
+        sport="run",
+        title="Run 2",
+        start_time=datetime(2026, 11, 2, tzinfo=UTC),
+        elapsed_s=60,
+        moving_s=60,
+    )
+    db.add(fresh)
+    await db.flush()
+    with pytest.raises(GearError):
+        await set_activity_gear(db, user.id, fresh, [b.id])  # but not on new activities
+
+
+def test_manual_entry_gear_picker_and_delete_through_the_web(web):
+    import anyio
+
+    owner = anyio.run(_seed_profile, "webrunner", "open")
+    intruder = anyio.run(_seed_profile, "intruder", "open")
+    login_as(web, owner)
+
+    page = web.get("/activities/new?sport=swim")
+    assert page.status_code == 200 and "Open water" in page.text
+    fragment = web.get("/activities/new?sport=swim", headers={"HX-Request": "true"}).text
+    assert 'name="pool_length"' in fragment and "<html" not in fragment  # just the fields
+    csrf = page.text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+
+    page = web.get("/gear")
+    r = web.post(
+        "/gear",
+        data={
+            "csrf": csrf,
+            "type": "shoes",
+            "name": "Blue racers",
+            "initial_km": "120",
+            "alert_km": "700",
+            "default_for": "run",
+        },
+    )
+    assert r.status_code == 200 and "Blue racers" in r.text and "120<small>km" in r.text
+
+    r = web.post(
+        "/activities/new",
+        data={
+            "csrf": csrf,
+            "sport": "run",
+            "day": "2026-11-20",
+            "start": "18:30",
+            "duration": "50:00",
+            "distance": "10",
+            "visibility": "public",
+            "effort": "7",
+        },
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    url = r.headers["location"]
+    page = web.get(url)
+    assert "Evening run" in page.text and "Blue racers" not in page.text  # gear not checked
+    aid = url.rsplit("/", 1)[1]
+
+    picker = web.get(f"/activities/{aid}/gear", headers={"HX-Request": "true"})
+    gear_id = picker.text.split('name="gear" value="', 1)[1].split('"', 1)[0]
+    saved = web.post(
+        f"/activities/{aid}/gear",
+        data={"csrf": csrf, "gear": gear_id},
+        headers={"HX-Request": "true"},
+    )
+    assert "gear-chip" in saved.text and "Blue racers" in saved.text
+    assert "130<small>km" in web.get("/gear").text  # 120 from before + this 10 km run
+
+    login_as(web, intruder)
+    other_csrf = web.get("/gear").text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+    assert web.get(f"/activities/{aid}/edit").status_code == 404
+    assert web.post(f"/activities/{aid}/gear", data={"csrf": other_csrf}).status_code == 404
+    assert "Blue racers" not in web.get(url).text  # gear is private to the owner
+
+    login_as(web, owner)
+    csrf = web.get(url).text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+    r = web.post(f"/activities/{aid}/delete", data={"csrf": csrf}, follow_redirects=False)
+    assert r.status_code == 303 and web.get(url).status_code == 404
+    assert "120<small>km" in web.get("/gear").text  # back to the km it came with
     web.cookies.clear()
