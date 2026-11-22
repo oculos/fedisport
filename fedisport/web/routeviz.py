@@ -22,6 +22,7 @@ STEPS = 9
 MID = 4
 SMOOTH_M = 50.0  # speed is averaged over ±50 m so GPS jitter doesn't paint stripes
 STOPPED_MS = 0.5
+MAX_GAP_S = 30  # same rule as moving time in ingest.metrics
 # Differences smaller than this share of typical speed aren't meaningful effort changes:
 # each colour arm reaches full strength at no less than ±8% (5:00 vs 5:24/km).
 MIN_SPREAD = 0.08
@@ -50,6 +51,7 @@ class RouteView:
     markers: list[Marker] = field(default_factory=list)
     legend: dict | None = None  # {"slow": "6:20/km", "typical": ..., "fast": ...}
     marker_every_km: int | None = None
+    track: list = field(default_factory=list)  # [km from start, x, y] for the chart crosshair
 
 
 def _cumulative(points: list[Point]) -> list[float]:
@@ -78,8 +80,16 @@ def _projector(points: list[Point], width: int, height: int, pad: int):
     return project
 
 
-def _smoothed_speeds(dist: list[float], secs: list[float]) -> list[float | None]:
-    """Speed at each vertex over a ±SMOOTH_M window (two pointers, linear time)."""
+def smoothed_speeds(dist: list[float], secs: list[float]) -> list[float | None]:
+    """Speed at each vertex over a ±SMOOTH_M window (two pointers, linear time).
+
+    Recording gaps longer than MAX_GAP_S (auto-pause, watch stopped) count as paused,
+    not as slow movement, so a break doesn't paint its neighbourhood as crawling."""
+    moving_t = [0.0]
+    for a, b in zip(secs, secs[1:], strict=False):
+        dt = b - a
+        moving_t.append(moving_t[-1] + (dt if 0 < dt <= MAX_GAP_S else 0.0))
+    secs = moving_t
     n, lo, hi = len(dist), 0, 0
     out: list[float | None] = []
     for i in range(n):
@@ -92,7 +102,7 @@ def _smoothed_speeds(dist: list[float], secs: list[float]) -> list[float | None]
     return out
 
 
-def _percentile(sorted_vals: list[float], q: float) -> float:
+def percentile(sorted_vals: list[float], q: float) -> float:
     i = (len(sorted_vals) - 1) * q
     lo, hi = math.floor(i), math.ceil(i)
     return sorted_vals[lo] + (sorted_vals[hi] - sorted_vals[lo]) * (i - lo)
@@ -143,12 +153,12 @@ def build(
     dist = [(offset + d) * scale for d in dist]
 
     secs = [p[2] for p in public]
-    speeds = _smoothed_speeds(dist, secs)
+    speeds = smoothed_speeds(dist, secs)
     moving = sorted(v for v in speeds if v is not None and v >= STOPPED_MS)
     has_rate = sports.get(sport).rate is not None and len(moving) >= 10 and secs[-1] > secs[0]
 
     if has_rate:
-        p05, med, p95 = (_percentile(moving, q) for q in (0.05, 0.5, 0.95))
+        p05, med, p95 = (percentile(moving, q) for q in (0.05, 0.5, 0.95))
 
         def step_for(v: float | None) -> int:
             if v is None or v < STOPPED_MS:
@@ -171,6 +181,7 @@ def build(
     xy = {i: project(public[i][0], public[i][1]) for i in keep}
 
     view = RouteView(outline="M" + " L".join(f"{xy[i][0]:.1f},{xy[i][1]:.1f}" for i in keep))
+    view.track = [[round(dist[i] / 1000, 3), round(xy[i][0], 1), round(xy[i][1], 1)] for i in keep]
 
     # group consecutive pieces of the same colour into one path each
     current, pts, vals = None, [], []

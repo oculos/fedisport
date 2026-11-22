@@ -41,10 +41,28 @@ def stat_tiles(
     return tiles
 
 
-def split_rows(splits: list[dict]) -> list[dict]:
-    """splits: [{"m": metres, "s": seconds}] → rows with pace and a relative bar."""
+def _split_hr(splits: list[dict], streams: dict) -> list[int | None]:
+    """Average heart rate within each split, from the downsampled streams."""
+    d, hr = streams.get("d") or [], streams.get("hr") or []
+    if not d or not any(hr):
+        return [None] * len(splits)
+    out, start, i = [], 0.0, 0
+    for sp in splits:
+        end, vals = start + sp["m"], []
+        while i < len(d) and d[i] <= end:
+            if d[i] >= start and hr[i]:
+                vals.append(hr[i])
+            i += 1
+        out.append(round(sum(vals) / len(vals)) if vals else None)
+        start = end
+    return out
+
+
+def split_rows(splits: list[dict], streams: dict | None = None) -> list[dict]:
+    """splits: [{"m": metres, "s": seconds}] → rows with pace, avg HR and a relative bar."""
     if not splits:
         return []
+    hrs = _split_hr(splits, streams or {})
     paces = [sp["s"] / (sp["m"] / 1000) for sp in splits]
     full = [p for sp, p in zip(splits, paces, strict=True) if sp["m"] >= 1000] or paces
     fastest, slowest = min(full), max(paces)
@@ -55,6 +73,7 @@ def split_rows(splits: list[dict]) -> list[dict]:
             # faster is longer, scaled into 35–100 so slow splits stay visible
             "bar": round(35 + 65 * (slowest - p) / ((slowest - fastest) or 1), 1),
             "fastest": p == fastest and len(splits) > 1,
+            "hr": hrs[i - 1],
         }
         for i, (sp, p) in enumerate(zip(splits, paces, strict=True), start=1)
     ]
@@ -72,15 +91,13 @@ def activity_view(
     elevation_gain_m: float | None,
     avg_hr: float | None,
     route_view,  # routeviz.RouteView, already privacy-trimmed
-    stream_d: list[float],
-    stream_ele: list[float | None],
+    streams: dict,
     splits: list[dict],
     indoor: bool,
     visibility: str,
     source_note: str,
     privacy: str | None,  # "trimmed" | "exposed" (owner only) | None
 ) -> dict:
-    ele_line, ele_area = charts.elevation_area(stream_d, stream_ele)
     return {
         "title": title,
         "sport": sport,
@@ -90,9 +107,8 @@ def activity_view(
         "tiles": stat_tiles(sport, distance_m, moving_s, elevation_gain_m, avg_hr),
         "route": None if indoor or not route_view.outline else route_view,
         "privacy": privacy,
-        "ele_line": ele_line,
-        "ele_area": ele_area,
-        "splits": split_rows(splits),
+        "charts": charts.stream_charts(streams or {}, sport),
+        "splits": split_rows(splits, streams),
         "indoor": indoor,
         "visibility": {
             "public": "Public",

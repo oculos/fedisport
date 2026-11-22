@@ -33,6 +33,7 @@ def test_preview_activity_renders_without_inline_styles():
     assert "/static/js/htmx.min.js" in r.text
     assert 'class="route-seg pace-' in r.text and 'class="km-marker"' in r.text
     assert "pace-legend" in r.text
+    assert "Heart rate" in r.text and "data-charts=" in r.text and "data-route-dot" in r.text
     assert "style=" not in r.text  # strict CSP: no inline style attributes
 
 

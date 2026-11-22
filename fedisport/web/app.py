@@ -15,7 +15,7 @@ from fedisport.config import get_settings
 from fedisport.db.models import Activity, SourceFile, User
 from fedisport.devdata import sample_run
 from fedisport.domain import privacy
-from fedisport.domain.ingest import UploadRejected, accept_upload
+from fedisport.domain.ingest import UploadRejected, _streams, accept_upload
 from fedisport.domain.localtime import local_start
 from fedisport.domain.privacy import parse_linestring_m
 from fedisport.ingest.metrics import downsample, summarize
@@ -322,8 +322,7 @@ def create_app(with_queue: bool = True) -> FastAPI:
             elevation_gain_m=a.elevation_gain_m,
             avg_hr=a.avg_hr,
             route_view=route,
-            stream_d=streams.get("d", []),
-            stream_ele=streams.get("ele", []),
+            streams=streams,
             splits=a.splits or [],
             indoor=a.indoor or not public,
             visibility=a.visibility,
@@ -365,8 +364,6 @@ def create_app(with_queue: bool = True) -> FastAPI:
         zone = PrivacyZone(first.lat, first.lon, radius_m=200, extra_trim_m=120)
         public = downsample(trim(activity.samples, [zone]), step_m=15)
         s = summarize(activity.samples)
-        thin = downsample(activity.samples, step_m=10)
-        from fedisport.ingest.metrics import cumulative_distance
 
         view = activity_view(
             title=activity.name or "Run",
@@ -387,8 +384,7 @@ def create_app(with_queue: bool = True) -> FastAPI:
                 ],
                 total_distance_m=s.distance_m,
             ),
-            stream_d=cumulative_distance(thin),
-            stream_ele=[p.ele for p in thin],
+            streams=_streams(activity.samples),  # the same chart data real uploads get
             splits=[{"m": x.distance_m, "s": x.elapsed_s} for x in s.splits],
             indoor=False,
             visibility="followers",

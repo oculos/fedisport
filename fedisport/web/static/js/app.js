@@ -53,6 +53,87 @@
       : n === 1 ? input.files[0].name : n + " files selected";
   });
 
+  // Activity charts: one crosshair across all charts, a readout, and a dot on the map.
+  function nearest(values, target, key) {
+    var lo = 0, hi = values.length - 1;
+    while (hi - lo > 1) {
+      var mid = (lo + hi) >> 1;
+      if ((key ? values[mid][0] : values[mid]) < target) lo = mid; else hi = mid;
+    }
+    var a = key ? values[lo][0] : values[lo], b = key ? values[hi][0] : values[hi];
+    return Math.abs(a - target) <= Math.abs(b - target) ? lo : hi;
+  }
+  function mmss(seconds) {
+    var s = Math.round(seconds), m = Math.floor(s / 60);
+    return m + ":" + String(s % 60).padStart(2, "0");
+  }
+  function rateText(rate, v) {
+    if (!v) return null;
+    if (rate === "pace_km") return mmss(1000 / v) + "/km";
+    if (rate === "pace_100m") return mmss(100 / v) + "/100 m";
+    return (v * 3.6).toFixed(1) + " km/h";
+  }
+  function setupCharts(box) {
+    var data;
+    try { data = JSON.parse(box.getAttribute("data-charts")); } catch (e) { return; }
+    var readout = box.querySelector("[data-readout]");
+    var idle = readout ? readout.textContent : "";
+    var hairs = box.querySelectorAll(".crosshair");
+    var map = document.querySelector("svg[data-track]");
+    var track = map ? JSON.parse(map.getAttribute("data-track") || "[]") : [];
+    var dot = map ? map.querySelector("[data-route-dot]") : null;
+    var focus = map ? map.querySelector("[data-route-focus]") : null;
+    var WINDOW_KM = 0.15;  // highlight ±150 m: tells overlapping passes (out-and-back) apart
+
+    box.querySelectorAll(".chart-axis [data-x]").forEach(function (tick) {
+      tick.style.left = tick.getAttribute("data-x") + "%";
+      tick.classList.add("placed");
+    });
+
+    function show(frac) {
+      frac = Math.min(1, Math.max(0, frac));
+      var km = frac * data.total_km;
+      var i = nearest(data.d, km);
+      hairs.forEach(function (h) { h.style.left = (frac * 100) + "%"; h.classList.add("on"); });
+      var parts = [data.d[i].toFixed(2) + " km"];
+      if (data.ele && data.ele[i] != null) parts.push(data.ele[i] + " m");
+      if (data.hr && data.hr[i] != null) parts.push(data.hr[i] + " bpm");
+      if (data.v) { var r = rateText(data.rate, data.v[i]); if (r) parts.push(r); }
+      if (readout) readout.textContent = parts.join(" · ");
+      if (dot && track.length) {
+        var inside = km >= track[0][0] && km <= track[track.length - 1][0];
+        if (inside) {
+          var p = track[nearest(track, km, true)];
+          dot.setAttribute("cx", p[1]); dot.setAttribute("cy", p[2]);
+        }
+        dot.classList.toggle("on", inside);  // hidden over privacy-trimmed parts
+        if (focus) {
+          var pts = track.filter(function (t) { return Math.abs(t[0] - km) <= WINDOW_KM; });
+          focus.setAttribute("d", pts.length > 1
+            ? "M" + pts.map(function (t) { return t[1] + "," + t[2]; }).join(" L") : "");
+          map.classList.toggle("focusing", inside);
+        }
+      }
+    }
+    function hide() {
+      hairs.forEach(function (h) { h.classList.remove("on"); });
+      if (dot) dot.classList.remove("on");
+      if (map) map.classList.remove("focusing");
+      if (focus) focus.setAttribute("d", "");
+      if (readout) readout.textContent = idle;
+    }
+    box.querySelectorAll(".chart-plot").forEach(function (plot) {
+      plot.addEventListener("pointermove", function (e) {
+        var rect = plot.getBoundingClientRect();
+        show((e.clientX - rect.left) / rect.width);
+      });
+      plot.addEventListener("pointerleave", hide);
+    });
+  }
+  document.addEventListener("DOMContentLoaded", function () {
+    document.querySelectorAll("[data-charts]").forEach(setupCharts);
+  });
+
   // Prefill the timezone field with the browser's zone (onboarding, settings).
   document.addEventListener("DOMContentLoaded", function () {
     var tz;

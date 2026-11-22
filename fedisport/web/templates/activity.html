@@ -39,12 +39,14 @@
   {% if a.route %}
   <section class="card map-card">
     {% set r = a.route %}
-    <svg class="route" viewBox="0 0 600 420" role="img"
+    <svg class="route" viewBox="0 0 600 420" role="img" data-track="{{ r.track|tojson|forceescape }}"
          aria-label="Route{% if r.legend %}, coloured by {{ r.legend.kind }}: green faster, red slower than typical{% endif %}{% if r.markers %}, with {{ r.markers|length }} distance markers{% endif %}">
       <path class="route-casing" d="{{ r.outline }}" />
       {% for seg in r.segments %}
       <path class="route-seg{% if seg.step >= 0 %} pace-{{ seg.step }}{% endif %}" d="{{ seg.path }}">{% if seg.label %}<title>{{ seg.label }}</title>{% endif %}</path>
       {% endfor %}
+      <path class="route-focus" d="" data-route-focus />
+      <circle class="route-dot" r="7" cx="-20" cy="-20" data-route-dot />
       {% for m in r.markers %}
       <g class="km-marker"><circle cx="{{ m.x }}" cy="{{ m.y }}" r="10" /><text x="{{ m.x }}" y="{{ m.y }}" dy="0.35em">{{ m.label }}</text></g>
       {% endfor %}
@@ -78,13 +80,33 @@
   <p class="muted">Indoor activity · no route</p>
   {% endif %}
 
-  {% if a.ele_line %}
-  <section class="card">
-    <h2 class="card-title">Elevation</h2>
-    <svg class="elevation" viewBox="0 0 800 140" preserveAspectRatio="none" role="img" aria-label="Elevation profile">
-      <path class="ele-area" d="{{ a.ele_area }}" />
-      <path class="ele-line" d="{{ a.ele_line }}" />
-    </svg>
+  {% if a.charts %}
+  {% set c = a.charts %}
+  <section class="card charts" data-charts="{{ c.data|tojson|forceescape }}">
+    <div class="charts-head">
+      <h2 class="card-title">Along the way</h2>
+      <p class="readout" aria-live="polite" data-readout>Move over a chart to see the details</p>
+    </div>
+    {% for ch in c.charts %}
+    <div class="chart chart-{{ ch.key }}">
+      <div class="chart-label"><strong>{{ ch.title }}</strong><span>{{ ch.summary }}</span></div>
+      <div class="chart-plot">
+        <svg viewBox="0 0 800 110" preserveAspectRatio="none" role="img" aria-label="{{ ch.title }} over distance, {{ ch.summary }}">
+          <line class="grid" x1="0" y1="6" x2="800" y2="6" /><line class="grid" x1="0" y1="104" x2="800" y2="104" />
+          {% if ch.area %}<path class="chart-area" d="{{ ch.area }}" />{% endif %}
+          {% if ch.avg_y %}<line class="chart-avg" x1="0" y1="{{ ch.avg_y }}" x2="800" y2="{{ ch.avg_y }}" />{% endif %}
+          <path class="chart-line" d="{{ ch.path }}" />
+        </svg>
+        <span class="chart-tick chart-tick-top">{{ ch.top }}</span>
+        <span class="chart-tick chart-tick-bottom">{{ ch.bottom }}</span>
+        <span class="crosshair" aria-hidden="true"></span>
+      </div>
+    </div>
+    {% endfor %}
+    <div class="chart-axis" aria-hidden="true">
+      {% for t in c.axis_km %}<span data-x="{{ t.x }}">{{ t.label }}</span>{% endfor %}
+      <span class="chart-axis-unit">km</span>
+    </div>
   </section>
   {% endif %}
 
@@ -92,12 +114,14 @@
   <section class="card">
     <h2 class="card-title">Splits</h2>
     <table class="splits">
-      <thead><tr><th>Km</th><th>Pace</th><th class="bar-col"></th></tr></thead>
+      {% set has_hr = a.splits|selectattr("hr")|list|length > 0 %}
+      <thead><tr><th>Km</th><th>Pace</th>{% if has_hr %}<th>HR</th>{% endif %}<th class="bar-col"></th></tr></thead>
       <tbody>
       {% for sp in a.splits %}
         <tr{% if sp.fastest %} class="fastest"{% endif %}>
           <td>{{ sp.label }}</td>
           <td>{{ sp.pace }}</td>
+          {% if has_hr %}<td class="hr-col">{{ sp.hr or "–" }}</td>{% endif %}
           <td class="bar-col"><svg class="bar" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="{{ sp.bar }}" height="10" rx="3" /></svg></td>
         </tr>
       {% endfor %}
