@@ -3,7 +3,7 @@
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fedisport.db.models import Activity
+from fedisport.db.models import Activity, ActivityPhoto
 from fedisport.domain import sports
 from fedisport.domain.localtime import local_start
 from fedisport.domain.privacy import parse_linestring_m
@@ -24,6 +24,21 @@ async def feed_items(db: AsyncSession, condition, viewer_tz: str, limit: int = 2
             .limit(limit)
         )
     ).all()
+    ids = [a.id for a, _ in rows]
+    first_photo: dict[int, tuple[int, int]] = {}  # activity → (photo id, count)
+    if ids:
+        for activity_id, photo_id, n in (
+            await db.execute(
+                select(
+                    ActivityPhoto.activity_id,
+                    func.min(ActivityPhoto.id),
+                    func.count(ActivityPhoto.id),
+                )
+                .where(ActivityPhoto.activity_id.in_(ids))
+                .group_by(ActivityPhoto.activity_id)
+            )
+        ).all():
+            first_photo[activity_id] = (photo_id, n)
     items = []
     for a, wkt in rows:
         public = parse_linestring_m(wkt)
@@ -42,6 +57,7 @@ async def feed_items(db: AsyncSession, condition, viewer_tz: str, limit: int = 2
                 if len(public) >= 2
                 else None,
                 "visibility": a.visibility,
+                "photo": first_photo.get(a.id),
             }
         )
     return items

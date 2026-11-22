@@ -36,46 +36,71 @@
 
   {% if is_owner %}{% include "_activity_gear.html" %}{% endif %}
 
-  {% if a.route %}
-  <section class="card map-card">
-    {% set r = a.route %}
-    <svg class="route" viewBox="0 0 600 420" role="img" data-track="{{ r.track|tojson|forceescape }}"
-         aria-label="Route{% if r.legend %}, coloured by {{ r.legend.kind }}: green faster, red slower than typical{% endif %}{% if r.markers %}, with {{ r.markers|length }} distance markers{% endif %}">
-      <path class="route-casing" d="{{ r.outline }}" />
-      {% for seg in r.segments %}
-      <path class="route-seg{% if seg.step >= 0 %} pace-{{ seg.step }}{% endif %}" d="{{ seg.path }}">{% if seg.label %}<title>{{ seg.label }}</title>{% endif %}</path>
-      {% endfor %}
-      <path class="route-focus" d="" data-route-focus />
-      <circle class="route-dot" r="7" cx="-20" cy="-20" data-route-dot />
-      {% for m in r.markers %}
-      <g class="km-marker"><circle cx="{{ m.x }}" cy="{{ m.y }}" r="10" /><text x="{{ m.x }}" y="{{ m.y }}" dy="0.35em">{{ m.label }}</text></g>
-      {% endfor %}
-    </svg>
-    {% if r.legend %}
-    <div class="pace-legend" aria-label="Colour legend">
-      <span class="pace-legend-end"><strong>{{ r.legend.slow }}</strong> slower</span>
-      <svg class="pace-legend-bar" viewBox="0 0 90 8" preserveAspectRatio="none" aria-hidden="true">
-        {% for i in range(8, -1, -1) %}<rect class="pace-{{ i }}" x="{{ (8 - i) * 10 }}" width="10" height="8" />{% endfor %}
+  {% set photos = photos or [] %}
+  {% if a.route or photos %}
+  {% set n_slides = (1 if a.route else 0) + photos|length %}
+  <section class="card media-card" data-carousel>
+    <div class="slides" tabindex="0" aria-label="Route and photos" data-slides>
+      {% if a.route %}
+      <figure class="slide slide-map" id="slide-0">
+      {% set r = a.route %}
+      <svg class="route" viewBox="0 0 600 420" role="img" data-track="{{ r.track|tojson|forceescape }}"
+           aria-label="Route{% if r.legend %}, coloured by {{ r.legend.kind }}: green faster, red slower than typical{% endif %}{% if r.markers %}, with {{ r.markers|length }} distance markers{% endif %}">
+        <path class="route-casing" d="{{ r.outline }}" />
+        {% for seg in r.segments %}
+        <path class="route-seg{% if seg.step >= 0 %} pace-{{ seg.step }}{% endif %}" d="{{ seg.path }}">{% if seg.label %}<title>{{ seg.label }}</title>{% endif %}</path>
+        {% endfor %}
+        <path class="route-focus" d="" data-route-focus />
+        <circle class="route-dot" r="7" cx="-20" cy="-20" data-route-dot />
+        {% for m in r.markers %}
+        <g class="km-marker"><circle cx="{{ m.x }}" cy="{{ m.y }}" r="10" /><text x="{{ m.x }}" y="{{ m.y }}" dy="0.35em">{{ m.label }}</text></g>
+        {% endfor %}
       </svg>
-      <span class="pace-legend-end"><strong>{{ r.legend.fast }}</strong> faster</span>
-      <span class="pace-legend-mid">typical {{ r.legend.typical }}{% if r.markers %} · numbers mark {{ "each km" if r.marker_every_km == 1 else "every " ~ r.marker_every_km ~ " km" }}{% endif %}</span>
+      {% if r.legend %}
+      <div class="pace-legend" aria-label="Colour legend">
+        <span class="pace-legend-end"><strong>{{ r.legend.slow }}</strong> slower</span>
+        <svg class="pace-legend-bar" viewBox="0 0 90 8" preserveAspectRatio="none" aria-hidden="true">
+          {% for i in range(8, -1, -1) %}<rect class="pace-{{ i }}" x="{{ (8 - i) * 10 }}" width="10" height="8" />{% endfor %}
+        </svg>
+        <span class="pace-legend-end"><strong>{{ r.legend.fast }}</strong> faster</span>
+        <span class="pace-legend-mid">typical {{ r.legend.typical }}{% if r.markers %} · numbers mark {{ "each km" if r.marker_every_km == 1 else "every " ~ r.marker_every_km ~ " km" }}{% endif %}</span>
+      </div>
+      {% endif %}
+      {% if a.privacy == "trimmed" %}<p class="map-note">Start and finish hidden by a privacy zone</p>
+      {% elif a.privacy == "exposed" %}
+      <div class="map-note map-warn">
+        <p>Your start and finish are visible to anyone who can see this activity.</p>
+        <form method="post" action="/settings/zones" class="hide-start">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="activity_id" value="{{ activity_id }}">
+          <input type="hidden" name="label" value="Home">
+          <select name="radius_m" aria-label="Radius">{% for r in radius_choices %}<option value="{{ r }}"{% if r == 400 %} selected{% endif %}>{{ r }} m</option>{% endfor %}</select>
+          <button class="btn btn-small" type="submit">Hide this start</button>
+          <a href="/settings#privacy">More options</a>
+        </form>
+      </div>
+      {% endif %}
+      </figure>
+      {% endif %}
+      {% for ph in photos %}
+      <figure class="slide slide-photo" id="slide-{{ loop.index if a.route else loop.index0 }}">
+        <a href="/photos/{{ ph.id }}/display.webp" class="photo-link">
+          <img src="/photos/{{ ph.id }}/display.webp" width="{{ ph.width }}" height="{{ ph.height }}"
+               alt="{{ ph.alt or 'Photo from ' ~ a.title }}" loading="lazy" decoding="async">
+        </a>
+        {% if ph.alt %}<figcaption>{{ ph.alt }}</figcaption>{% endif %}
+      </figure>
+      {% endfor %}
     </div>
-    {% endif %}
-    {% if a.privacy == "trimmed" %}<p class="map-note">Start and finish hidden by a privacy zone</p>
-    {% elif a.privacy == "exposed" %}
-    <div class="map-note map-warn">
-      <p>Your start and finish are visible to anyone who can see this activity.</p>
-      <form method="post" action="/settings/zones" class="hide-start">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <input type="hidden" name="activity_id" value="{{ activity_id }}">
-        <input type="hidden" name="label" value="Home">
-        <select name="radius_m" aria-label="Radius">{% for r in radius_choices %}<option value="{{ r }}"{% if r == 400 %} selected{% endif %}>{{ r }} m</option>{% endfor %}</select>
-        <button class="btn btn-small" type="submit">Hide this start</button>
-        <a href="/settings#privacy">More options</a>
-      </form>
-    </div>
+    {% if n_slides > 1 %}
+    <nav class="carousel-nav" aria-label="Map and photos">
+      <button type="button" class="carousel-btn" data-prev hidden aria-label="Previous">‹</button>
+      <span class="carousel-dots">{% for i in range(n_slides) %}<a href="#slide-{{ i }}" class="dot{% if i == 0 %} on{% endif %}" aria-label="{{ 'Map' if a.route and i == 0 else 'Photo ' ~ (i if a.route else i + 1) }}"></a>{% endfor %}</span>
+      <button type="button" class="carousel-btn" data-next hidden aria-label="Next">›</button>
+    </nav>
     {% endif %}
   </section>
+  {% if is_owner %}<p class="add-photos"><a href="/activities/{{ activity_id }}/edit#photos">{{ "Manage photos" if photos else "Add photos" }}</a></p>{% endif %}
   {% elif a.indoor and a.source_note != "Entered manually" %}
   <p class="muted">Indoor activity · no route</p>
   {% endif %}

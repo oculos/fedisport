@@ -610,7 +610,13 @@ def strava_zip(path, gpx: bytes, tcx: bytes) -> None:
         "Max Speed",
         "Average Speed",
         "Elevation Gain",
+        "Media",
     ]
+    media = {
+        "101": "media/a.jpg|media/b.jpg|media/clip.mp4",
+        "103": "media/c.jpg",
+        "105": "media/d.jpg",
+    }
 
     def row(i, date, name, kind, desc, elapsed, km, gear, filename, metres, elev=""):
         return [
@@ -635,6 +641,7 @@ def strava_zip(path, gpx: bytes, tcx: bytes) -> None:
             "",
             "",
             elev,
+            media.get(i, ""),
         ]
 
     out = io.StringIO()
@@ -723,13 +730,22 @@ def strava_zip(path, gpx: bytes, tcx: bytes) -> None:
         zf.writestr("activities/101.gpx", gpx)
         zf.writestr("activities/102.tcx.gz", gzip.compress(b"\n   " + tcx))
         zf.writestr("activities/105.gpx", gpx.replace(b"<name>Test</name>", b"<name>Dup</name>"))
-        zf.writestr("media/photo.jpg", b"\xff\xd8" + b"0" * 1000)
+        from .conftest import make_jpeg
+
+        for name, colour in (
+            ("a", (200, 0, 0)),
+            ("b", (0, 200, 0)),
+            ("c", (0, 0, 200)),
+            ("d", (90, 90, 90)),
+        ):
+            zf.writestr(f"media/{name}.jpg", make_jpeg(colour=colour))
+        zf.writestr("media/clip.mp4", b"\x00\x00\x00\x18ftypmp42")
 
 
 async def test_strava_archive_import_end_to_end(db, tmp_path):
     from datetime import UTC, datetime, timedelta
 
-    from sqlalchemy import select
+    from sqlalchemy import func, select
 
     from fedisport.db.models import Activity, ActivityGear, Gear, Import, SourceFile
     from fedisport.domain.ingest import process_source_file
@@ -792,6 +808,19 @@ async def test_strava_archive_import_end_to_end(db, tmp_path):
     p = await progress(db, imp)
     assert (p["parsed"], p["skipped"], p["failed"], p["manual"]) == (2, 1, 1, 1)
 
+    from fedisport.db.models import ActivityPhoto
+
+    photo_counts = dict(
+        (
+            await db.execute(
+                select(ActivityPhoto.activity_id, func.count()).group_by(ActivityPhoto.activity_id)
+            )
+        ).all()
+    )
+    # 101 had two photos (the video is skipped); 105 duplicated 101, so its photo joined it
+    assert photo_counts.get(loop.id) == 3 and photo_counts.get(legs.id) == 1
+    assert p["photos"] == 4
+
     # importing the same archive again adds nothing
     imp2 = Import(user_id=user.id, filename="again.zip", archive_path=str(archive))
     db.add(imp2)
@@ -815,4 +844,49 @@ def test_import_page_rejects_non_zip_uploads(web):
     )
     assert r.status_code == 400 and "a zip file" in r.text  # (the apostrophe is HTML-escaped)
     assert "Import from Strava" in web.get("/").text  # in the Add activity menu
+    web.cookies.clear()
+
+
+def test_photos_follow_activity_visibility_and_show_in_feed(web):
+    import re
+
+    import anyio
+
+    from .conftest import make_jpeg
+
+    owner = anyio.run(_seed_profile, "snapper", "open")
+    other = anyio.run(_seed_profile, "lurker", "open")
+    login_as(web, owner)
+    home = web.get("/").text
+    ids = dict(
+        (t.strip(), i)
+        for i, t in re.findall(
+            r'href="/activities/(\d+)" class="feed-card">.*?feed-card-title">([^<]+)', home, re.S
+        )
+    )
+    public_id, secret_id = ids["Shared run"], ids["Secret run"]
+    edit = web.get(f"/activities/{secret_id}/edit").text
+    csrf = edit.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+    for aid in (public_id, secret_id):
+        r = web.post(
+            f"/activities/{aid}/photos",
+            data={"csrf": csrf},
+            files=[("photos", ("p.jpg", make_jpeg())), ("photos", ("bad.txt", b"nope"))],
+        )
+        assert r.status_code == 200 and "bad.txt" in r.text  # the bad file is explained
+    page = web.get(f"/activities/{secret_id}").text
+    photo = re.search(r"/photos/(\d+)/display.webp", page).group(1)
+    assert "data-carousel" in page and "feed-photo" in web.get("/").text
+
+    web.cookies.clear()
+    assert web.get(f"/photos/{photo}/display.webp").status_code == 404  # followers-only
+    pub = web.get(f"/activities/{public_id}").text
+    pub_photo = re.search(r"/photos/(\d+)/display.webp", pub).group(1)
+    r = web.get(f"/photos/{pub_photo}/thumb.webp")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/webp"
+    assert b"SERIAL-12345" not in r.content
+
+    login_as(web, other)
+    csrf2 = web.get("/gear").text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+    assert web.post(f"/photos/{pub_photo}/delete", data={"csrf": csrf2}).status_code == 404
     web.cookies.clear()

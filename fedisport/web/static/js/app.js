@@ -134,6 +134,43 @@
     document.querySelectorAll("[data-charts]").forEach(setupCharts);
   });
 
+  // Carousel (map + photos): native scroll-snap does the swiping; this adds arrows,
+  // dots that follow the scroll, and arrow keys.
+  function setupCarousel(box) {
+    var track = box.querySelector("[data-slides]");
+    var slides = track ? track.children : [];
+    if (!track || slides.length < 2) return;
+    var dots = box.querySelectorAll(".carousel-dots .dot");
+    var prev = box.querySelector("[data-prev]"), next = box.querySelector("[data-next]");
+    function index() { return Math.round(track.scrollLeft / track.clientWidth); }
+    function go(i) {
+      i = Math.max(0, Math.min(slides.length - 1, i));
+      track.scrollTo({ left: i * track.clientWidth, behavior: "smooth" });
+    }
+    function sync() {
+      var i = index();
+      dots.forEach(function (d, k) { d.classList.toggle("on", k === i); d.setAttribute("aria-current", k === i ? "true" : "false"); });
+      if (prev) prev.disabled = i === 0;
+      if (next) next.disabled = i === slides.length - 1;
+    }
+    [prev, next].forEach(function (b) { if (b) b.hidden = false; });
+    if (prev) prev.addEventListener("click", function () { go(index() - 1); });
+    if (next) next.addEventListener("click", function () { go(index() + 1); });
+    dots.forEach(function (d, k) {
+      d.addEventListener("click", function (e) { e.preventDefault(); go(k); });  // no page jump
+    });
+    track.addEventListener("keydown", function (e) {
+      if (e.key === "ArrowRight") { e.preventDefault(); go(index() + 1); }
+      if (e.key === "ArrowLeft") { e.preventDefault(); go(index() - 1); }
+    });
+    var t;
+    track.addEventListener("scroll", function () { clearTimeout(t); t = setTimeout(sync, 60); });
+    sync();
+  }
+  document.addEventListener("DOMContentLoaded", function () {
+    document.querySelectorAll("[data-carousel]").forEach(setupCarousel);
+  });
+
   // Prefill the timezone field with the browser's zone (onboarding, settings).
   document.addEventListener("DOMContentLoaded", function () {
     var tz;

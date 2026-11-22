@@ -14,6 +14,7 @@ from fedisport.domain.activities import ActivityError, delete_activity, update_d
 from fedisport.domain.gear import GearError, active_gear_for, gear_ids_on, set_activity_gear
 from fedisport.domain.localtime import local_start
 from fedisport.domain.manual import ManualEntryError, ManualInput, create_manual_activity
+from fedisport.domain.photos import photos_for
 from fedisport.web.common import DB, render
 
 router = APIRouter()
@@ -121,7 +122,13 @@ async def create_activity(
 async def edit_activity(request: Request, db: DB, activity_id: int, uid: int = oidc.RequireUser):
     a = await _owned(db, activity_id, uid)
     user = await db.get(User, uid)
-    return render(request, "activity_edit.html", {"a": a, "error": None}, user)
+    ctx = {
+        "a": a,
+        "error": None,
+        "photos": await photos_for(db, a.id),
+        "flash": request.session.pop("flash", []),
+    }
+    return render(request, "activity_edit.html", ctx, user)
 
 
 @router.post("/activities/{activity_id}/edit", response_class=HTMLResponse)
@@ -142,7 +149,8 @@ async def save_activity(
         update_details(a, title, notes, visibility, _int_or_none(effort))
     except ActivityError as exc:
         user = await db.get(User, uid)
-        return render(request, "activity_edit.html", {"a": a, "error": str(exc)}, user, 400)
+        ctx = {"a": a, "error": str(exc), "photos": await photos_for(db, a.id), "flash": []}
+        return render(request, "activity_edit.html", ctx, user, 400)
     await db.commit()
     return RedirectResponse(f"/activities/{activity_id}", status_code=303)
 

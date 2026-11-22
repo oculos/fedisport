@@ -24,6 +24,8 @@ dependencies = [
     "httpx>=0.27",  # Authlib's async client (OIDC discovery, token exchange)
     "itsdangerous>=2.2",
     "python-multipart>=0.0.18",
+    "pillow>=11",
+    "pillow-heif>=0.20",
 ]
 
 [dependency-groups]

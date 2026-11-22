@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from fedisport import storage
 from fedisport.db.models import Activity, SourceFile
+from fedisport.domain.photos import photos_for
 
 
 class ActivityError(ValueError):
@@ -24,9 +25,12 @@ def update_details(
 
 
 async def delete_activity(db: AsyncSession, activity: Activity) -> None:
-    """Really gone: the row, its gear links (cascade), the upload record and the
-    encrypted original. Uploading the same file again later works normally."""
+    """Really gone: the row, its gear links and photos (cascade), the upload record, the
+    encrypted original and the photo files. Uploading the same file again later works normally."""
     source = await db.get(SourceFile, activity.source_file_id) if activity.source_file_id else None
+    for photo in await photos_for(db, activity.id):  # rows cascade; files need removing
+        storage.delete(photo.display_key)
+        storage.delete(photo.thumb_key)
     await db.delete(activity)
     if source is not None:
         storage.delete(source.storage_key)

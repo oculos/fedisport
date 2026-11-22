@@ -57,3 +57,30 @@ def to_tcx(samples: list[Sample]) -> bytes:
         f'<Activities><Activity Sport="Running"><Lap><Track>{pts}</Track></Lap></Activity>'
         "</Activities></TrainingCenterDatabase>"
     ).encode()
+
+
+def make_jpeg(
+    w: int = 200,
+    h: int = 100,
+    gps: bool = True,
+    orientation: int | None = None,
+    colour=(200, 80, 40),
+) -> bytes:
+    """A JPEG carrying the kind of metadata phones write: GPS position, camera, time."""
+    import io
+
+    from PIL import Image
+
+    img = Image.new("RGB", (w, h), colour)
+    exif = Image.Exif()
+    exif[0x010F] = "PhoneMaker"  # Make
+    exif[0x0110] = "Phone 15"  # Model
+    exif[0xA431] = "SERIAL-12345"  # BodySerialNumber
+    exif.get_ifd(0x8769)[0x9003] = "2026:11:14 09:30:00"  # DateTimeOriginal
+    if gps:
+        exif.get_ifd(0x8825).update({1: "N", 2: (59.0, 57.0, 36.0), 3: "E", 4: (10.0, 43.0, 48.0)})
+    if orientation:
+        exif[0x0112] = orientation
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", exif=exif.tobytes())
+    return buf.getvalue()

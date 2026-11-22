@@ -14,7 +14,7 @@
       “Download or Delete Your Account” → <em>Request your archive</em>.</li>
     <li><strong>Wait for the email.</strong> It can take a few hours. Download the zip it links to.</li>
     <li><strong>Upload it here, unchanged.</strong> Fedisport reads your activities, their files, titles and
-      descriptions, and your shoes and bikes. Photos and everything else in the archive are ignored.</li>
+      descriptions, your photos, and your shoes and bikes. Location data is stripped from every photo; videos and everything else are ignored.</li>
   </ol>
 
   <form method="post" action="/import" enctype="multipart/form-data" class="card upload-drop">
@@ -22,7 +22,7 @@
     <label class="drop-zone">
       <span class="drop-ico" aria-hidden="true"></span>
       <strong data-file-summary>Choose your Strava archive (.zip)</strong>
-      <small>It can be large because of photos; only activities are read</small>
+      <small>It can be large because of photos; only activities and their photos are read</small>
       <input type="file" name="archive" accept=".zip,application/zip" required data-file-input>
     </label>
     <label class="import-vis">Imported activities are visible to

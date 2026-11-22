@@ -1,9 +1,10 @@
 """Import a Strava account archive ("Download or Delete Your Account" → request archive).
 
-What we read from the zip (everything else, like media, is ignored):
+What we read from the zip (videos and everything else are ignored):
   activities.csv   one row per activity; "Filename" points into activities/
   activities/      originals as .fit.gz, .gpx(.gz), .tcx(.gz)
   bikes.csv, shoes.csv   the gear list
+  media/                 photos listed in the "Media" column (metadata is stripped)
 
 Everything in the archive is untrusted: member sizes are capped before reading,
 gzip is decompressed with a cap, and nothing is ever extracted to disk by name.
@@ -20,10 +21,12 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from fedisport import storage
 from fedisport.config import get_settings
 from fedisport.db.models import Activity, Gear, Import, SourceFile
 from fedisport.domain.gear import set_activity_gear
 from fedisport.domain.ingest import UploadRejected, accept_upload
+from fedisport.domain.photos import attach_pending_photos
 
 MAX_ROWS = 20_000
 
@@ -109,6 +112,7 @@ class Row:
     distance_m: float | None
     elevation_m: float | None
     commute: bool
+    media: list[str] = field(default_factory=list)  # photo paths inside the zip
 
 
 @dataclass
@@ -152,6 +156,7 @@ def read_archive(zf: zipfile.ZipFile) -> Archive:
         "gear": col("activity gear"),
         "file": col("filename"),
         "commute": col("commute"),
+        "media": col("media"),
     }
     if c["date"] is None or c["type"] is None:
         raise ArchiveError("activities.csv is missing the date or type column")
@@ -184,6 +189,7 @@ def read_archive(zf: zipfile.ZipFile) -> Archive:
                 distance_m=dist_m,
                 elevation_m=_num(get(row, "elev")),
                 commute=get(row, "commute").strip().lower() in ("true", "1", "yes"),
+                media=[m.strip() for m in get(row, "media").split("|") if m.strip()][:10],
             )
         )
 
@@ -280,10 +286,33 @@ async def _gear_for(db, user_id: int, row: Row, lookup: dict[str, int], created:
     return [gid]
 
 
+PHOTO_EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif")
+
+
+def _stash_photos(zf: zipfile.ZipFile, imp: Import, row: Row) -> list[str]:
+    """Copy a row's photos out of the archive (it's deleted after unpacking) into
+    encrypted holding storage; ingest turns them into stripped photos later."""
+    keys = []
+    for n, path in enumerate(row.media):
+        if not path.lower().endswith(PHOTO_EXTENSIONS):
+            continue  # videos and other media are skipped
+        try:
+            member = zf.getinfo(path)
+        except KeyError:
+            continue
+        if member.file_size > 25 * 1024 * 1024:
+            continue
+        key = f"{imp.user_id}/pending-photos/{imp.id}-{row.strava_id or 'x'}-{n}"
+        storage.put(key, zf.read(member))
+        keys.append(key)
+    return keys
+
+
 async def run_import(db: AsyncSession, imp: Import) -> list[int]:
     """Unpack the archive into source files (queued for the ingest worker) and manual
     activities. Returns the source file ids to enqueue."""
     totals = {"rows": 0, "files": 0, "manual": 0, "skipped": 0, "failed": 0, "gear": 0}
+    totals["photos"] = 0
     failures: list[str] = []
     queued: list[int] = []
     try:
@@ -308,7 +337,9 @@ async def run_import(db: AsyncSession, imp: Import) -> list[int]:
                 # the type chosen on Strava beats whatever sport the file claims
                 "sport": row.sport if row.sport != "other" else None,
                 "indoor": row.indoor,
+                "photos": _stash_photos(zf, imp, row),
             }
+            totals["photos"] += len(meta["photos"])
             if row.filename:
                 try:
                     name, data = read_member(zf, row.filename)
@@ -321,6 +352,8 @@ async def run_import(db: AsyncSession, imp: Import) -> list[int]:
                     continue
                 if up.duplicate:
                     totals["skipped"] += 1
+                    for key in meta["photos"]:  # same file already imported: drop the copies
+                        storage.delete(key)
                 else:
                     totals["files"] += 1
                     queued.append(up.source_file.id)
@@ -347,6 +380,8 @@ async def _manual_from_row(db: AsyncSession, imp: Import, row: Row, meta: dict) 
         )
     )
     if dup:
+        existing = await db.get(Activity, dup)
+        await attach_pending_photos(db, existing, meta.get("photos") or [])
         return False
     activity = Activity(
         user_id=imp.user_id,
@@ -367,6 +402,7 @@ async def _manual_from_row(db: AsyncSession, imp: Import, row: Row, meta: dict) 
     db.add(activity)
     await db.flush()
     await set_activity_gear(db, imp.user_id, activity, meta["gear_ids"])
+    await attach_pending_photos(db, activity, meta.get("photos") or [])
     return True
 
 
@@ -395,5 +431,6 @@ async def progress(db: AsyncSession, imp: Import) -> dict:
         "manual": (imp.totals or {}).get("manual", 0),
         "gear": (imp.totals or {}).get("gear", 0),
         "rows": (imp.totals or {}).get("rows", 0),
+        "photos": (imp.totals or {}).get("photos", 0),
         "errors": list(errors) + (imp.totals or {}).get("failures", []),
     }

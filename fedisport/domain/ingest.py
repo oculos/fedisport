@@ -15,6 +15,7 @@ from fedisport import storage
 from fedisport.config import get_settings
 from fedisport.db.models import Activity, Gear, SourceFile, User
 from fedisport.domain.localtime import default_title, local_start
+from fedisport.domain.photos import attach_pending_photos
 from fedisport.domain.privacy import linestring, public_route, user_zones
 from fedisport.ingest.metrics import cumulative_distance, downsample, summarize
 from fedisport.ingest.model import ParseError, Sample
@@ -110,6 +111,8 @@ async def process_source_file(db: AsyncSession, source_file_id: int) -> Activity
     )
     if duplicate:  # e.g. the Garmin file you uploaded is also in your Strava archive
         sf.status, sf.error = "skipped", "Already in your log (same start time)"
+        if meta.get("photos"):  # Strava had photos the existing activity doesn't: keep them
+            await attach_pending_photos(db, await db.get(Activity, duplicate), meta["photos"])
         return None
     user = await db.get(User, sf.user_id)
     zones = await user_zones(db, sf.user_id)
@@ -173,6 +176,8 @@ async def process_source_file(db: AsyncSession, source_file_id: int) -> Activity
     db.add(activity)
     sf.status, sf.error = "parsed", None
     await db.flush()
+    if meta.get("photos"):
+        await attach_pending_photos(db, activity, meta["photos"])
     return activity
 
 

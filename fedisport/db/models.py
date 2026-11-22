@@ -239,6 +239,29 @@ class ActivityGear(Base):
     )
 
 
+class ActivityPhoto(Base):
+    """A photo on an activity, stored re-encoded (pixels only: no EXIF, no GPS).
+    Served through the app with the activity's own visibility rules, never as a public file."""
+
+    __tablename__ = "activity_photos"
+    __table_args__ = (UniqueConstraint("activity_id", "sha256", name="activity_photos_dedupe"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    activity_id: Mapped[int] = mapped_column(
+        ForeignKey("activities.id", ondelete="CASCADE"), index=True
+    )
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    sha256: Mapped[str] = mapped_column(String(64))  # of the original upload, for dedupe
+    display_key: Mapped[str] = mapped_column(Text)  # ≤1600 px WebP
+    thumb_key: Mapped[str] = mapped_column(Text)  # 400 px square WebP
+    width: Mapped[int] = mapped_column(Integer)
+    height: Mapped[int] = mapped_column(Integer)
+    alt: Mapped[str | None] = mapped_column(Text)
+    position: Mapped[int] = mapped_column(SmallInteger, default=0)
+    taken_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # ordering only
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class PrivacyZone(Base):
     __tablename__ = "privacy_zones"
     __table_args__ = (CheckConstraint("radius_m BETWEEN 100 AND 2000", name="radius_range"),)

@@ -26,6 +26,7 @@
         <div><dt>Manual</dt><dd>{{ p.manual }}</dd></div>
         <div><dt>Already in your log</dt><dd>{{ p.skipped }}</dd></div>
         <div><dt>Gear added</dt><dd>{{ p.gear }}</dd></div>
+        <div><dt>Photos</dt><dd>{{ p.photos }}</dd></div>
         {% if p.failed %}<div><dt>Couldn't read</dt><dd>{{ p.failed }}</dd></div>{% endif %}
       </dl>
       {% if p.errors %}

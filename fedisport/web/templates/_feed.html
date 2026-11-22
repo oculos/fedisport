@@ -17,6 +17,12 @@
           {% endfor %}
         </dl>
       </div>
+      {% if it.photo %}
+      <span class="feed-photo">
+        <img src="/photos/{{ it.photo[0] }}/thumb.webp" alt="" width="90" height="90" loading="lazy">
+        {% if it.photo[1] > 1 %}<span class="feed-photo-more">+{{ it.photo[1] - 1 }}</span>{% endif %}
+      </span>
+      {% endif %}
       {% if it.route %}
       <svg class="feed-route" viewBox="0 0 120 90" aria-hidden="true">
         <path class="route-casing" d="{{ it.route.outline }}" />

@@ -17,12 +17,14 @@ from fedisport.devdata import sample_run
 from fedisport.domain import privacy
 from fedisport.domain.ingest import UploadRejected, _streams, accept_upload
 from fedisport.domain.localtime import local_start
+from fedisport.domain.photos import photos_for
 from fedisport.domain.privacy import parse_linestring_m
 from fedisport.ingest.metrics import downsample, summarize
 from fedisport.ingest.privacy import PrivacyZone, trim
 from fedisport.web import activities as activity_routes
 from fedisport.web import gear as gear_routes
 from fedisport.web import imports as import_routes
+from fedisport.web import photos as photo_routes
 from fedisport.web import profile, routeviz
 from fedisport.web import settings as settings_routes
 from fedisport.web.common import DB, HERE, render
@@ -69,6 +71,7 @@ def create_app(with_queue: bool = True) -> FastAPI:
     app.include_router(activity_routes.router)
     app.include_router(gear_routes.router)
     app.include_router(import_routes.router)
+    app.include_router(photo_routes.router)
     app.include_router(settings_routes.router)
     app.include_router(profile.router)
 
@@ -348,6 +351,7 @@ def create_app(with_queue: bool = True) -> FastAPI:
                 "a": view,
                 **gear_ctx,
                 "notes": a.notes,
+                "photos": await photos_for(db, a.id),
                 "effort": a.effort,
                 "extra": a.extra or {},
                 "activity_id": a.id,

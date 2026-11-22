@@ -30,6 +30,43 @@
     </div>
   </form>
 
+  <section class="card photo-manager" id="photos">
+    <h2 class="section-title">Photos</h2>
+    {% for msg in flash %}<p class="alert" role="status">{{ msg }}</p>{% endfor %}
+    <p class="hint">Location and camera details are removed from every photo before it's stored. Up to 10 per activity.</p>
+    {% if photos %}
+    <ul class="photo-list">
+      {% for ph in photos %}
+      <li>
+        <img src="/photos/{{ ph.id }}/thumb.webp" alt="" width="96" height="96">
+        <form method="post" action="/photos/{{ ph.id }}/alt" class="photo-alt">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <label>Description <small>for people using screen readers</small>
+            <input name="alt" value="{{ ph.alt or '' }}" maxlength="500" placeholder="What's in the photo?">
+          </label>
+          <button class="btn btn-quiet btn-small" type="submit">Save</button>
+        </form>
+        <form method="post" action="/photos/{{ ph.id }}/delete">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="linkish danger" type="submit">Remove</button>
+        </form>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% if photos|length < 10 %}
+    <form method="post" action="/activities/{{ a.id }}/photos" enctype="multipart/form-data" class="photo-upload">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label class="drop-zone drop-zone-small">
+        <strong data-file-summary>Add photos</strong>
+        <small>JPEG, PNG, WebP or HEIC</small>
+        <input type="file" name="photos" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic" multiple required data-file-input>
+      </label>
+      <button class="btn" type="submit">Upload photos</button>
+    </form>
+    {% endif %}
+  </section>
+
   <details class="danger-zone">
     <summary>Delete this activity</summary>
     <p class="hint">This removes the activity{% if a.source == "file" %} and the original file{% endif %} from this server for good.
