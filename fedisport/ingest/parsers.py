@@ -1,0 +1,203 @@
+"""Readers for .fit, .gpx and .tcx. Every input is untrusted.
+
+The worker calls these with a time and memory limit; here we additionally cap
+the number of samples so a hostile file can't make us allocate without bound.
+"""
+
+import io
+from datetime import UTC, datetime
+
+import defusedxml.ElementTree as SafeET
+import fitdecode
+import gpxpy
+import gpxpy.gpx
+
+from .model import ParsedActivity, ParseError, Sample
+
+MAX_SAMPLES = 200_000  # ~55 h at 1 Hz
+SEMICIRCLE = 180.0 / 2**31
+
+_SPORTS = {
+    "running": "run", "run": "run", "trail_running": "run", "treadmill": "run",
+    "cycling": "ride", "biking": "ride", "ride": "ride", "mountain": "ride", "road": "ride",
+    "swimming": "swim", "lap_swimming": "swim", "open_water": "swim",
+    "walking": "walk", "walk": "walk",
+    "hiking": "hike", "hike": "hike",
+    "cross_country_skiing": "ski", "alpine_skiing": "ski", "backcountry": "ski",
+}
+
+
+def normalize_sport(raw: str | None) -> str:
+    if not raw:
+        return "other"
+    return _SPORTS.get(str(raw).strip().lower().replace(" ", "_"), "other")
+
+
+def detect_format(filename: str, head: bytes) -> str:
+    if len(head) >= 12 and head[8:12] == b".FIT":
+        return "fit"
+    text = head[:2048].lower()
+    if b"<gpx" in text:
+        return "gpx"
+    if b"<trainingcenterdatabase" in text:
+        return "tcx"
+    ext = filename.rsplit(".", 1)[-1].lower()
+    if ext in {"fit", "gpx", "tcx"}:
+        return ext
+    raise ParseError("Unsupported file type: upload a .fit, .gpx or .tcx file")
+
+
+def parse(filename: str, data: bytes) -> ParsedActivity:
+    fmt = detect_format(filename, data[:4096])
+    parser = {"fit": parse_fit, "gpx": parse_gpx, "tcx": parse_tcx}[fmt]
+    try:
+        activity = parser(data)
+    except ParseError:
+        raise
+    except Exception as exc:  # parsers raise many things on malformed input
+        raise ParseError(f"Could not read this {fmt.upper()} file") from exc
+    activity.samples.sort(key=lambda s: s.time)
+    if len(activity.samples) < 2:
+        raise ParseError("The file contains no recorded track")
+    return activity
+
+
+def _utc(t: datetime) -> datetime:
+    return t.replace(tzinfo=UTC) if t.tzinfo is None else t.astimezone(UTC)
+
+
+def _append(samples: list[Sample], s: Sample) -> None:
+    if len(samples) >= MAX_SAMPLES:
+        raise ParseError("The file has too many samples")
+    samples.append(s)
+
+
+# --- FIT -------------------------------------------------------------------
+
+def parse_fit(data: bytes) -> ParsedActivity:
+    samples: list[Sample] = []
+    sport = None
+    with fitdecode.FitReader(io.BytesIO(data), check_crc=fitdecode.CrcCheck.WARN) as fit:
+        for frame in fit:
+            if frame.frame_type != fitdecode.FIT_FRAME_DATA:
+                continue
+            if frame.name in ("session", "sport") and sport is None:
+                sport = frame.get_value("sport", fallback=None)
+            elif frame.name == "record":
+                ts = frame.get_value("timestamp", fallback=None)
+                if not isinstance(ts, datetime):
+                    continue
+                lat = frame.get_value("position_lat", fallback=None)
+                lon = frame.get_value("position_long", fallback=None)
+                ele = frame.get_value("enhanced_altitude", fallback=None)
+                if ele is None:
+                    ele = frame.get_value("altitude", fallback=None)
+                _append(samples, Sample(
+                    time=_utc(ts),
+                    lat=lat * SEMICIRCLE if lat is not None else None,
+                    lon=lon * SEMICIRCLE if lon is not None else None,
+                    ele=float(ele) if ele is not None else None,
+                    hr=frame.get_value("heart_rate", fallback=None),
+                    cadence=frame.get_value("cadence", fallback=None),
+                    power=frame.get_value("power", fallback=None),
+                    distance=frame.get_value("distance", fallback=None),
+                ))
+    return ParsedActivity(sport=normalize_sport(sport), samples=samples, source_format="fit")
+
+
+# --- GPX -------------------------------------------------------------------
+
+def _ext_values(extensions) -> dict[str, str]:
+    """Flatten Garmin TrackPointExtension (gpxtpx:hr, gpxtpx:cad, ...) into {tag: text}."""
+    out: dict[str, str] = {}
+    for ext in extensions or []:
+        for el in ext.iter():
+            tag = el.tag.rsplit("}", 1)[-1].lower()
+            if el.text and el.text.strip():
+                out[tag] = el.text.strip()
+    return out
+
+
+def _int(v: str | None) -> int | None:
+    try:
+        return int(float(v)) if v is not None else None
+    except ValueError:
+        return None
+
+
+def parse_gpx(data: bytes) -> ParsedActivity:
+    # Validate with defusedxml first (entity expansion, external entities), then let gpxpy parse.
+    SafeET.fromstring(data)
+    gpx = gpxpy.parse(data.decode("utf-8", errors="replace"))
+    samples: list[Sample] = []
+    sport_raw = None
+    name = None
+    for track in gpx.tracks:
+        sport_raw = sport_raw or track.type
+        name = name or track.name
+        for seg in track.segments:
+            for p in seg.points:
+                if p.time is None:
+                    continue
+                ext = _ext_values(p.extensions)
+                _append(samples, Sample(
+                    time=_utc(p.time), lat=p.latitude, lon=p.longitude, ele=p.elevation,
+                    hr=_int(ext.get("hr")), cadence=_int(ext.get("cad")),
+                    power=_int(ext.get("power")),
+                ))
+    return ParsedActivity(sport=normalize_sport(sport_raw), samples=samples,
+                          source_format="gpx", name=name)
+
+
+# --- TCX -------------------------------------------------------------------
+
+def _local(el) -> str:
+    return el.tag.rsplit("}", 1)[-1]
+
+
+def _child(el, name):
+    for c in el:
+        if _local(c) == name:
+            return c
+    return None
+
+
+def _text(el, *path) -> str | None:
+    for name in path:
+        if el is None:
+            return None
+        el = _child(el, name)
+    return el.text.strip() if el is not None and el.text else None
+
+
+def _float(v: str | None) -> float | None:
+    try:
+        return float(v) if v is not None else None
+    except ValueError:
+        return None
+
+
+def parse_tcx(data: bytes) -> ParsedActivity:
+    root = SafeET.fromstring(data)
+    samples: list[Sample] = []
+    sport_raw = None
+    for activity in root.iter():
+        if _local(activity) != "Activity":
+            continue
+        sport_raw = sport_raw or activity.get("Sport")
+        for tp in activity.iter():
+            if _local(tp) != "Trackpoint":
+                continue
+            t = _text(tp, "Time")
+            if not t:
+                continue
+            _append(samples, Sample(
+                time=_utc(datetime.fromisoformat(t.replace("Z", "+00:00"))),
+                lat=_float(_text(tp, "Position", "LatitudeDegrees")),
+                lon=_float(_text(tp, "Position", "LongitudeDegrees")),
+                ele=_float(_text(tp, "AltitudeMeters")),
+                distance=_float(_text(tp, "DistanceMeters")),
+                hr=_int(_text(tp, "HeartRateBpm", "Value")),
+                cadence=_int(_text(tp, "Cadence")),
+            ))
+    return ParsedActivity(sport=normalize_sport(sport_raw), samples=samples, source_format="tcx")

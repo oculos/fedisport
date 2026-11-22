@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}{{ activity.name or "Activity" }} · Fedisport{% endblock %}
+{% block content %}
+<article class="activity">
+  <header class="activity-head">
+    <div class="who">
+      <span class="avatar" aria-hidden="true">{{ athlete.name[0] }}</span>
+      <div>
+        <div class="who-name">{{ athlete.name }}</div>
+        <div class="who-meta">{{ athlete.handle }} · {{ s.start_time.strftime("%A %-d %B %Y, %H:%M") }}</div>
+      </div>
+    </div>
+    <span class="chip chip-{{ activity.sport }}">{{ activity.sport|capitalize }}</span>
+  </header>
+
+  <h1 class="activity-title">{{ activity.name }}</h1>
+
+  <dl class="stats">
+    <div><dt>Distance</dt><dd>{{ "%.2f"|format(s.distance_m / 1000) }}<small>km</small></dd></div>
+    <div><dt>Moving time</dt><dd>{{ fmt.duration(s.moving_s) }}</dd></div>
+    <div><dt>Pace</dt><dd>{{ fmt.pace(s.pace_s_per_km).removesuffix("/km") }}<small>/km</small></dd></div>
+    <div><dt>Elevation</dt><dd>{{ s.elevation_gain_m|round|int }}<small>m</small></dd></div>
+    {% if s.avg_hr %}<div><dt>Heart rate</dt><dd>{{ s.avg_hr|round|int }}<small>bpm</small></dd></div>{% endif %}
+  </dl>
+
+  <section class="card map-card">
+    <svg class="route" viewBox="0 0 600 420" role="img" aria-label="Route sketch, start and finish hidden by a privacy zone">
+      <path class="route-shadow" d="{{ route }}" />
+      <path class="route-line" d="{{ route }}" />
+    </svg>
+    <p class="map-note">Start and finish hidden by a privacy zone</p>
+  </section>
+
+  <section class="card">
+    <h2 class="card-title">Elevation</h2>
+    <svg class="elevation" viewBox="0 0 800 140" preserveAspectRatio="none" role="img" aria-label="Elevation profile">
+      <path class="ele-area" d="{{ ele_area }}" />
+      <path class="ele-line" d="{{ ele_line }}" />
+    </svg>
+  </section>
+
+  <section class="card">
+    <h2 class="card-title">Splits</h2>
+    <table class="splits">
+      <thead><tr><th>Km</th><th>Pace</th><th class="bar-col"></th></tr></thead>
+      <tbody>
+      {% for sp in splits %}
+        <tr{% if sp.fastest %} class="fastest"{% endif %}>
+          <td>{{ sp.label }}</td>
+          <td>{{ sp.pace }}</td>
+          <td class="bar-col"><svg class="bar" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="{{ sp.bar }}" height="10" rx="3" /></svg></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  <footer class="activity-foot">
+    <span class="visibility">Visible to followers</span>
+    <span>Recorded as {{ activity.source_format }}</span>
+  </footer>
+</article>
+{% endblock %}

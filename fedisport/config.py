@@ -1,0 +1,35 @@
+"""Runtime configuration. Everything comes from the environment (12-factor)."""
+
+from functools import lru_cache
+
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="FEDISPORT_", env_file=".env", extra="ignore")
+
+    # Public identity of this instance: actors live at https://{domain}/users/{name}
+    domain: str = "localhost"
+
+    database_url: str = "postgresql+psycopg://fedisport:fedisport@db:5432/fedisport"
+
+    # Fernet key (urlsafe base64, 32 bytes) used to encrypt ActivityPub private keys at rest.
+    # Generate with: fedisport gen-secret
+    key_encryption_key: SecretStr = SecretStr("")
+    session_secret: SecretStr = SecretStr("")
+
+    # Any standards-compliant OpenID Connect provider.
+    oidc_issuer: str = ""
+    oidc_client_id: str = "fedisport"
+    oidc_client_secret: SecretStr = SecretStr("")
+    # "none" or "keycloak": optional admin conveniences (invite emails, IdP-side deletion)
+    idp_admin: str = "none"
+
+    upload_dir: str = "/data/uploads"
+    max_upload_bytes: int = 50 * 1024 * 1024
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

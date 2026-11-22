@@ -1,0 +1,100 @@
+"""The public face of a workout on the fediverse: a plain `Note`.
+
+Every server that receives this object can read all of it, so it carries only what
+is already visible to a human reader: the headline numbers, a caption and a PNG map.
+Never pass coordinates, streams or file references into this module.
+Rich detail for other Fedisport instances lives behind `fedisport:detail`, which is
+served only on an authorized signed fetch.
+"""
+
+from dataclasses import dataclass
+from datetime import datetime
+from html import escape
+
+import nh3
+
+from fedisport.domain import format as fmt
+
+AS_PUBLIC = "https://www.w3.org/ns/activitystreams#Public"
+FEDISPORT_NS = "https://fedisports.no/ns#"
+
+CONTEXT = [
+    "https://www.w3.org/ns/activitystreams",
+    {
+        "fedisport": FEDISPORT_NS,
+        "workout": "fedisport:workout",
+        "detail": {"@id": "fedisport:detail", "@type": "@id"},
+        "sport": "fedisport:sport",
+        "distance": "fedisport:distance",
+        "movingTime": "fedisport:movingTime",
+        "elapsedTime": "fedisport:elapsedTime",
+        "elevationGain": "fedisport:elevationGain",
+    },
+]
+
+
+@dataclass(frozen=True)
+class WorkoutPublic:
+    """Exactly the fields allowed to leave the instance."""
+
+    note_id: str
+    page_url: str
+    actor_id: str
+    followers_id: str
+    detail_id: str
+    published: datetime
+    sport: str
+    distance_m: float
+    moving_s: float
+    elapsed_s: float
+    elevation_gain_m: float
+    caption: str | None = None
+    map_png_url: str | None = None
+    map_alt: str | None = None
+
+
+def build_note(w: WorkoutPublic, visibility: str) -> dict:
+    if visibility == "public":
+        to, cc = [AS_PUBLIC], [w.followers_id]
+    elif visibility == "followers":
+        to, cc = [w.followers_id], []
+    else:
+        raise ValueError("private workouts are never federated")
+
+    headline = fmt.headline(w.sport, w.distance_m, w.moving_s)
+    caption = nh3.clean(w.caption, tags=set()) if w.caption else ""
+    content = f"<p><strong>{escape(headline)}</strong></p>"
+    if caption:
+        content += f"<p>{escape(caption)}</p>"
+    content += f'<p><a href="{escape(w.page_url)}">{escape(w.page_url)}</a></p>'
+
+    note: dict = {
+        "@context": CONTEXT,
+        "id": w.note_id,
+        "type": "Note",
+        "attributedTo": w.actor_id,
+        "published": w.published.isoformat().replace("+00:00", "Z"),
+        "to": to,
+        "cc": cc,
+        "url": w.page_url,
+        "summary": None,
+        "content": content,
+        "attachment": [],
+        "workout": {
+            "type": "fedisport:WorkoutSummary",
+            "sport": w.sport,
+            "distance": round(w.distance_m, 1),
+            "movingTime": round(w.moving_s),
+            "elapsedTime": round(w.elapsed_s),
+            "elevationGain": round(w.elevation_gain_m),
+            "detail": w.detail_id,
+        },
+    }
+    if w.map_png_url:
+        note["attachment"].append({
+            "type": "Image",
+            "mediaType": "image/png",
+            "url": w.map_png_url,
+            "name": w.map_alt or f"Map of a {headline}",
+        })
+    return note

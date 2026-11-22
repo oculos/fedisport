@@ -1,0 +1,54 @@
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from fedisport.devdata import sample_run
+from fedisport.ingest.model import Sample
+
+
+@pytest.fixture
+def run():
+    return sample_run()
+
+
+def straight_line(n: int = 101, step_deg: float = 0.0001, dt: int = 3, ele=None) -> list[Sample]:
+    """Due north from (60, 10); 0.0001° lat ≈ 11.12 m."""
+    t0 = datetime(2026, 1, 1, 8, 0, tzinfo=UTC)
+    return [
+        Sample(time=t0 + timedelta(seconds=i * dt), lat=60 + i * step_deg, lon=10.0,
+               ele=(ele(i) if ele else None), hr=140 + i % 10)
+        for i in range(n)
+    ]
+
+
+def to_gpx(samples: list[Sample], sport: str = "running") -> bytes:
+    pts = "\n".join(
+        f'<trkpt lat="{s.lat}" lon="{s.lon}"><ele>{s.ele or 0}</ele>'
+        f'<time>{s.time.isoformat().replace("+00:00", "Z")}</time>'
+        f"<extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>{s.hr}</gpxtpx:hr>"
+        f"</gpxtpx:TrackPointExtension></extensions></trkpt>"
+        for s in samples
+    )
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<gpx version="1.1" creator="test" xmlns="http://www.topografix.com/GPX/1/1" '
+        'xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1">'
+        f"<trk><name>Test</name><type>{sport}</type><trkseg>{pts}</trkseg></trk></gpx>"
+    ).encode()
+
+
+def to_tcx(samples: list[Sample]) -> bytes:
+    pts = "".join(
+        f"<Trackpoint><Time>{s.time.isoformat().replace('+00:00', 'Z')}</Time>"
+        f"<Position><LatitudeDegrees>{s.lat}</LatitudeDegrees>"
+        f"<LongitudeDegrees>{s.lon}</LongitudeDegrees></Position>"
+        f"<AltitudeMeters>{s.ele or 0}</AltitudeMeters>"
+        f"<HeartRateBpm><Value>{s.hr}</Value></HeartRateBpm></Trackpoint>"
+        for s in samples
+    )
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<TrainingCenterDatabase xmlns="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2">'
+        f'<Activities><Activity Sport="Running"><Lap><Track>{pts}</Track></Lap></Activity>'
+        "</Activities></TrainingCenterDatabase>"
+    ).encode()

@@ -1,0 +1,19 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+dist/
+*.egg-info/
+
+# secrets and local data: never commit
+.env
+.env*
+!.env.example
+*.pem
+*.fit
+*.gpx
+*.tcx
+!tests/fixtures/**
+uploads/

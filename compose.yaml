@@ -1,0 +1,46 @@
+# docker compose up                      -> Fedisport + Postgres/PostGIS, bring your own OIDC provider
+# docker compose --profile keycloak up   -> also runs the bundled Keycloak with the fedisport realm
+name: fedisport
+
+services:
+  web:
+    build: .
+    env_file: .env
+    environment:
+      FEDISPORT_DATABASE_URL: postgresql+psycopg://fedisport:${POSTGRES_PASSWORD}@db:5432/fedisport
+    ports: ["127.0.0.1:8000:8000"]
+    volumes: [uploads:/data/uploads]
+    depends_on:
+      db: { condition: service_healthy }
+    restart: unless-stopped
+
+  db:
+    image: postgis/postgis:16-3.5
+    environment:
+      POSTGRES_USER: fedisport
+      POSTGRES_DB: fedisport
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fedisport"]
+      interval: 5s
+      retries: 10
+    restart: unless-stopped
+
+  keycloak:
+    profiles: [keycloak]
+    image: quay.io/keycloak/keycloak:26.0
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set KEYCLOAK_ADMIN_PASSWORD in .env}
+      FEDISPORT_OIDC_CLIENT_SECRET: ${FEDISPORT_OIDC_CLIENT_SECRET}
+      FEDISPORT_PUBLIC_URL: ${FEDISPORT_PUBLIC_URL:-http://localhost:8000}
+    volumes:
+      - ./deploy/keycloak/fedisport-realm.json:/opt/keycloak/data/import/fedisport-realm.json:ro
+    ports: ["127.0.0.1:8080:8080"]
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  uploads:
