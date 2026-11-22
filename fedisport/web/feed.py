@@ -1,14 +1,13 @@
 """Feed cards: the same activity card on the home feed and on profiles."""
 
-import json
-
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fedisport.db.models import Activity
 from fedisport.domain import sports
 from fedisport.domain.localtime import local_start
-from fedisport.web import charts
+from fedisport.domain.privacy import parse_linestring_m
+from fedisport.web import routeviz
 from fedisport.web.views import stat_tiles
 
 
@@ -18,8 +17,7 @@ async def feed_items(db: AsyncSession, condition, viewer_tz: str, limit: int = 2
         await db.execute(
             select(
                 Activity,
-                # privacy-trimmed route only, simplified hard: it's a thumbnail
-                func.ST_AsGeoJSON(func.ST_Simplify(Activity.route_public, 0.0001)),
+                func.ST_AsText(Activity.route_public),  # privacy-trimmed route only
             )
             .where(condition)
             .order_by(Activity.start_time.desc())
@@ -27,8 +25,8 @@ async def feed_items(db: AsyncSession, condition, viewer_tz: str, limit: int = 2
         )
     ).all()
     items = []
-    for a, geojson in rows:
-        points = [(lat, lon) for lon, lat in json.loads(geojson)["coordinates"]] if geojson else []
+    for a, wkt in rows:
+        public = parse_linestring_m(wkt)
         tiles = stat_tiles(a.sport, a.distance_m, a.moving_s, a.elevation_gain_m, None)
         items.append(
             {
@@ -38,7 +36,11 @@ async def feed_items(db: AsyncSession, condition, viewer_tz: str, limit: int = 2
                 "manual": a.source == "manual",
                 "when": local_start(a.start_time, a.utc_offset_min, viewer_tz),
                 "stats": tiles[:3],
-                "route": charts.route_path(points, 120, 90, pad=8) if points else "",
+                "route": routeviz.build(
+                    public, sport=a.sport, width=120, height=90, pad=8, markers=False, max_points=90
+                )
+                if len(public) >= 2
+                else None,
                 "visibility": a.visibility,
             }
         )

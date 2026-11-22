@@ -448,3 +448,46 @@ a.nav-user:hover { color: var(--accent); text-decoration: none; }
   font: inherit; font-weight: 600; border: 0; border-radius: 999px; padding: .45rem 1rem; margin-right: .75rem;
   background: var(--accent); color: var(--surface); cursor: pointer;
 }
+
+/* Speed-coloured routes. Diverging around the activity's typical speed:
+   0 = fastest (teal-green) … 4 = typical (light neutral) … 8 = slowest (red).
+   Arms differ in lightness as well as hue; validated for CVD separation (ΔE ≥ 9). */
+:root {
+  --pace-0: #00806a; --pace-1: #529682; --pace-2: #81ab9b; --pace-3: #adc0b5; --pace-4: #d9d6cf;
+  --pace-5: #d9b2a5; --pace-6: #d68e7d; --pace-7: #ce6753; --pace-8: #c43a26;
+  --route-casing: #2b3330;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --pace-0: #3dbb9c; --pace-1: #499f87; --pace-2: #4e8373; --pace-3: #4e685f; --pace-4: #4a4e4c;
+    --pace-5: #745a51; --pace-6: #9d6555; --pace-7: #c76f58; --pace-8: #f2775a;
+    --route-casing: #c9d0cc;
+  }
+}
+:root[data-theme="dark"] {
+  --pace-0: #3dbb9c; --pace-1: #499f87; --pace-2: #4e8373; --pace-3: #4e685f; --pace-4: #4a4e4c;
+  --pace-5: #745a51; --pace-6: #9d6555; --pace-7: #c76f58; --pace-8: #f2775a;
+  --route-casing: #c9d0cc;
+}
+.route path, .feed-route path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.route-casing { stroke: var(--route-casing); stroke-width: 6.5; opacity: .9; }
+.route .route-seg { stroke: var(--route); stroke-width: 4; }
+.feed-route .route-casing { stroke-width: 4.4; }
+.feed-route .route-seg { stroke: var(--route); stroke-width: 2.6; }
+.route-seg.pace-0 { stroke: var(--pace-0); } .route-seg.pace-1 { stroke: var(--pace-1); }
+.route-seg.pace-2 { stroke: var(--pace-2); } .route-seg.pace-3 { stroke: var(--pace-3); }
+.route-seg.pace-4 { stroke: var(--pace-4); } .route-seg.pace-5 { stroke: var(--pace-5); }
+.route-seg.pace-6 { stroke: var(--pace-6); } .route-seg.pace-7 { stroke: var(--pace-7); }
+.route-seg.pace-8 { stroke: var(--pace-8); }
+.route .route-seg:hover { stroke-width: 7; }
+.km-marker circle { fill: var(--surface); stroke: var(--route-casing); stroke-width: 1.8; }
+.km-marker text { fill: var(--ink); font: 700 10px var(--font-num); text-anchor: middle; font-variant-numeric: tabular-nums; }
+.pace-legend { display: grid; grid-template-columns: auto 1fr auto; gap: .35rem .75rem; align-items: center; margin: .25rem .75rem .6rem; font-size: .82rem; color: var(--ink-2); }
+.pace-legend strong { color: var(--ink); font-variant-numeric: tabular-nums; }
+.pace-legend-bar { width: 100%; height: 8px; border-radius: 4px; overflow: hidden; display: block; outline: 1px solid var(--line); }
+.pace-legend-bar rect.pace-0 { fill: var(--pace-0); } .pace-legend-bar rect.pace-1 { fill: var(--pace-1); }
+.pace-legend-bar rect.pace-2 { fill: var(--pace-2); } .pace-legend-bar rect.pace-3 { fill: var(--pace-3); }
+.pace-legend-bar rect.pace-4 { fill: var(--pace-4); } .pace-legend-bar rect.pace-5 { fill: var(--pace-5); }
+.pace-legend-bar rect.pace-6 { fill: var(--pace-6); } .pace-legend-bar rect.pace-7 { fill: var(--pace-7); }
+.pace-legend-bar rect.pace-8 { fill: var(--pace-8); }
+.pace-legend-mid { grid-column: 1 / -1; text-align: center; color: var(--ink-3); }

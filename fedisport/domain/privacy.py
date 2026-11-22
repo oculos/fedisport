@@ -5,10 +5,9 @@ Whenever zones or the trim change, all of a user's routes are recomputed, so a n
 also protects activities uploaded before it existed.
 """
 
-import json
 import secrets
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -35,15 +34,33 @@ async def user_zones(db: AsyncSession, user_id: int) -> list[PrivacyZone]:
     return [PrivacyZone(r.lat, r.lon, r.radius_m, r.extra_trim_m) for r in rows]
 
 
-def linestring(samples: list[Sample]) -> str | None:
+def linestring(samples: list[Sample], t0: datetime | None = None) -> str | None:
+    """EWKT LINESTRING M: lon, lat, seconds since the activity started."""
     pts = [s for s in samples if s.has_position]
     if len(pts) < 2:
         return None
-    return "SRID=4326;LINESTRING(" + ",".join(f"{s.lon:.7f} {s.lat:.7f}" for s in pts) + ")"
+    t0 = t0 or samples[0].time
+    coords = ",".join(f"{s.lon:.7f} {s.lat:.7f} {(s.time - t0).total_seconds():.1f}" for s in pts)
+    return f"SRID=4326;LINESTRINGM({coords})"
+
+
+def parse_linestring_m(wkt: str | None) -> list[tuple[float, float, float]]:
+    """'LINESTRING M (lon lat m, ...)' → [(lat, lon, seconds)]."""
+    if not wkt or "(" not in wkt:
+        return []
+    body = wkt[wkt.index("(") + 1 : wkt.rindex(")")]
+    out = []
+    for part in body.split(","):
+        lon, lat, m = (float(x) for x in part.split())
+        out.append((lat, lon, m))
+    return out
 
 
 def public_route(samples: list[Sample], zones: list[PrivacyZone], trim_m: float) -> str | None:
-    return linestring(trim(samples, zones, min_trim_m=trim_m))
+    # measure time from the real start, not the visible one
+    return linestring(
+        trim(samples, zones, min_trim_m=trim_m), t0=samples[0].time if samples else None
+    )
 
 
 async def recompute_public_routes(db: AsyncSession, user_id: int) -> int:
@@ -53,15 +70,17 @@ async def recompute_public_routes(db: AsyncSession, user_id: int) -> int:
         return 0
     zones = await user_zones(db, user_id)
     rows = await db.execute(
-        select(Activity.id, func.ST_AsGeoJSON(Activity.route)).where(
+        select(Activity.id, func.ST_AsText(Activity.route)).where(
             Activity.user_id == user_id, Activity.route.is_not(None)
         )
     )
-    epoch = datetime(2000, 1, 1, tzinfo=UTC)  # trim only needs positions
+    epoch = datetime(2000, 1, 1, tzinfo=UTC)
     n = 0
-    for activity_id, geojson in rows:
-        coords = json.loads(geojson)["coordinates"]
-        samples = [Sample(time=epoch, lat=lat, lon=lon) for lon, lat in coords]
+    for activity_id, wkt in rows:
+        samples = [
+            Sample(time=epoch + timedelta(seconds=m), lat=lat, lon=lon)
+            for lat, lon, m in parse_linestring_m(wkt)
+        ]
         await db.execute(
             update(Activity)
             .where(Activity.id == activity_id)

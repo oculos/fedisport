@@ -71,7 +71,7 @@ def activity_view(
     moving_s: float,
     elevation_gain_m: float | None,
     avg_hr: float | None,
-    route_points: list[tuple[float, float]],
+    route_view,  # routeviz.RouteView, already privacy-trimmed
     stream_d: list[float],
     stream_ele: list[float | None],
     splits: list[dict],
@@ -88,7 +88,7 @@ def activity_view(
         "start_time": start_time,
         "athlete": {"name": athlete_name, "handle": handle},
         "tiles": stat_tiles(sport, distance_m, moving_s, elevation_gain_m, avg_hr),
-        "route": "" if indoor else charts.route_path(route_points, 600, 420),
+        "route": None if indoor or not route_view.outline else route_view,
         "privacy": privacy,
         "ele_line": ele_line,
         "ele_area": ele_area,

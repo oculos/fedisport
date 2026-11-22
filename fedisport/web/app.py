@@ -1,4 +1,3 @@
-import json
 import logging
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -18,11 +17,12 @@ from fedisport.devdata import sample_run
 from fedisport.domain import privacy
 from fedisport.domain.ingest import UploadRejected, accept_upload
 from fedisport.domain.localtime import local_start
+from fedisport.domain.privacy import parse_linestring_m
 from fedisport.ingest.metrics import downsample, summarize
 from fedisport.ingest.privacy import PrivacyZone, trim
 from fedisport.web import activities as activity_routes
 from fedisport.web import gear as gear_routes
-from fedisport.web import profile
+from fedisport.web import profile, routeviz
 from fedisport.web import settings as settings_routes
 from fedisport.web.common import DB, HERE, render
 from fedisport.web.feed import feed_items
@@ -286,8 +286,10 @@ def create_app(with_queue: bool = True) -> FastAPI:
                 select(
                     Activity,
                     User,
-                    # display copy only: ~2 m simplification removes GPS jitter
-                    func.ST_AsGeoJSON(func.ST_Simplify(Activity.route_public, 0.00002)),
+                    # the full route never leaves the server: it only tells us how far
+                    # from the real start the visible part begins (for km numbers)
+                    func.ST_AsText(Activity.route),
+                    func.ST_AsText(Activity.route_public),
                     func.ST_NPoints(Activity.route),
                     func.ST_NPoints(Activity.route_public),
                 )
@@ -297,12 +299,15 @@ def create_app(with_queue: bool = True) -> FastAPI:
         ).one_or_none()
         if row is None:
             raise HTTPException(404)
-        a, owner, geojson, n_full, n_public = row
+        a, owner, full_wkt, public_wkt, n_full, n_public = row
         is_owner = viewer is not None and viewer.id == owner.id
         # Followers-only visibility needs follows (M2); until then only the owner sees it.
         if a.visibility != "public" and not is_owner:
             raise HTTPException(404)
-        points = [(lat, lon) for lon, lat in json.loads(geojson)["coordinates"]] if geojson else []
+        public = parse_linestring_m(public_wkt)
+        route = routeviz.build(
+            public, sport=a.sport, full=parse_linestring_m(full_wkt), total_distance_m=a.distance_m
+        )
         streams = a.streams or {}
         view = activity_view(
             title=a.title,
@@ -316,11 +321,11 @@ def create_app(with_queue: bool = True) -> FastAPI:
             moving_s=a.moving_s,
             elevation_gain_m=a.elevation_gain_m,
             avg_hr=a.avg_hr,
-            route_points=points,
+            route_view=route,
             stream_d=streams.get("d", []),
             stream_ele=streams.get("ele", []),
             splits=a.splits or [],
-            indoor=a.indoor or not points,
+            indoor=a.indoor or not public,
             visibility=a.visibility,
             source_note="Entered manually" if a.source == "manual" else "Recorded on a device",
             # honest about privacy: only claim trimming when points were actually removed
@@ -373,7 +378,15 @@ def create_app(with_queue: bool = True) -> FastAPI:
             moving_s=s.moving_s,
             elevation_gain_m=s.elevation_gain_m,
             avg_hr=s.avg_hr,
-            route_points=[(p.lat, p.lon) for p in public],
+            route_view=routeviz.build(
+                [(p.lat, p.lon, (p.time - s.start_time).total_seconds()) for p in public],
+                sport=activity.sport,
+                full=[
+                    (p.lat, p.lon, (p.time - s.start_time).total_seconds())
+                    for p in activity.samples
+                ],
+                total_distance_m=s.distance_m,
+            ),
             stream_d=cumulative_distance(thin),
             stream_ele=[p.ele for p in thin],
             splits=[{"m": x.distance_m, "s": x.elapsed_s} for x in s.splits],

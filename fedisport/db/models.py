@@ -151,9 +151,10 @@ class Activity(Base):
 
     # Full-resolution route, kept so segments can be matched retroactively later.
     # Never served raw: pages and federation use route_public (privacy-trimmed).
-    route = mapped_column(Geometry("LINESTRING", srid=4326, spatial_index=True), nullable=True)
+    # M = seconds since the start: speed and distance can be derived for any piece
+    route = mapped_column(Geometry("LINESTRINGM", srid=4326, spatial_index=True), nullable=True)
     route_public = mapped_column(
-        Geometry("LINESTRING", srid=4326, spatial_index=False), nullable=True
+        Geometry("LINESTRINGM", srid=4326, spatial_index=False), nullable=True
     )
     streams: Mapped[dict | None] = mapped_column(JSONB)  # downsampled, for charts
     splits: Mapped[list | None] = mapped_column(JSONB)

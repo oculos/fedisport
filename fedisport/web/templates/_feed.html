@@ -18,7 +18,10 @@
         </dl>
       </div>
       {% if it.route %}
-      <svg class="feed-route" viewBox="0 0 120 90" aria-hidden="true"><path d="{{ it.route }}" /></svg>
+      <svg class="feed-route" viewBox="0 0 120 90" aria-hidden="true">
+        <path class="route-casing" d="{{ it.route.outline }}" />
+        {% for seg in it.route.segments %}<path class="route-seg{% if seg.step >= 0 %} pace-{{ seg.step }}{% endif %}" d="{{ seg.path }}" />{% endfor %}
+      </svg>
       {% endif %}
     </a>
   </li>

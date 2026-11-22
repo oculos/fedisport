@@ -38,10 +38,27 @@
 
   {% if a.route %}
   <section class="card map-card">
-    <svg class="route" viewBox="0 0 600 420" role="img" aria-label="Route sketch">
-      <path class="route-shadow" d="{{ a.route }}" />
-      <path class="route-line" d="{{ a.route }}" />
+    {% set r = a.route %}
+    <svg class="route" viewBox="0 0 600 420" role="img"
+         aria-label="Route{% if r.legend %}, coloured by {{ r.legend.kind }}: green faster, red slower than typical{% endif %}{% if r.markers %}, with {{ r.markers|length }} distance markers{% endif %}">
+      <path class="route-casing" d="{{ r.outline }}" />
+      {% for seg in r.segments %}
+      <path class="route-seg{% if seg.step >= 0 %} pace-{{ seg.step }}{% endif %}" d="{{ seg.path }}">{% if seg.label %}<title>{{ seg.label }}</title>{% endif %}</path>
+      {% endfor %}
+      {% for m in r.markers %}
+      <g class="km-marker"><circle cx="{{ m.x }}" cy="{{ m.y }}" r="10" /><text x="{{ m.x }}" y="{{ m.y }}" dy="0.35em">{{ m.label }}</text></g>
+      {% endfor %}
     </svg>
+    {% if r.legend %}
+    <div class="pace-legend" aria-label="Colour legend">
+      <span class="pace-legend-end"><strong>{{ r.legend.slow }}</strong> slower</span>
+      <svg class="pace-legend-bar" viewBox="0 0 90 8" preserveAspectRatio="none" aria-hidden="true">
+        {% for i in range(8, -1, -1) %}<rect class="pace-{{ i }}" x="{{ (8 - i) * 10 }}" width="10" height="8" />{% endfor %}
+      </svg>
+      <span class="pace-legend-end"><strong>{{ r.legend.fast }}</strong> faster</span>
+      <span class="pace-legend-mid">typical {{ r.legend.typical }}{% if r.markers %} · numbers mark {{ "each km" if r.marker_every_km == 1 else "every " ~ r.marker_every_km ~ " km" }}{% endif %}</span>
+    </div>
+    {% endif %}
     {% if a.privacy == "trimmed" %}<p class="map-note">Start and finish hidden by a privacy zone</p>
     {% elif a.privacy == "exposed" %}
     <div class="map-note map-warn">
