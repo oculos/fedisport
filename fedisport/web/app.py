@@ -25,6 +25,7 @@ from fedisport.web import gear as gear_routes
 from fedisport.web import profile
 from fedisport.web import settings as settings_routes
 from fedisport.web.common import DB, HERE, render
+from fedisport.web.feed import feed_items
 from fedisport.web.views import activity_view
 
 log = logging.getLogger(__name__)
@@ -206,21 +207,14 @@ def create_app(with_queue: bool = True) -> FastAPI:
                 .order_by(func.sum(Activity.moving_s).desc())
             )
         ).all()
-        recent = (
-            await db.scalars(
-                select(Activity)
-                .where(Activity.user_id == user.id)
-                .order_by(Activity.start_time.desc())
-                .limit(20)
-            )
-        ).all()
         return render(
             request,
             "dashboard.html",
             {
                 "year": year,
                 "totals": totals,
-                "recent": recent,
+                "items": await feed_items(db, Activity.user_id == user.id, user.timezone),
+                "flash": request.session.pop("flash", []),
                 "suggestions": await privacy.suggest_zones(db, user.id),
                 **await _uploads(db, user.id),
             },
@@ -246,6 +240,10 @@ def create_app(with_queue: bool = True) -> FastAPI:
             resp.headers["HX-Refresh"] = "true"  # done: reload to show the new activity
         return resp
 
+    @app.get("/upload", response_class=HTMLResponse)
+    async def upload_page(request: Request, db: DB, uid: int = oidc.RequireUser):
+        return render(request, "upload.html", {}, await oidc.current_user(request, db))
+
     @app.post("/upload")
     async def upload(
         request: Request,
@@ -257,20 +255,27 @@ def create_app(with_queue: bool = True) -> FastAPI:
         oidc.check_csrf(request, csrf)
         from fedisport.jobs import enqueue_upload
 
-        queued = []
+        queued, notes = [], []
         max_bytes = get_settings().max_upload_bytes
+        if len(files) > 20:
+            notes.append(f"Only the first 20 of {len(files)} files were uploaded")
         for f in files[:20]:
+            name = f.filename or "upload"
             data = await f.read(max_bytes + 1)
             try:
-                result = await accept_upload(db, uid, f.filename or "upload", data)
+                result = await accept_upload(db, uid, name, data)
             except UploadRejected as exc:
-                log.info("upload rejected: %s", exc)
+                notes.append(f"{name}: {exc}")
                 continue
-            if not result.duplicate:
+            if result.duplicate:
+                notes.append(f"{name} was already uploaded")
+            else:
                 queued.append(result.source_file.id)
         await db.commit()  # the row is the source of truth; queue only after commit
         for sid in queued:
             await enqueue_upload(sid)
+        if notes:
+            request.session["flash"] = notes[:10]
         return RedirectResponse("/", status_code=303)
 
     @app.get("/activities/{activity_id}", response_class=HTMLResponse)

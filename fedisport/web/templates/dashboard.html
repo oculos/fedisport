@@ -1,28 +1,38 @@
 {% extends "base.html" %}
 {% block content %}
-<section class="year">
-  <div class="title-row">
-    <h1 class="page-title">{{ year }}</h1>
-    <div class="toolbar">
-      <a class="btn btn-quiet btn-small" href="/activities/new">Add manually</a>
-      <a class="btn btn-quiet btn-small" href="/gear">Gear</a>
-    </div>
+<div class="feed-head">
+  <h1 class="page-title">Your feed</h1>
+  <div class="toolbar">
+    <details class="menu">
+      <summary class="btn">Add activity</summary>
+      <div class="menu-panel" role="menu">
+        <a href="/upload" role="menuitem">
+          <span class="menu-ico menu-upload" aria-hidden="true"></span>
+          <span><strong>Upload files</strong><small>.fit, .tcx or .gpx from your watch</small></span>
+        </a>
+        <a href="/activities/new" role="menuitem">
+          <span class="menu-ico menu-manual" aria-hidden="true"></span>
+          <span><strong>Add manually</strong><small>No file: gym, pool, a forgotten watch</small></span>
+        </a>
+      </div>
+    </details>
+    <a class="btn btn-quiet" href="/gear">Gear</a>
   </div>
-  {% if totals %}
-  <div class="year-grid">
-    {% for sport, n, dist, moving, elev in totals %}
-    <div class="year-card">
-      <div class="year-sport">{{ sport_names.get(sport, "Workout") }}</div>
-      {% if dist and sport == "swim" %}<div class="year-big">{{ "{:,.0f}".format(dist) }}<small>m</small></div>
-      {% elif dist %}<div class="year-big">{{ ("{:,.1f}" if dist < 100000 else "{:,.0f}").format(dist / 1000) }}<small>km</small></div>{% endif %}
-      <div class="year-meta">{{ n }} {{ "activity" if n == 1 else "activities" }} · {{ fmt.duration(moving) }}{% if elev %} · {{ "{:,.0f}".format(elev) }} m up{% endif %}</div>
-    </div>
-    {% endfor %}
-  </div>
-  {% else %}
-  <p class="lede">Nothing yet this year. Upload a .fit, .tcx or .gpx file to get started.</p>
-  {% endif %}
+</div>
+
+{% for msg in flash %}<p class="alert" role="status">{{ msg }}</p>{% endfor %}
+
+{% if totals %}
+<section class="year-strip" aria-label="{{ year }} so far">
+  <span class="year-strip-label">{{ year }}</span>
+  {% for sport, n, dist, moving, elev in totals %}
+  <span class="year-strip-item">
+    <strong>{% if dist and sport == "swim" %}{{ "{:,.0f}".format(dist) }} m{% elif dist %}{{ ("{:,.1f}" if dist < 100000 else "{:,.0f}").format(dist / 1000) }} km{% else %}{{ fmt.duration(moving) }}{% endif %}</strong>
+    {{ sport_names.get(sport, "Workout")|lower }}{% if n > 1 %} · {{ n }}×{% endif %}
+  </span>
+  {% endfor %}
 </section>
+{% endif %}
 
 {% if suggestions %}
 <section class="card privacy-card">
@@ -32,36 +42,15 @@
 </section>
 {% endif %}
 
-<section class="card upload-card">
-  <form method="post" action="/upload" enctype="multipart/form-data" class="upload-form">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <label class="file-pick">
-      <input type="file" name="files" accept=".fit,.tcx,.gpx" multiple required>
-      <span>Choose files from your watch</span>
-      <small>.fit is best · .tcx and .gpx work too</small>
-    </label>
-    <button class="btn" type="submit">Upload</button>
-  </form>
-  {% include "_uploads.html" %}
-</section>
+{% if uploads %}{% include "_uploads.html" %}{% endif %}
 
-<section>
-  <h2 class="card-title">Recent</h2>
-  {% if recent %}
-  <ul class="feed">
-    {% for a in recent %}
-    {% set t = local_time(a, user.timezone) %}
-    <li>
-      <a href="/activities/{{ a.id }}" class="feed-item">
-        <span class="chip">{{ sport_names.get(a.sport, "Workout") }}</span>
-        <span class="feed-title">{{ a.title }}{% if a.source == "manual" %} <small class="manual-mark">manual</small>{% endif %}</span>
-        <span class="feed-meta">{{ t.strftime("%-d %b") }}{% if a.distance_m and a.sport == "swim" %} · {{ "{:,.0f}".format(a.distance_m) }} m{% elif a.distance_m %} · {{ "%.2f"|format(a.distance_m / 1000) }} km{% endif %} · {{ fmt.duration(a.moving_s) }}</span>
-      </a>
-    </li>
-    {% endfor %}
-  </ul>
-  {% else %}
-  <p class="muted">Your activities will show up here.</p>
-  {% endif %}
+{% if items %}
+  {% include "_feed.html" %}
+{% else %}
+<section class="empty-feed card">
+  <p class="lede">Nothing here yet.</p>
+  <p class="muted">Upload what your watch recorded, or add an activity by hand. It'll show up here.</p>
+  <p><a class="btn" href="/upload">Upload files</a> <a class="btn btn-quiet" href="/activities/new">Add manually</a></p>
 </section>
+{% endif %}
 {% endblock %}

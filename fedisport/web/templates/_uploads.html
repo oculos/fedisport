@@ -1,4 +1,4 @@
-<div id="uploads"{% if processing %} hx-get="/uploads/status" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+<div id="uploads" class="card uploads-card"{% if processing %} hx-get="/uploads/status" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
   {% for u in uploads %}
   <div class="upload-row upload-{{ u.status }}">
     <span class="upload-name">{{ u.filename }}</span>

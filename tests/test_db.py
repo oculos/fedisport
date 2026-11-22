@@ -543,3 +543,37 @@ def test_manual_entry_gear_picker_and_delete_through_the_web(web):
     assert r.status_code == 303 and web.get(url).status_code == 404
     assert "120<small>km" in web.get("/gear").text  # back to the km it came with
     web.cookies.clear()
+
+
+def test_feed_has_one_add_activity_menu_and_uploads_explain_skips(web, monkeypatch):
+    import anyio
+
+    from fedisport import jobs
+
+    from .conftest import straight_line, to_gpx
+
+    queued = []
+
+    async def fake_enqueue(source_file_id):  # the worker isn't running in tests
+        queued.append(source_file_id)
+
+    monkeypatch.setattr(jobs, "enqueue_upload", fake_enqueue)
+    uid = anyio.run(_seed_profile, "feeder", "open")
+    login_as(web, uid)
+
+    home = web.get("/").text
+    assert home.count('href="/upload"') == 1 and 'href="/activities/new"' in home
+    assert 'type="file"' not in home  # uploading lives on its own page now
+    assert "feed-card" in home and "Shared run" in home and "Secret run" in home
+
+    page = web.get("/upload")
+    assert page.status_code == 200 and 'name="files"' in page.text
+    csrf = page.text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+    gpx = to_gpx(straight_line(50))
+    files = [("files", ("a.gpx", gpx)), ("files", ("again.gpx", gpx)), ("files", ("e.gpx", b""))]
+    r = web.post("/upload", data={"csrf": csrf}, files=files)
+    assert r.status_code == 200 and len(queued) == 1
+    assert "again.gpx was already uploaded" in r.text and "e.gpx: That file is empty" in r.text
+    assert "Processing" in r.text  # the pending upload sits at the top of the feed
+    assert "already uploaded" not in web.get("/").text  # notices show once
+    web.cookies.clear()

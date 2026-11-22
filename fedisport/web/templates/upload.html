@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Upload · Fedisport{% endblock %}
+{% block content %}
+<section class="narrow wide">
+  <p class="eyebrow">From your watch</p>
+  <h1 class="page-title">Upload files</h1>
+  <form method="post" action="/upload" enctype="multipart/form-data" class="card upload-drop">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label class="drop-zone">
+      <span class="drop-ico" aria-hidden="true"></span>
+      <strong data-file-summary>Pick the files your watch recorded</strong>
+      <small>Up to 20 at a time · .fit is best, .tcx and .gpx work too</small>
+      <input type="file" name="files" accept=".fit,.tcx,.gpx" multiple required data-file-input>
+    </label>
+    <button class="btn" type="submit">Upload</button>
+  </form>
+  <p class="hint">Your original files stay on this server, encrypted, and are never shared. Only what you choose to show (a summary and a privacy-trimmed map) ever leaves it.</p>
+  <p class="hint">No file? <a href="/activities/new">Add an activity manually</a>.</p>
+</section>
+{% endblock %}

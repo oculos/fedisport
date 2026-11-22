@@ -46,7 +46,9 @@ async def _form_ctx(db, user: User, sport: str, values: dict, error: str | None)
         "sport": sports.get(sport),
         "pool_lengths": sports.POOL_LENGTHS,
         "gear": choices,
-        "defaults": values.get("gear_ids", {g.id for g in choices if sport in g.default_for_sports}),
+        "defaults": values.get(
+            "gear_ids", {g.id for g in choices if sport in g.default_for_sports}
+        ),
         "v": {"day": now.date().isoformat(), "start": now.strftime("%H:%M"), **values},
         "error": error,
     }

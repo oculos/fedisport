@@ -10,6 +10,7 @@ from fedisport.auth import oidc
 from fedisport.config import get_settings
 from fedisport.db.models import Activity, User
 from fedisport.web.common import DB, render
+from fedisport.web.feed import feed_items
 
 router = APIRouter()
 
@@ -61,11 +62,7 @@ async def profile(request: Request, db: DB, username: str):
                 ).where(cond)
             )
         ).one()
-        recent = (
-            await db.scalars(
-                select(Activity).where(cond).order_by(Activity.start_time.desc()).limit(12)
-            )
-        ).all()
+        recent = await feed_items(db, cond, viewer.timezone if viewer else owner.timezone, limit=12)
 
     return render(
         request,
