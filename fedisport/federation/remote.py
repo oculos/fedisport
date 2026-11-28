@@ -8,7 +8,7 @@ are ignored for now.
 """
 
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
 from sqlalchemy import delete, select
@@ -142,9 +142,30 @@ async def store(
 
                 ra.route = WKTElement(wkt, srid=4326)
                 await db.flush()
+                from fedisport import jobs
+
+                await jobs.enqueue_map_regions_soon()  # a basemap under it, when there's room
         except FetchError as e:
             log.info("detail of %s: %s", ra.ap_id, e)
     return ra
+
+
+REFRESH_EVERY = timedelta(minutes=10)
+
+
+async def refresh(db: AsyncSession, ra: RemoteActivity, actor: Actor, signer) -> bool:
+    """Read a workout again from its server: a copy from an older Fedisport may lack what
+    a newer one says (where its likes and comments are). At most every few minutes."""
+    now = datetime.now(UTC)
+    if ra.updated_at and now - ra.updated_at < REFRESH_EVERY:
+        return False
+    ra.updated_at = now
+    try:
+        doc, _ = await fetch.get_json(ra.ap_id, signer=signer)
+    except FetchError as e:
+        log.info("refresh of %s: %s", ra.ap_id, e)
+        return False
+    return await store(db, actor, doc, signer) is not None
 
 
 async def receive_note(db: AsyncSession, sender: Actor, obj: dict) -> None:

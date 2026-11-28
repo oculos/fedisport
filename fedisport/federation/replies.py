@@ -13,7 +13,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from fedisport.db.models import Activity, Actor, Comment, Follow, Like, User
+from fedisport.db.models import Activity, Actor, Comment, CommentLike, Follow, Like, User
 from fedisport.domain.interactions import MAX_COMMENT, notify
 from fedisport.federation import lookup, notes
 
@@ -48,6 +48,7 @@ async def _follows(db: AsyncSession, sender: Actor, owner: User) -> bool:
 async def receive_like(db: AsyncSession, sender: Actor, activity: dict) -> None:
     found = await _ours(db, lookup._first(activity.get("object")))
     if found is None:
+        await _receive_comment_like(db, sender, activity)
         return
     a, owner = found
     if not await notes.may_fetch(db, a, owner, sender):
@@ -62,6 +63,39 @@ async def receive_like(db: AsyncSession, sender: Actor, activity: dict) -> None:
     await notify(db, owner.id, "like", sender, activity_id=a.id)
 
 
+async def _comment(db: AsyncSession, url) -> Comment | None:
+    """A comment we hold: one made here (by its URL), or one from elsewhere (its id)."""
+    if not isinstance(url, str):
+        return None
+    local = notes.local_comment(url)
+    if local:
+        return await db.get(Comment, local)
+    return await db.scalar(select(Comment).where(Comment.ap_id == url))
+
+
+async def _receive_comment_like(db: AsyncSession, sender: Actor, activity: dict) -> None:
+    c = await _comment(db, lookup._first(activity.get("object")))
+    if c is None or c.deleted_at is not None or c.author_id == sender.id:
+        return
+    a = await db.get(Activity, c.activity_id)
+    owner = await db.get(User, a.user_id)
+    if not await notes.may_fetch(db, a, owner, sender):
+        return
+    ap_id = activity.get("id") if isinstance(activity.get("id"), str) else None
+    dup = select(CommentLike.id).where(
+        CommentLike.comment_id == c.id, CommentLike.actor_id == sender.id
+    )
+    if await db.scalar(dup) or (
+        ap_id and await db.scalar(select(CommentLike.id).where(CommentLike.ap_id == ap_id))
+    ):
+        return
+    db.add(CommentLike(comment_id=c.id, actor_id=sender.id, ap_id=ap_id))
+    await db.flush()
+    author = await db.get(Actor, c.author_id)
+    if author is not None and author.user_id:
+        await notify(db, author.user_id, "comment_like", sender, activity_id=a.id, comment_id=c.id)
+
+
 async def receive_undo_like(db: AsyncSession, sender: Actor, obj) -> bool:
     """True if it was a like of ours (by id, or by what it liked)."""
     like_id = obj if isinstance(obj, str) else obj.get("id") if isinstance(obj, dict) else None
@@ -69,11 +103,26 @@ async def receive_undo_like(db: AsyncSession, sender: Actor, obj) -> bool:
         r = await db.execute(delete(Like).where(Like.ap_id == like_id, Like.actor_id == sender.id))
         if r.rowcount:
             return True
+        r = await db.execute(
+            delete(CommentLike).where(
+                CommentLike.ap_id == like_id, CommentLike.actor_id == sender.id
+            )
+        )
+        if r.rowcount:
+            return True
     if isinstance(obj, dict) and obj.get("type") == "Like":
         found = await _ours(db, lookup._first(obj.get("object")))
         if found:
             await db.execute(
                 delete(Like).where(Like.activity_id == found[0].id, Like.actor_id == sender.id)
+            )
+            return True
+        c = await _comment(db, lookup._first(obj.get("object")))
+        if c is not None:
+            await db.execute(
+                delete(CommentLike).where(
+                    CommentLike.comment_id == c.id, CommentLike.actor_id == sender.id
+                )
             )
             return True
     return False

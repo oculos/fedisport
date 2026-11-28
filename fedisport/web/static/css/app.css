@@ -829,3 +829,6 @@ img.avatar { object-fit: cover; padding: 0; background: var(--accent-soft); }
 .remote-byline { margin: 1rem 0 .5rem; }
 .remote-stats { margin: .75rem 0 1rem; }
 .remote-route { width: 100%; height: auto; display: block; padding: .5rem; }
+
+.comment-like { color: var(--ink-2); }
+.comment-like.on { color: var(--warm); }

@@ -199,6 +199,9 @@ async def replies_collection(db: AsyncSession, a: Activity) -> dict:
         )
     ).all()
     by_id = {c.id: c for c, _, _ in rows}
+    from fedisport.domain.interactions import comment_like_counts
+
+    counts = await comment_like_counts(db, by_id)
     items = []
     for c, actor, user in rows:
         if user is not None and not publish.published(user):
@@ -214,6 +217,7 @@ async def replies_collection(db: AsyncSession, a: Activity) -> dict:
                 "inReplyTo": notes.comment_id(parent) if parent else notes.note_id(a),
                 "published": _iso(c.created_at),
                 "content": html(c.body),
+                "likes": {"type": "Collection", "totalItems": counts.get(c.id, 0)},
             }
         )
     return {
@@ -305,6 +309,8 @@ async def remote_thread(ra: RemoteActivity, me_uri: str, signer) -> dict:
         body = strip_mentions(lookup._text(it.get("content"), MAX_COMMENT + 200))
         if not body:
             continue
+        likes = it.get("likes")
+        n = likes.get("totalItems") if isinstance(likes, dict) else None
         rows.append(
             SimpleNamespace(
                 id=it["id"],
@@ -313,6 +319,7 @@ async def remote_thread(ra: RemoteActivity, me_uri: str, signer) -> dict:
                 body=body,
                 when=_time(it.get("published")),
                 replying_to=None,
+                likes=n if isinstance(n, int) and n > 0 else 0,
             )
         )
     by_id = {r.id: r for r in rows}

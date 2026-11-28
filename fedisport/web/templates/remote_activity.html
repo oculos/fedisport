@@ -20,10 +20,20 @@
     {% endfor %}
   </dl>
   {% if it.route %}
-  <svg class="remote-route card" viewBox="0 0 600 420" role="img" aria-label="Route">
-    <path class="route-casing" d="{{ it.route.outline }}" />
-    {% for seg in it.route.segments %}<path class="route-seg{% if seg.step >= 0 %} pace-{{ seg.step }}{% endif %}" d="{{ seg.path }}" />{% endfor %}
-  </svg>
+  <section class="card media-card">
+    <div class="slides">
+      <figure class="slide slide-map{% if basemap %} has-basemap{% endif %}">
+        {% if basemap %}
+        <div class="basemap" data-basemap="{{ basemap|tojson|forceescape }}" role="img" aria-label="Route on a street map"></div>
+        {% endif %}
+        <svg class="remote-route route" viewBox="0 0 600 420" role="img" aria-label="Route">
+          <path class="route-casing" d="{{ it.route.outline }}" />
+          {% for seg in it.route.segments %}<path class="route-seg{% if seg.step >= 0 %} pace-{{ seg.step }}{% endif %}" d="{{ seg.path }}" />{% endfor %}
+        </svg>
+        {% if basemap %}<p class="map-attrib"><a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a> · <a href="https://protomaps.com">Protomaps</a></p>{% endif %}
+      </figure>
+    </div>
+  </section>
   {% endif %}
   {% if interactive %}
   <div hx-get="/remote/{{ ra.id }}/social" hx-trigger="load" hx-swap="outerHTML"><p class="muted">Loading likes and comments…</p></div>
@@ -31,3 +41,8 @@
   <p class="hint">From {{ actor.domain }}, another Fedisport server. <a href="{{ ra.url }}" rel="noopener nofollow" target="_blank">Open it there</a></p>
 </section>
 {% endblock %}
+{% block scripts %}{% if basemap %}
+<link rel="stylesheet" href="/static/vendor/maplibre/dist/maplibre-gl.css">
+<script src="/static/vendor/basemaps/dist/basemaps.js" defer></script>
+<script type="module" src="{{ asset('/static/js/basemap.js') }}"></script>
+{% endif %}{% endblock %}

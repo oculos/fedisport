@@ -8,6 +8,7 @@
   </div>
   <div class="comment-body">{{ c.body }}</div>
   <div class="comment-actions">
+    {% if c.likes %}<span class="comment-like" title="{{ c.likes }} {{ 'like' if c.likes == 1 else 'likes' }}">♥ {{ c.likes }}</span>{% endif %}
     {% if comment_rule is none %}
     <details class="comment-reply-form">
       <summary>Reply</summary>

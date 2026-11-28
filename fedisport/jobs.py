@@ -247,6 +247,14 @@ async def enqueue_map_regions() -> None:
         await map_regions_job.configure(queueing_lock="map-regions").defer_async()
 
 
+async def enqueue_map_regions_soon() -> None:
+    """From the web or the inbox: a queue that isn't open (tests) only logs."""
+    try:
+        await enqueue_map_regions()
+    except Exception as e:  # noqa: BLE001
+        log.warning("couldn't queue map regions: %s", e)
+
+
 @app.periodic(cron="*/10 * * * *")
 @app.task(name="maintenance.backfill_laps", queue="maintenance", lock="laps")
 async def backfill_laps_job(timestamp: int | None = None) -> None:

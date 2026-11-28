@@ -80,17 +80,22 @@ def tile_bbox(z: int, x: int, y: int) -> tuple[float, float, float, float]:
 
 
 async def plan_regions(db: AsyncSession) -> int:
-    """Queue every cell that a public route touches and that isn't known yet."""
-    rows = (
-        await db.execute(
-            select(
-                func.ST_XMin(func.ST_Envelope(Activity.route_public)),
-                func.ST_YMin(func.ST_Envelope(Activity.route_public)),
-                func.ST_XMax(func.ST_Envelope(Activity.route_public)),
-                func.ST_YMax(func.ST_Envelope(Activity.route_public)),
-            ).where(Activity.route_public.is_not(None))
-        )
-    ).all()
+    """Queue every cell that a public route touches and that isn't known yet: ours, and
+    those of workouts from people elsewhere that we keep."""
+    from fedisport.db.models import RemoteActivity
+
+    rows = []
+    for col in (Activity.route_public, RemoteActivity.route):
+        rows += (
+            await db.execute(
+                select(
+                    func.ST_XMin(func.ST_Envelope(col)),
+                    func.ST_YMin(func.ST_Envelope(col)),
+                    func.ST_XMax(func.ST_Envelope(col)),
+                    func.ST_YMax(func.ST_Envelope(col)),
+                ).where(col.is_not(None))
+            )
+        ).all()
     wanted = {c for r in rows for c in cells_for_bbox(*r)}
     if not wanted:
         return 0

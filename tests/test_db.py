@@ -3666,11 +3666,13 @@ def test_likes_and_comments_on_a_workout_elsewhere(web, monkeypatch):
         {"id": rita_c, "type": "Note", "inReplyTo": n["id"], "published": "2030-01-02T09:00:00Z",
          "attributedTo": {"id": far.uri, "name": "Rita Far", "preferredUsername": "rita"},
          "content": "<p>Thanks for coming</p>"},
-        {**c, "inReplyTo": rita_c, "attributedTo": {"id": me_uri, "name": "Me",
+        {**c, "inReplyTo": rita_c, "likes": {"totalItems": 3},
+         "attributedTo": {"id": me_uri, "name": "Me",
                                                    "preferredUsername": "fed_open"}}]}  # fmt: skip
     social = web.get(path + "/social").text
     assert "Thanks for coming" in social and "Brutal hills!" in social
     assert "@rita@far.example" in social and social.count('name="note"') == 1  # only ours
+    assert "♥ 3" in social
 
     web.post(path + "/comments", data={"csrf": token, "body": "Again soon", "reply_to": rita_c})
     assert posted.pop()[1]["object"]["inReplyTo"] == rita_c
@@ -3686,3 +3688,74 @@ def test_likes_and_comments_on_a_workout_elsewhere(web, monkeypatch):
 
     far.extra[n["replies"]] = {"commentPolicy": "nobody", "orderedItems": []}
     assert "Comments are off" in web.get(path + "/social").text
+
+
+def test_comments_can_be_liked_here_and_from_elsewhere(web, monkeypatch):
+    import anyio
+    from sqlalchemy import select as _select
+
+    from fedisport import db as dbmod
+    from fedisport import jobs
+    from fedisport.config import get_settings
+    from fedisport.db.models import Comment
+    from fedisport.federation import fetch
+
+    ids = anyio.run(_seed_fed)
+    far = _FarServer()
+    monkeypatch.setattr(fetch, "get_json", far.get_json)
+    sent = []
+
+    async def capture(inbox, activity, sender_id):
+        sent.append((inbox, activity))
+
+    async def nothing(*a, **kw):
+        return None
+
+    for name in ("enqueue_welcome", "enqueue_comment", "enqueue_uncomment"):
+        monkeypatch.setattr(jobs, name, nothing)
+    monkeypatch.setattr(jobs, "enqueue_delivery", capture)
+    base = get_settings().public_url
+    acts = anyio.run(_activities_for, ids["fed_open"])
+    page_url = f"/activities/{acts['pub']}"
+    far.post(web, "/inbox", {"id": "https://far.example/f/cl", "type": "Follow", "actor": far.uri,
+                             "object": f"{base}/users/fed_open"})  # fmt: skip
+    reply = {"id": "https://far.example/n/cl1", "type": "Note", "attributedTo": far.uri,
+             "inReplyTo": f"{base}{page_url}", "content": "<p>Nice one</p>"}  # fmt: skip
+    far.post(web, "/inbox", {"id": "https://far.example/c/cl1", "type": "Create", "actor": far.uri,
+                             "object": reply})  # fmt: skip
+    login_as(web, ids["fed_open"])
+    web.post(page_url + "/comments", data={"csrf": _token(web), "body": "Cheers"})
+
+    async def comment_ids():
+        async with dbmod.get_sessionmaker()() as s:
+            rows = await s.scalars(_select(Comment).where(Comment.activity_id == acts["pub"]))
+            return {c.ap_id or "mine": c.id for c in rows}
+
+    cids = anyio.run(comment_ids)
+    mine, ritas = cids["mine"], cids[reply["id"]]
+    sent.clear()
+
+    # rita (on far.example, Mastodon-like) likes our comment: counted, and we're told
+    like = {"id": "https://far.example/l/cl", "type": "Like", "actor": far.uri,
+            "object": f"{base}/comments/{mine}"}  # fmt: skip
+    assert far.post(web, "/inbox", like).status_code == 202
+    assert "♥ 1" in web.get(page_url).text
+    assert "liked your comment on <em>Fedrun pub</em>" in web.get("/notifications").text
+    replies = web.get(page_url + "/replies", headers={"Accept": "application/activity+json"})
+    by = {i["id"]: i for i in replies.json()["orderedItems"]}
+    assert by[f"{base}/comments/{mine}"]["likes"]["totalItems"] == 1
+    far.post(web, "/inbox", {"id": "https://far.example/u/cl", "type": "Undo", "actor": far.uri,
+                             "object": like})  # fmt: skip
+    assert "♥ 1" not in web.get(page_url).text
+
+    # we like rita's comment: her server gets a Like of it; again: an Undo
+    assert web.post(f"/comments/{mine}/like", data={"csrf": _token(web)}).status_code == 400
+    web.post(f"/comments/{ritas}/like", data={"csrf": _token(web)})
+    inbox, sent_like = sent.pop()
+    assert inbox == "https://far.example/inbox" and sent_like["type"] == "Like"
+    assert sent_like["object"] == reply["id"] and sent_like["actor"] == f"{base}/users/fed_open"
+    page = web.get(page_url).text
+    assert 'class="linkish comment-like on"' in page and "♥ 1" in page
+    web.post(f"/comments/{ritas}/like", data={"csrf": _token(web)})
+    undo = sent.pop()[1]
+    assert undo["type"] == "Undo" and undo["object"]["id"] == sent_like["id"]

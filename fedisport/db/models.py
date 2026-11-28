@@ -435,7 +435,7 @@ class Follow(Base):
     accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-NOTIFICATION_KINDS = ("follow", "follow_accepted", "like", "comment", "reply")
+NOTIFICATION_KINDS = ("follow", "follow_accepted", "like", "comment", "reply", "comment_like")
 
 
 class Like(Base):
@@ -466,6 +466,20 @@ class Comment(Base):
     ap_id: Mapped[str | None] = mapped_column(Text, unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class CommentLike(Base):
+    """A like of a comment, by someone here or elsewhere (ap_id: the Like activity, when
+    it came from or went to another server)."""
+
+    __tablename__ = "comment_likes"
+    __table_args__ = (UniqueConstraint("comment_id", "actor_id", name="comment_likes_once"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    comment_id: Mapped[int] = mapped_column(ForeignKey("comments.id", ondelete="CASCADE"))
+    actor_id: Mapped[int] = mapped_column(ForeignKey("actors.id", ondelete="CASCADE"))
+    ap_id: Mapped[str | None] = mapped_column(Text, unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class Notification(Base):

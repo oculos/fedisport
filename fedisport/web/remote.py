@@ -117,15 +117,41 @@ async def merge_following(db, me: User, page: FeedPage, before: str | None) -> F
 @router.get("/remote/{ra_id:int}", response_class=HTMLResponse)
 async def remote_activity(request: Request, db: DB, ra_id: int, uid: int = oidc.RequireUser):
     me = await db.get(User, uid)
-    rows = await _rows(db, (RemoteActivity.id == ra_id) & remote.visible_to(me), 1)
+    cond = (RemoteActivity.id == ra_id) & remote.visible_to(me)
+    rows = await _rows(db, cond, 1)
     if not rows:
         raise HTTPException(404)
     ra, actor, wkt = rows[0]
+    if actor.is_fedisport and not conversation.interactive(ra):
+        signer = outbox.user_signer(me) if publish.published(me) else await instance.signer(db)
+        if await remote.refresh(db, ra, actor, signer):
+            await db.commit()
+            rows = await _rows(db, cond, 1) or rows
+            ra, actor, wkt = rows[0]
+        else:
+            await db.commit()
     big = item(ra, actor, wkt, me.timezone, size=(600, 420))
     if big["route"] is not None:
         pts = _points(wkt)
         big["route"] = routeviz.build(pts, sport=ra.sport, width=600, height=420, markers=False)
     tiles = stat_tiles(ra.sport, ra.distance_m, ra.moving_s, ra.elevation_gain_m, None)
+    basemap = None
+    pts = _points(wkt)
+    if big["route"] is not None and len(pts) >= 2:
+        from fedisport.config import get_settings
+        from fedisport.domain import maps
+
+        lats, lons = [p[0] for p in pts], [p[1] for p in pts]
+        bbox = (min(lons), min(lats), max(lons), max(lats))
+        if await maps.covered(db, bbox):
+            basemap = {
+                "bounds": [round(v, 6) for v in bbox],
+                "maxzoom": get_settings().map_maxzoom,
+                "segments": [{"step": s.step, "coords": s.coords} for s in big["route"].segments],
+                "markers": [],
+                "hidden": [],
+                "near_base": None,
+            }
     return render(
         request,
         "remote_activity.html",
@@ -136,6 +162,7 @@ async def remote_activity(request: Request, db: DB, ra_id: int, uid: int = oidc.
             "tiles": tiles,
             "handle": f"{actor.username}@{actor.domain}",
             "interactive": conversation.interactive(ra),
+            "basemap": basemap,
         },
         me,
     )

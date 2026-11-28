@@ -96,6 +96,28 @@ async def comment(
     return RedirectResponse(f"/activities/{a.id}#comment-{c.id}", status_code=303)
 
 
+@router.post("/comments/{comment_id:int}/like")
+async def like_comment(
+    request: Request, db: DB, comment_id: int, csrf: Annotated[str, Form()],
+    uid: int = oidc.RequireUser,
+):  # fmt: skip
+    oidc.check_csrf(request, csrf)
+    c = await db.get(Comment, comment_id)
+    if c is None:
+        raise HTTPException(404)
+    a, owner, me, _ = await _visible(db, request, c.activity_id, uid)
+    try:
+        _, send, author = await interactions.toggle_comment_like(db, me, c)
+    except interactions.InteractionError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    await db.commit()
+    if send is not None:  # their server shows the like too (Mastodon: a favourite)
+        from fedisport import jobs
+
+        await jobs.enqueue_delivery(author.shared_inbox or author.inbox, send, me.id)
+    return RedirectResponse(f"/activities/{a.id}#comment-{c.id}", status_code=303)
+
+
 @router.get("/activities/{activity_id:int}/comments")
 async def comments_page(activity_id: int):
     """A reload (or a browser repeating the form's address) after commenting."""

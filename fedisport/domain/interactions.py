@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fedisport.db.models import Activity, Actor, Comment, Like, Notification, User
+from fedisport.db.models import Activity, Actor, Comment, CommentLike, Like, Notification, User
 from fedisport.domain import social
 
 MAX_COMMENT = 2000
@@ -172,6 +172,64 @@ async def counts_for(db: AsyncSession, activity_ids: list[int]) -> dict[int, tup
     return {i: (likes.get(i, 0), comments.get(i, 0)) for i in activity_ids}
 
 
+async def toggle_comment_like(db: AsyncSession, user: User, comment: Comment):
+    """Like or unlike a comment. Returns (liked now, the Like or Undo for its author's
+    server when they're elsewhere or None, the author's actor). The caller has checked
+    that user may see the activity."""
+    from fedisport.federation import outbox, publish
+    from fedisport.federation.publish import AS
+
+    if comment.deleted_at is not None:
+        raise InteractionError("That comment isn't there any more")
+    author = await db.get(Actor, comment.author_id)
+    if author.user_id == user.id:
+        raise InteractionError("You can't like your own comment")
+    me = await social.local_actor(db, user)
+    me_uri = social.actor_uri(user.username)
+    elsewhere = author.user_id is None and bool(comment.ap_id) and publish.published(user)
+    existing = await db.scalar(
+        select(CommentLike).where(
+            CommentLike.comment_id == comment.id, CommentLike.actor_id == me.id
+        )
+    )
+    if existing is not None:
+        await db.delete(existing)
+        await db.flush()
+        send = None
+        if elsewhere and existing.ap_id:
+            like = {"id": existing.ap_id, "type": "Like", "actor": me_uri,
+                    "object": comment.ap_id}  # fmt: skip
+            send = {"@context": AS, "id": outbox.new_id(me_uri, "undo"), "type": "Undo",
+                    "actor": me_uri, "object": like}  # fmt: skip
+        return False, send, author
+    ap_id = outbox.new_id(me_uri, "like") if elsewhere else None
+    db.add(CommentLike(comment_id=comment.id, actor_id=me.id, ap_id=ap_id))
+    await db.flush()
+    if author.user_id:
+        await notify(db, author.user_id, "comment_like", user,
+                     activity_id=comment.activity_id, comment_id=comment.id)  # fmt: skip
+    send = None
+    if elsewhere:
+        send = {"@context": AS, "id": ap_id, "type": "Like", "actor": me_uri,
+                "object": comment.ap_id}  # fmt: skip
+    return True, send, author
+
+
+async def comment_like_counts(db: AsyncSession, comment_ids) -> dict[int, int]:
+    ids = list(comment_ids)
+    if not ids:
+        return {}
+    return dict(
+        (
+            await db.execute(
+                select(CommentLike.comment_id, func.count(CommentLike.id))
+                .where(CommentLike.comment_id.in_(ids))
+                .group_by(CommentLike.comment_id)
+            )
+        ).all()
+    )
+
+
 # --- comments -------------------------------------------------------------------------
 
 
@@ -248,6 +306,9 @@ class ThreadItem:
     removed: bool
     replying_to: str | None  # the name, when a reply answers a reply
     can_remove: bool
+    likes: int = 0
+    liked: bool = False  # by the viewer
+    can_like: bool = False
 
 
 async def thread(db: AsyncSession, activity_id: int, viewer: User | None, owner: User):
@@ -263,6 +324,17 @@ async def thread(db: AsyncSession, activity_id: int, viewer: User | None, owner:
         )
     ).all()
     who = {c.id: social.person_of(actor, u) for c, u, actor in rows}
+    counts = await comment_like_counts(db, who)
+    liked: set[int] = set()
+    if viewer is not None and who:
+        mine = await db.scalar(select(Actor.id).where(Actor.user_id == viewer.id))
+        liked = set(
+            await db.scalars(
+                select(CommentLike.comment_id).where(
+                    CommentLike.actor_id == mine, CommentLike.comment_id.in_(list(who))
+                )
+            )
+        )
     rows = [(c, u) for c, u, _ in rows]
     by_id = {c.id: (c, u) for c, u in rows}
 
@@ -286,6 +358,9 @@ async def thread(db: AsyncSession, activity_id: int, viewer: User | None, owner:
             can_remove=c.deleted_at is None
             and viewer is not None
             and (mine or viewer.id == owner.id),
+            likes=counts.get(c.id, 0),
+            liked=c.id in liked,
+            can_like=viewer is not None and not mine and c.deleted_at is None,
         )
 
     tops: dict[int, tuple[ThreadItem, list[ThreadItem]]] = {}
