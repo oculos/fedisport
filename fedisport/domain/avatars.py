@@ -35,6 +35,11 @@ async def remove_avatar(db: AsyncSession, user: User) -> None:
 
 
 def avatar_url(user) -> str | None:
+    """A person here's picture, or (for an Actor, Person or feed author from elsewhere)
+    the proxied one of someone on another server."""
+    remote = getattr(user, "remote_avatar", None)
+    if remote:
+        return remote
     if not getattr(user, "avatar_key", None):
         return None
     return f"/@{user.username}/avatar.webp?v={user.avatar_version}"

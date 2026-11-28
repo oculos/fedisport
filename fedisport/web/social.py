@@ -148,7 +148,11 @@ async def everyone_response(request: Request, db, me: User):
     page = await feed_page(
         db, social.everyone_condition(me), me.timezone, before=before, authors=True
     )
-    ctx = {"page": page, "more_base": "/everyone", "prev_month": request.query_params.get("m")}
+    from fedisport.web.remote import merge_following
+
+    page = await merge_following(db, me, page, before)  # and people you follow elsewhere
+    ctx = {"page": page, "more_base": "/everyone", "prev_month": request.query_params.get("m"),
+           "month_totals": False}  # fmt: skip
     if before and request.headers.get("hx-request") == "true":
         return render(request, "_feed_page.html", ctx, me)
     return render(request, "everyone.html", ctx, me)
@@ -163,7 +167,8 @@ async def following_response(request: Request, db, me: User):
     from fedisport.web.remote import merge_following
 
     page = await merge_following(db, me, page, before)  # and people elsewhere
-    ctx = {"page": page, "more_base": "/following", "prev_month": request.query_params.get("m")}
+    ctx = {"page": page, "more_base": "/following", "prev_month": request.query_params.get("m"),
+           "month_totals": False}  # fmt: skip
     if before and request.headers.get("hx-request") == "true":
         return render(request, "_feed_page.html", ctx, me)
     _, following = await social.counts(db, me)

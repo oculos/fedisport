@@ -96,6 +96,12 @@ async def comment(
     return RedirectResponse(f"/activities/{a.id}#comment-{c.id}", status_code=303)
 
 
+@router.get("/activities/{activity_id:int}/comments")
+async def comments_page(activity_id: int):
+    """A reload (or a browser repeating the form's address) after commenting."""
+    return RedirectResponse(f"/activities/{activity_id}#comments", status_code=303)
+
+
 @router.post("/comments/{comment_id:int}/delete")
 async def delete_comment(
     request: Request, db: DB, comment_id: int, csrf: Annotated[str, Form()],

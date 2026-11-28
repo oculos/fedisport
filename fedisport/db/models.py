@@ -402,6 +402,19 @@ class Actor(Base):
     outbox_fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
+    @property
+    def remote_avatar(self) -> str | None:
+        """Someone elsewhere's picture, through our proxy (web/remote.py), so their
+        server never sees who's looking. None for people here, or without one."""
+        if self.user_id is not None:
+            return None
+        icon = (self.data or {}).get("icon")
+        if isinstance(icon, list):
+            icon = icon[0] if icon else None
+        if isinstance(icon, dict):
+            icon = icon.get("url")
+        return f"/actors/{self.id}/avatar" if isinstance(icon, str) and icon else None
+
 
 class Follow(Base):
     __tablename__ = "follows"

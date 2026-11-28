@@ -14,7 +14,7 @@
     {% for person, f in rows %}
     <li class="person">
       <a href="{{ person.href }}" class="person-id"{% if person.href.startswith("http") %} rel="noopener nofollow" target="_blank"{% endif %}>
-        {{ avatar(person.user, "sm", name=person.name) }}
+        {{ avatar(person.user or person, "sm", name=person.name) }}
         <span><strong>{{ person.name }}</strong><small>{{ person.handle }}</small></span>
       </a>
       <div class="person-actions">

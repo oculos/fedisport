@@ -3,7 +3,7 @@
 {% macro remote_row(a) -%}
 <li class="person">
   {% if a.is_fedisport %}<a href="/@{{ a.username }}@{{ a.domain }}" class="person-id">{% else %}<a href="{{ remote_profile_url(a) }}" class="person-id" rel="noopener nofollow" target="_blank">{% endif %}
-    {{ avatar(none, "sm", name=(a.display_name or a.username)) }}
+    {{ avatar(a, "sm", name=(a.display_name or a.username)) }}
     <span><strong>{{ a.display_name or a.username }}</strong><small>@{{ a.username }}@{{ a.domain }}</small></span>
   </a>
   <div class="person-actions"><small class="muted">On {{ a.domain }}</small></div>

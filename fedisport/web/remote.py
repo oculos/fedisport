@@ -46,6 +46,7 @@ def author_of(actor: Actor) -> SimpleNamespace:
         display_name=actor.display_name or actor.username,
         username=f"{actor.username}@{actor.domain}",
         avatar_key=None,
+        remote_avatar=actor.remote_avatar,
     )
 
 
@@ -90,8 +91,9 @@ async def _rows(db, condition, limit: int):
 
 
 async def merge_following(db, me: User, page: FeedPage, before: str | None) -> FeedPage:
-    """Mix workouts from people elsewhere into a page of the Following feed, by time.
-    The cursor stays the local one; remote workouts fill the same time window."""
+    """Mix workouts from people elsewhere that me follows into a page of the Following
+    (or Everyone) feed, by time. The cursor stays the local one; remote workouts fill
+    the same time window."""
     cond = remote.following(me)
     cursor = decode_cursor(before)
     if cursor:

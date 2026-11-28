@@ -1,5 +1,6 @@
 {# One page of feed cards, with month headings and the "older" loader at the end.
-   Expects `page` (feed.FeedPage), `more_base` (URL to append ?before= to), `prev_month`. #}
+   Expects `page` (feed.FeedPage), `more_base` (URL to append ?before= to), `prev_month`;
+   `month_totals=false` drops the per-month numbers (feeds of other people's activities). #}
 {% from "_avatar.html" import avatar %}
 {% set ns = namespace(month=prev_month or "") %}
 {% for it in page.items %}
@@ -8,7 +9,7 @@
   {% set mt = page.months.get(it.month) %}
   <li class="feed-month">
     <h2>{{ mt.label if mt else it.when.strftime("%B %Y") }}</h2>
-    {% if mt %}<span>{{ mt.n }} {{ "activity" if mt.n == 1 else "activities" }}{% if mt.km >= 0.1 %} · {{ "{:,.0f}".format(mt.km) if mt.km >= 100 else "{:,.1f}".format(mt.km) }} km{% endif %} · {{ fmt.duration(mt.time_s) }}</span>{% endif %}
+    {% if mt and month_totals is not sameas false %}<span>{{ mt.n }} {{ "activity" if mt.n == 1 else "activities" }}{% if mt.km >= 0.1 %} · {{ "{:,.0f}".format(mt.km) if mt.km >= 100 else "{:,.1f}".format(mt.km) }} km{% endif %} · {{ fmt.duration(mt.time_s) }}</span>{% endif %}
   </li>
   {% endif %}
   <li>

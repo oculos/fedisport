@@ -49,6 +49,7 @@ class Person:
     href: str
     user: User | None  # None when remote
     remote: bool
+    remote_avatar: str | None = None  # their picture, through our proxy
 
 
 def person_of(actor: Actor, user: User | None) -> Person:
@@ -66,6 +67,7 @@ def person_of(actor: Actor, user: User | None) -> Person:
         href,
         None,
         True,
+        actor.remote_avatar,
     )
 
 

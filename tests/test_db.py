@@ -2845,6 +2845,7 @@ class _FarServer:
             "endpoints": {"sharedInbox": "https://far.example/inbox"},
             "url": "https://far.example/@rita",
             "outbox": self.uri + "/outbox",
+            "icon": {"type": "Image", "url": "https://far.example/rita.png"},
             "publicKey": {"id": self.key_id, "owner": self.uri, "publicKeyPem": pair.public_pem},
         }
         self.outbox_items = []
@@ -3378,6 +3379,9 @@ def test_workouts_from_people_elsewhere_show_to_who_may_see_them(web, monkeypatc
     assert far.detail_seen_signed[-1] is True  # the detail was fetched with a signature
     feed = web.get("/following").text
     assert "Rita&#39;s tempo run" in feed and "far.example" in feed
+    assert 'src="/actors/' in feed  # her picture, through us
+    everyone = web.get("/everyone").text
+    assert "Rita&#39;s tempo run" in everyone and " activities · " not in everyone
     import re
 
     rid = re.search(r'href="/remote/(\d+)"', feed).group(1)
@@ -3562,6 +3566,8 @@ def test_comments_here_reach_the_servers_in_the_conversation(web, monkeypatch):
     r = web.post(f"/activities/{acts['pub']}/comments", data=data, follow_redirects=False)
     assert r.status_code == 303
     mine = queued["comment"].pop()
+    r = web.get(f"/activities/{acts['pub']}/comments", follow_redirects=False)
+    assert r.headers["location"] == f"/activities/{acts['pub']}#comments"
 
     async def run(fn, cid):
         async with dbmod.get_sessionmaker()() as s:

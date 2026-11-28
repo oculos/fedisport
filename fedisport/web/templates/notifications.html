@@ -10,7 +10,7 @@
     {% set link = "/activities/" ~ n.activity_id ~ ("#comments" if n.kind in ("comment", "reply") else "") if n.activity_id else n.who.href %}
     <li class="note{% if n.unread %} unread{% endif %}">
       <a href="{{ link }}">
-        {{ avatar(n.who.user, "sm", name=n.who.name) }}
+        {{ avatar(n.who.user or n.who, "sm", name=n.who.name) }}
         <span class="note-text">
           <strong>{{ n.who.name }}</strong>{% if n.who.remote %} <small class="muted">{{ n.who.handle }}</small>{% endif %}
           {% if n.kind == "follow" %}started following you
