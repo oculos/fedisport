@@ -12,9 +12,9 @@
   </li>
   {% endif %}
   <li>
-    <a href="/activities/{{ it.id }}" class="feed-card">
+    <a href="{{ it.href or ('/activities/' ~ it.id) }}" class="feed-card">
       <div class="feed-card-main">
-        {% if it.author %}<div class="feed-author">{{ avatar(it.author, "xs") }}{{ it.author.display_name }}</div>{% endif %}
+        {% if it.author %}<div class="feed-author">{{ avatar(it.author, "xs") }}{{ it.author.display_name }}{% if it.remote %}<small class="muted"> · {{ it.domain }}</small>{% endif %}</div>{% endif %}
         <div class="feed-card-top">
           <span class="chip">{{ it.sport }}</span>
           <span class="feed-when">{{ it.when.strftime("%a %-d %b · %H:%M") }}{% if it.location %} · {{ it.location }}{% endif %}</span>

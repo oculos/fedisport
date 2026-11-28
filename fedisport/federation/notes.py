@@ -1,0 +1,277 @@
+"""Our activities on the fediverse: which servers get what, and when.
+
+- Only public and followers-only activities of published profiles leave the server,
+  and only to the servers of accepted followers (one delivery per server).
+- New activities are announced (Create) when they're recent: an archive import of
+  ten years doesn't flood anyone's feed. Older ones are still in the outbox.
+- An edit sends Update; going private, or deleting, sends Delete.
+- Every server gets a plain Note (numbers, caption, map picture) it can show as is.
+  Fedisport servers also read `workout` and fetch `detail`, the privacy-trimmed route,
+  with a signed request that we check: followers-only detail only to followers.
+- Heart rate, streams and the untrimmed route never leave.
+"""
+
+import hashlib
+import hmac
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
+
+from fedisport.config import get_settings
+from fedisport.db.models import Activity, Actor, Follow, User
+from fedisport.domain import social
+from fedisport.domain.privacy import parse_linestring_m
+from fedisport.federation import publish
+from fedisport.federation.workout_note import CONTEXT, WorkoutPublic, build_note
+
+ANNOUNCE_WINDOW = timedelta(days=7)
+DETAIL_SIMPLIFY_DEG = 0.00002  # ~2 m
+OUTBOX_PAGE = 20
+
+
+def note_id(a: Activity) -> str:
+    return f"{get_settings().public_url}/activities/{a.id}"
+
+
+def map_token(a: Activity) -> str:
+    """Unguessable, and tied to the visibility: going private or changing who can see it
+    makes the old picture link stop working."""
+    key = get_settings().session_secret.get_secret_value().encode() or b"dev"
+    msg = f"map:{a.id}:{a.visibility}".encode()
+    return hmac.new(key, msg, hashlib.sha256).hexdigest()[:32]
+
+
+def map_url(a: Activity) -> str:
+    return f"{note_id(a)}/map/{map_token(a)}.png"
+
+
+def shared_visibility(a: Activity, owner: User) -> str | None:
+    """What other servers may hold of this activity: 'public', 'followers' or None."""
+    if not publish.published(owner) or a.visibility not in social.SEEN_BY_FOLLOWERS:
+        return None
+    return a.visibility
+
+
+def announceable(a: Activity) -> bool:
+    imported = bool((a.extra or {}).get("imported_from"))
+    return not imported and a.start_time >= datetime.now(UTC) - ANNOUNCE_WINDOW
+
+
+def note(a: Activity, owner: User) -> dict:
+    vis = shared_visibility(a, owner)
+    if vis is None:
+        raise ValueError("not shared")
+    me = social.actor_uri(owner.username)
+    w = WorkoutPublic(
+        note_id=note_id(a),
+        page_url=note_id(a),
+        actor_id=me,
+        followers_id=f"{me}/followers",
+        detail_id=f"{note_id(a)}/detail",
+        published=a.created_at or a.start_time,
+        sport=a.sport,
+        distance_m=a.distance_m or 0.0,
+        moving_s=a.moving_s or 0.0,
+        elapsed_s=a.elapsed_s or 0.0,
+        elevation_gain_m=a.elevation_gain_m or 0.0,
+        caption=a.notes,
+        map_png_url=map_url(a) if a.route_public is not None else None,
+        title=a.title,
+        start_time=a.start_time,
+        utc_offset_min=a.utc_offset_min,
+    )
+    return build_note(w, vis)
+
+
+def _wrap(kind: str, obj: dict, actor: str, suffix: str) -> dict:
+    return {
+        "@context": CONTEXT,
+        "id": f"{obj['id']}#{suffix}",
+        "type": kind,
+        "actor": actor,
+        "published": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        "to": obj.get("to", []),
+        "cc": obj.get("cc", []),
+        "object": obj,
+    }
+
+
+def create(n: dict) -> dict:
+    return _wrap("Create", n, n["attributedTo"], "create")
+
+
+def update(n: dict) -> dict:
+    return _wrap("Update", n, n["attributedTo"], f"update/{int(datetime.now(UTC).timestamp())}")
+
+
+def delete(owner: User, activity_id: int, visibility: str) -> dict:
+    me = social.actor_uri(owner.username)
+    oid = f"{get_settings().public_url}/activities/{activity_id}"
+    to = [f"{me}/followers"]
+    if visibility == "public":
+        to = ["https://www.w3.org/ns/activitystreams#Public", f"{me}/followers"]
+    return {
+        "@context": CONTEXT,
+        "id": f"{oid}#delete",
+        "type": "Delete",
+        "actor": me,
+        "to": to,
+        "object": {"id": oid, "type": "Tombstone"},
+    }
+
+
+async def follower_inboxes(db: AsyncSession, owner: User) -> list[str]:
+    """The inboxes of servers where someone follows owner (shared inbox when offered)."""
+    mine = aliased(Actor)
+    rows = await db.execute(
+        select(Actor.shared_inbox, Actor.inbox)
+        .join(Follow, Follow.follower_id == Actor.id)
+        .join(mine, mine.id == Follow.followed_id)
+        .where(mine.user_id == owner.id, Actor.user_id.is_(None), Follow.state == "accepted")
+    )
+    return sorted({shared or inbox for shared, inbox in rows.all()})
+
+
+async def _deliver(db: AsyncSession, owner: User, activity: dict) -> int:
+    from fedisport import jobs
+
+    inboxes = await follower_inboxes(db, owner)
+    for inbox in inboxes:
+        await jobs.enqueue_delivery(inbox, activity, owner.id)
+    return len(inboxes)
+
+
+async def sync(db: AsyncSession, activity_id: int) -> str | None:
+    """Bring followers' servers in line with the activity as it is now. Returns what was
+    sent ('Create', 'Update', 'Delete') or None."""
+    a = await db.get(Activity, activity_id)
+    if a is None:
+        return None
+    owner = await db.get(User, a.user_id)
+    want, had = shared_visibility(a, owner), a.federated_visibility
+    sent = None
+    if want and not had:
+        if not announceable(a):
+            return None
+        await _deliver(db, owner, create(note(a, owner)))
+        sent = "Create"
+    elif want and had:
+        await _deliver(db, owner, update(note(a, owner)))
+        sent = "Update"
+    elif had and not want:
+        await _deliver(db, owner, delete(owner, a.id, had))
+        sent = "Delete"
+    if sent:
+        a.federated_visibility = want
+        a.federated_at = datetime.now(UTC)
+        await db.flush()
+    return sent
+
+
+async def retract(db: AsyncSession, owner_id: int, activity_id: int, visibility: str) -> None:
+    """An activity that was sent is gone: tell the same servers."""
+    owner = await db.get(User, owner_id)
+    if owner is not None:
+        await _deliver(db, owner, delete(owner, activity_id, visibility))
+
+
+async def may_fetch(db: AsyncSession, a: Activity, owner: User, signer: Actor | None) -> bool:
+    """The page's rule, for other servers: public to anyone, followers-only to a server
+    that signs as an accepted follower."""
+    vis = shared_visibility(a, owner)
+    if vis == "public":
+        return True
+    if vis != "followers" or signer is None or signer.user_id is not None:
+        return False
+    mine = aliased(Actor)
+    return bool(
+        await db.scalar(
+            select(Follow.id)
+            .join(mine, mine.id == Follow.followed_id)
+            .where(
+                mine.user_id == owner.id,
+                Follow.follower_id == signer.id,
+                Follow.state == "accepted",
+            )
+        )
+    )
+
+
+async def detail(db: AsyncSession, a: Activity) -> dict:
+    wkt = await db.scalar(
+        select(func.ST_AsText(func.ST_Simplify(Activity.route_public, DETAIL_SIMPLIFY_DEG))).where(
+            Activity.id == a.id
+        )
+    )
+    coords = [[round(lon, 5), round(lat, 5)] for lat, lon, _ in parse_linestring_m(wkt)]
+    doc = {
+        "@context": CONTEXT,
+        "id": f"{note_id(a)}/detail",
+        "type": "fedisport:WorkoutDetail",
+        "workout": note_id(a),
+    }
+    if len(coords) >= 2:
+        doc["route"] = {"type": "LineString", "coordinates": coords}
+    return doc
+
+
+async def outbox(db: AsyncSession, owner: User, page: bool) -> dict:
+    """Public activities only, newest first; one page is all a new follower needs."""
+    me = social.actor_uri(owner.username)
+    uri = f"{me}/outbox"
+    shown = (Activity.user_id == owner.id) & (Activity.visibility == "public")
+    if not page:
+        total = await db.scalar(select(func.count(Activity.id)).where(shown))
+        return {
+            "@context": publish.AS,
+            "id": uri,
+            "type": "OrderedCollection",
+            "totalItems": total,
+            "first": f"{uri}?page=true",
+        }
+    rows = await db.scalars(
+        select(Activity).where(shown).order_by(Activity.start_time.desc()).limit(OUTBOX_PAGE)
+    )
+    return {
+        "@context": CONTEXT,
+        "id": f"{uri}?page=true",
+        "type": "OrderedCollectionPage",
+        "partOf": uri,
+        "orderedItems": [create(note(a, owner)) for a in rows],
+    }
+
+
+WELCOME_WINDOW = timedelta(days=14)
+WELCOME_MAX = 20
+
+
+async def welcome(db: AsyncSession, owner_id: int, follower_actor_id: int) -> int:
+    """A follower elsewhere was just accepted: send their server what owner shared in the
+    last two weeks, followers-only ones included (the outbox only lists public ones)."""
+    from fedisport import jobs
+
+    owner = await db.get(User, owner_id)
+    follower = await db.get(Actor, follower_actor_id)
+    if owner is None or follower is None or follower.user_id is not None:
+        return 0
+    if not publish.published(owner):
+        return 0
+    rows = await db.scalars(
+        select(Activity)
+        .where(
+            Activity.user_id == owner.id,
+            Activity.visibility.in_(social.SEEN_BY_FOLLOWERS),
+            Activity.start_time >= datetime.now(UTC) - WELCOME_WINDOW,
+        )
+        .order_by(Activity.start_time.desc())
+        .limit(WELCOME_MAX)
+    )
+    n = 0
+    for a in rows:
+        await jobs.enqueue_delivery(
+            follower.shared_inbox or follower.inbox, create(note(a, owner)), owner.id
+        )
+        n += 1
+    return n

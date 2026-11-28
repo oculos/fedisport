@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% from "_avatar.html" import avatar %}
+{% block title %}{{ ra.title }} · {{ actor.display_name or actor.username }} · Fedisport{% endblock %}
+{% block content %}
+<section class="narrow wide remote-page">
+  <a class="person-id remote-byline" href="/@{{ handle }}">
+    {{ avatar(none, "sm", name=(actor.display_name or actor.username)) }}
+    <span><strong>{{ actor.display_name or actor.username }}</strong><small>@{{ handle }}</small></span>
+  </a>
+  <div class="feed-card-top">
+    <span class="chip">{{ it.sport }}</span>
+    <span class="feed-when">{{ it.when.strftime("%A %-d %B %Y · %H:%M") }}</span>
+    {% if ra.visibility == "followers" %}<small class="manual-mark">followers</small>{% endif %}
+  </div>
+  <h1 class="page-title">{{ ra.title }}</h1>
+  {% if ra.caption %}<p class="lede">{{ ra.caption }}</p>{% endif %}
+  <dl class="feed-stats remote-stats">
+    {% for t in tiles %}
+    <div><dt>{{ t.label }}</dt><dd>{{ t.value }}{% if t.unit %}<small>{{ t.unit }}</small>{% endif %}</dd></div>
+    {% endfor %}
+  </dl>
+  {% if it.route %}
+  <svg class="remote-route card" viewBox="0 0 600 420" role="img" aria-label="Route">
+    <path class="route-casing" d="{{ it.route.outline }}" />
+    {% for seg in it.route.segments %}<path class="route-seg{% if seg.step >= 0 %} pace-{{ seg.step }}{% endif %}" d="{{ seg.path }}" />{% endfor %}
+  </svg>
+  {% endif %}
+  <p class="hint">From {{ actor.domain }}, another Fedisport server. <a href="{{ ra.url }}" rel="noopener nofollow" target="_blank">Open it there</a></p>
+</section>
+{% endblock %}

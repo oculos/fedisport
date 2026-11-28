@@ -2844,8 +2844,11 @@ class _FarServer:
             "inbox": self.uri + "/inbox",
             "endpoints": {"sharedInbox": "https://far.example/inbox"},
             "url": "https://far.example/@rita",
+            "outbox": self.uri + "/outbox",
             "publicKey": {"id": self.key_id, "owner": self.uri, "publicKeyPem": pair.public_pem},
         }
+        self.outbox_items = []
+        self.detail_seen_signed = []
         self.masto = {
             **self.doc,
             "id": "https://masto.example/users/max",
@@ -2887,7 +2890,46 @@ class _FarServer:
                 }, url
             if url == doc["id"]:
                 return doc, url
+        if url == self.uri + "/outbox":
+            return {"type": "OrderedCollection", "first": self.uri + "/outbox?page=true"}, url
+        if url == self.uri + "/outbox?page=true":
+            return {"type": "OrderedCollectionPage", "orderedItems": self.outbox_items}, url
+        if url.startswith(self.uri + "/workouts/") and url.endswith("/detail"):
+            self.detail_seen_signed.append(signer is not None)
+            return {
+                "type": "fedisport:WorkoutDetail",
+                "route": {
+                    "type": "LineString",
+                    "coordinates": [[10.70, 59.92], [10.71, 59.925], [10.72, 59.93]],
+                },
+            }, url
         raise FetchError("not found")
+
+    def note(self, n, title, visibility="followers", start="2030-01-02T07:00:00Z"):
+        public = "https://www.w3.org/ns/activitystreams#Public"
+        to = (
+            [public, self.uri + "/followers"]
+            if visibility == "public"
+            else [self.uri + "/followers"]
+        )
+        oid = f"{self.uri}/workouts/{n}"
+        return {
+            "id": oid, "type": "Note", "attributedTo": self.uri, "to": to, "cc": [],
+            "content": f"<p>{title}</p>", "url": f"https://far.example/@rita/workouts/{n}",
+            "workout": {"sport": "run", "name": title, "distance": 10000.0, "movingTime": 3000,
+                        "elapsedTime": 3100, "elevationGain": 80, "startTime": start,
+                        "detail": oid + "/detail"},
+        }  # fmt: skip
+
+    def get(self, web, path, key=None, key_id=None):
+        from fedisport.config import get_settings
+        from fedisport.federation import lookup
+        from fedisport.federation.signing import signer_for
+
+        h = signer_for(key or self.key, key_id or self.key_id)(
+            "GET", f"{get_settings().public_url}{path}", lookup.our_host()
+        )
+        return web.get(path, headers={**h, "Accept": "application/activity+json"})
 
     def post(self, web, path, activity, key=None, key_id=None, body=None):
         import json
@@ -3107,3 +3149,249 @@ def test_deliveries_are_signed_as_the_sender(web, monkeypatch):
     signing.check("POST", "/inbox", seen["headers"], seen["body"],
                   pem["publicKey"]["publicKeyPem"], "far.example")  # fmt: skip
     assert lookup  # imported for parity with the other tests
+
+
+async def _activities_for(user_id: int):
+    """One activity of each kind for fed_open: shared or not, recent or old, imported."""
+    from datetime import UTC, datetime, timedelta
+
+    from geoalchemy2.elements import WKTElement
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from fedisport.config import get_settings
+    from fedisport.db.models import Activity
+
+    engine = create_async_engine(get_settings().database_url)
+    now = datetime.now(UTC)
+    line = "LINESTRING M (10.70 59.92 0, 10.71 59.925 300, 10.72 59.93 600)"
+    out = {}
+    async with async_sessionmaker(engine, expire_on_commit=False)() as s:
+        for key, vis, age, extra in (
+            ("pub", "public", 1, {}),
+            ("fol", "followers", 1, {}),
+            ("priv", "private", 1, {}),
+            ("old", "public", 30, {}),
+            ("imp", "public", 1, {"imported_from": "strava"}),
+        ):
+            a = Activity(
+                user_id=user_id, source="manual", sport="run", title=f"Fedrun {key}",
+                start_time=now - timedelta(days=age), elapsed_s=3000, moving_s=2900,
+                distance_m=10000, elevation_gain_m=50, visibility=vis, extra=extra,
+                route=WKTElement(line, srid=4326), route_public=WKTElement(line, srid=4326),
+            )  # fmt: skip
+            s.add(a)
+            await s.flush()
+            out[key] = a.id
+        await s.commit()
+    await engine.dispose()
+    return out
+
+
+def test_activities_go_to_the_servers_of_followers(web, monkeypatch):
+    import anyio
+
+    from fedisport import db as dbmod
+    from fedisport import jobs
+    from fedisport.config import get_settings
+    from fedisport.db.models import Activity
+    from fedisport.federation import fetch, notes
+
+    ids = anyio.run(_seed_fed)
+    far = _FarServer()
+    monkeypatch.setattr(fetch, "get_json", far.get_json)
+    sent = []
+
+    async def capture(inbox, activity, sender_id):
+        sent.append((inbox, activity))
+
+    monkeypatch.setattr(jobs, "enqueue_delivery", capture)
+    base = get_settings().public_url
+    follow = {"id": "https://far.example/f/act", "type": "Follow", "actor": far.uri,
+              "object": f"{base}/users/fed_open"}  # fmt: skip
+    assert far.post(web, "/inbox", follow).status_code == 202  # rita follows fed_open
+    sent.clear()
+    acts = anyio.run(_activities_for, ids["fed_open"])
+
+    async def sync(key, change=None):
+        async with dbmod.get_sessionmaker()() as s:
+            if change:
+                a = await s.get(Activity, acts[key])
+                for k, v in change.items():
+                    setattr(a, k, v)
+            r = await notes.sync(s, acts[key])
+            await s.commit()
+            return r
+
+    assert anyio.run(sync, "pub") == "Create"
+    inbox, create = sent.pop()
+    note = create["object"]
+    assert inbox == "https://far.example/inbox" and create["type"] == "Create"
+    assert "https://www.w3.org/ns/activitystreams#Public" in note["to"]
+    assert note["workout"]["name"] == "Fedrun pub" and note["workout"]["distance"] == 10000
+    assert "/map/" in note["attachment"][0]["url"] and "heart" not in str(note).lower()
+    assert anyio.run(sync, "fol") == "Create"
+    assert sent.pop()[1]["object"]["to"] == [f"{base}/users/fed_open/followers"]
+    for key in ("priv", "old", "imp"):  # private, too old to announce, imported
+        assert anyio.run(sync, key) is None
+    assert sent == []
+    assert anyio.run(sync, "pub", {"title": "Fedrun renamed"}) == "Update"
+    assert sent.pop()[1]["object"]["workout"]["name"] == "Fedrun renamed"
+    assert anyio.run(sync, "fol", {"visibility": "private"}) == "Delete"
+    assert sent.pop()[1]["object"]["id"] == f"{base}/activities/{acts['fol']}"
+    anyio.run(sync, "fol", {"visibility": "followers", "federated_visibility": None})
+    sent.clear()
+
+    # a newly accepted follower's server gets the last two weeks, followers-only included
+    async def welcome():
+        from sqlalchemy import select as _select
+
+        from fedisport.db.models import Actor
+
+        async with dbmod.get_sessionmaker()() as s:
+            rita = await s.scalar(_select(Actor).where(Actor.uri == far.uri))
+            return await notes.welcome(s, ids["fed_open"], rita.id)
+
+    assert anyio.run(welcome) >= 2
+    welcomed = {a["object"]["workout"]["name"] for _, a in sent}
+    assert {
+        "Fedrun renamed",
+        "Fedrun fol",
+        "Fedrun imp",
+    } <= welcomed and "Fedrun priv" not in welcomed
+    assert "Fedrun old" not in welcomed  # 30 days ago: outside the window
+    sent.clear()
+
+    # fetching: the Note follows the page's rules; detail needs a signature, from a follower
+    AP = {"Accept": "application/activity+json"}
+    assert web.get(f"/activities/{acts['pub']}", headers=AP).json()["type"] == "Note"
+    assert web.get(f"/activities/{acts['fol']}", headers=AP).status_code == 404
+    assert far.get(web, f"/activities/{acts['fol']}").json()["id"].endswith(str(acts["fol"]))
+    assert web.get(f"/activities/{acts['fol']}/detail", headers=AP).status_code == 401
+    detail = far.get(web, f"/activities/{acts['fol']}/detail").json()
+    assert detail["route"]["coordinates"][0] == [10.7, 59.92]
+    stranger = far.masto["publicKey"]["id"]
+    kek, _, other = _FarServer._keys
+    from fedisport.crypto import load_private_key
+
+    max_key = load_private_key(kek, other.encrypted_private)
+    assert far.get(web, f"/activities/{acts['fol']}/detail", key=max_key,
+                   key_id=stranger).status_code == 404  # fmt: skip
+    assert (
+        far.get(
+            web,
+            f"/activities/{acts['priv']}",
+        ).status_code
+        == 404
+    )
+    assert web.get(f"/activities/{acts['pub']}/map/{'0' * 32}.png").status_code == 404
+    assert web.get(f"/activities/{acts['priv']}/map/{'0' * 32}.png").status_code == 404
+
+    # the outbox: public activities only
+    first = web.get("/users/fed_open/outbox", headers=AP).json()["first"]
+    items = web.get(first.replace(base, ""), headers=AP).json()["orderedItems"]
+    titles = [i["object"]["workout"]["name"] for i in items]
+    assert "Fedrun renamed" in titles and "Fedrun fol" not in titles and "Fedrun priv" not in titles
+
+
+def test_workouts_from_people_elsewhere_show_to_who_may_see_them(web, monkeypatch):
+    import anyio
+
+    from fedisport import jobs
+    from fedisport.federation import fetch
+
+    ids = anyio.run(_seed_fed)
+    far = _FarServer()
+    monkeypatch.setattr(fetch, "get_json", far.get_json)
+    sent, backfills = [], []
+
+    async def capture(inbox, activity, sender_id):
+        sent.append(activity)
+
+    async def bf(actor_id, user_id):
+        backfills.append(user_id)
+
+    monkeypatch.setattr(jobs, "enqueue_delivery", capture)
+    monkeypatch.setattr(jobs, "enqueue_backfill", bf)
+
+    # fed_appr follows rita (search, Follow, their Accept)
+    login_as(web, ids["fed_appr"])
+    page = web.get("/search?q=@rita@far.example").text
+    assert 'href="/@rita@far.example"' in page  # opens here, not on far.example
+    token = page.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+    action = page.split('class="remote-follow"', 1)[0].rsplit('action="', 1)[1].split('"', 1)[0]
+    state = page.split('class="remote-follow"', 1)[0]
+    if "Following" in state or "Requested" in state:  # left over from an earlier test
+        web.post(action, data={"csrf": token})
+        page = web.get("/search?q=@rita@far.example").text
+        token = page.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+        action = page.split('class="remote-follow"', 1)[0].rsplit('action="', 1)[1].split('"', 1)[0]
+    web.post(action, data={"csrf": token})
+    follow = [a for a in sent if a["type"] == "Follow"][-1]
+    accept = {"id": "https://far.example/a/9", "type": "Accept", "actor": far.uri,
+              "object": {"id": follow["id"], "type": "Follow"}}  # fmt: skip
+    assert far.post(web, "/inbox", accept).status_code == 202
+    assert backfills == [ids["fed_appr"]]  # catching up on their workouts was queued
+
+    # a followers-only workout: stored with its route, for fed_appr only
+    n = far.note(901, "Rita's tempo run")
+    assert far.post(web, "/inbox", {"id": "https://far.example/c/901", "type": "Create",
+                                    "actor": far.uri, "object": n}).status_code == 202  # fmt: skip
+    assert far.detail_seen_signed[-1] is True  # the detail was fetched with a signature
+    feed = web.get("/following").text
+    assert "Rita&#39;s tempo run" in feed and "far.example" in feed
+    import re
+
+    rid = re.search(r'href="/remote/(\d+)"', feed).group(1)
+    page = web.get(f"/remote/{rid}").text
+    assert "Rita&#39;s tempo run" in page and '<svg class="remote-route' in page
+    login_as(web, ids["fed_open"])  # doesn't follow rita
+    assert web.get(f"/remote/{rid}").status_code == 404
+    assert "Rita&#39;s tempo run" not in web.get("/following").text
+
+    # edits and deletions from their server
+    login_as(web, ids["fed_appr"])
+    n2 = {**n, "workout": {**n["workout"], "name": "Rita's easy run"}}
+    far.post(
+        web,
+        "/inbox",
+        {"id": "https://far.example/u/901", "type": "Update", "actor": far.uri, "object": n2},
+    )
+    assert "Rita&#39;s easy run" in web.get(f"/remote/{rid}").text
+    far.post(web, "/inbox", {"id": "https://far.example/d/901", "type": "Delete", "actor": far.uri,
+                             "object": {"id": n["id"], "type": "Tombstone"}})  # fmt: skip
+    assert web.get(f"/remote/{rid}").status_code == 404
+
+    # nobody here follows max: his server's posts aren't kept
+    max_note = {**far.note(5, "Max run"), "id": "https://masto.example/users/max/s/5",
+                "attributedTo": far.masto["id"]}  # fmt: skip
+    kek, _, other = _FarServer._keys
+    from fedisport.crypto import load_private_key
+
+    r = far.post(web, "/inbox", {"id": "https://masto.example/c/5", "type": "Create",
+                                 "actor": far.masto["id"], "object": max_note},
+                 key=load_private_key(kek, other.encrypted_private),
+                 key_id=far.masto["publicKey"]["id"])  # fmt: skip
+    assert r.status_code == 202
+
+    # their profile here: public workouts from the outbox, for anyone signed in
+    far.outbox_items = [{"type": "Create", "actor": far.uri,
+                         "object": far.note(902, "Rita's public long run", "public")}]  # fmt: skip
+    login_as(web, ids["fed_open"])
+
+    async def stale():
+        from sqlalchemy import update
+
+        from fedisport import db as dbmod
+        from fedisport.db.models import Actor
+
+        async with dbmod.get_sessionmaker()() as s:
+            await s.execute(
+                update(Actor).where(Actor.uri == far.uri).values(outbox_fetched_at=None)
+            )
+            await s.commit()
+
+    anyio.run(stale)
+    prof = web.get("/@rita@far.example").text
+    assert "Rita Far" in prof and "@rita@far.example" in prof
+    assert "Rita&#39;s public long run" in prof and ">Follow<" in prof
+    assert "Max run" not in web.get("/search?q=max").text

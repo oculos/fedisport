@@ -20,7 +20,7 @@ from sqlalchemy import select, update
 
 from fedisport.config import get_settings
 from fedisport.db import get_sessionmaker, libpq_url
-from fedisport.db.models import Import, SourceFile
+from fedisport.db.models import Activity, Import, SourceFile
 from fedisport.domain.ingest import process_source_file
 from fedisport.domain.privacy import recompute_public_routes
 
@@ -51,6 +51,10 @@ async def _process(source_file_id: int) -> int | None:
 @app.task(name="ingest.process_upload", queue="ingest", retry=RETRY)
 async def process_upload(source_file_id: int) -> None:
     await _process(source_file_id)
+    async with get_sessionmaker()() as db:
+        aid = await db.scalar(select(Activity.id).where(Activity.source_file_id == source_file_id))
+    if aid:
+        await enqueue_sync(aid)  # followers elsewhere hear about a new activity
     await enqueue_fill_locations()  # a place name for the new activity
     await enqueue_map_regions()  # and a basemap for its area, if new
     await enqueue_analyze()  # best efforts and other derived numbers
@@ -332,3 +336,89 @@ async def deliver(inbox: str, activity: dict, sender_id: int) -> None:
 
 async def enqueue_delivery(inbox: str, activity: dict, sender_id: int) -> None:
     await deliver.defer_async(inbox=inbox, activity=activity, sender_id=sender_id)
+
+
+@app.task(name="federation.sync_activity", queue="federation_out", retry=RETRY)
+async def sync_activity(activity_id: int) -> None:
+    from fedisport.federation import notes
+
+    async with get_sessionmaker()() as db, db.begin():
+        await notes.sync(db, activity_id)
+
+
+@app.task(name="federation.retract", queue="federation_out", retry=RETRY)
+async def retract_activity(owner_id: int, activity_id: int, visibility: str) -> None:
+    from fedisport.federation import notes
+
+    async with get_sessionmaker()() as db:
+        await notes.retract(db, owner_id, activity_id, visibility)
+
+
+@app.task(name="federation.backfill", queue="federation_out", retry=RETRY)
+async def backfill(actor_id: int, user_id: int) -> None:
+    from fedisport.db.models import Actor, User
+    from fedisport.federation import outbox, remote
+
+    async with get_sessionmaker()() as db, db.begin():
+        actor, user = await db.get(Actor, actor_id), await db.get(User, user_id)
+        if actor and user:
+            await remote.backfill(db, actor, outbox.user_signer(user))
+
+
+@app.periodic(cron="*/10 * * * *")
+@app.task(name="maintenance.federation_sweep", queue="maintenance", queueing_lock="fedsweep")
+async def federation_sweep(timestamp: int | None = None) -> None:
+    """Recent shared activities that were never sent (a hook that didn't run)."""
+    from fedisport.federation import notes
+
+    since = datetime.now(UTC) - notes.ANNOUNCE_WINDOW
+    async with get_sessionmaker()() as db:
+        ids = (
+            await db.scalars(
+                select(Activity.id)
+                .where(
+                    Activity.federated_visibility.is_(None),
+                    Activity.visibility.in_(("public", "followers")),
+                    Activity.start_time >= since,
+                )
+                .limit(50)
+            )
+        ).all()
+    for aid in ids:
+        async with get_sessionmaker()() as db, db.begin():
+            await notes.sync(db, aid)
+
+
+async def _defer(task, **kwargs) -> None:
+    """Queue from the web; a queue that isn't open (tests, scripts) only logs, and the
+    sweep picks up anything a new activity missed."""
+    try:
+        await task.defer_async(**kwargs)
+    except Exception as e:  # noqa: BLE001
+        log.warning("couldn't queue %s %s: %s", task.name, kwargs, e)
+
+
+async def enqueue_sync(activity_id: int) -> None:
+    await _defer(sync_activity, activity_id=activity_id)
+
+
+async def enqueue_retract(owner_id: int, activity_id: int, visibility: str) -> None:
+    await _defer(
+        retract_activity, owner_id=owner_id, activity_id=activity_id, visibility=visibility
+    )
+
+
+async def enqueue_backfill(actor_id: int, user_id: int) -> None:
+    await _defer(backfill, actor_id=actor_id, user_id=user_id)
+
+
+@app.task(name="federation.welcome", queue="federation_out", retry=RETRY)
+async def welcome_follower(owner_id: int, follower_actor_id: int) -> None:
+    from fedisport.federation import notes
+
+    async with get_sessionmaker()() as db:
+        await notes.welcome(db, owner_id, follower_actor_id)
+
+
+async def enqueue_welcome(owner_id: int, follower_actor_id: int) -> None:
+    await _defer(welcome_follower, owner_id=owner_id, follower_actor_id=follower_actor_id)

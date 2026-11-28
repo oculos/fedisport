@@ -215,6 +215,9 @@ class Activity(Base):
         Computed("ST_Force2D(ST_EndPoint(route))", persisted=True),
     )
     streams: Mapped[dict | None] = mapped_column(JSONB)  # downsampled, for charts
+    # what followers' servers currently hold (federation/notes.py); NULL: nothing sent
+    federated_visibility: Mapped[str | None] = mapped_column(Text)
+    federated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     splits: Mapped[list | None] = mapped_column(JSONB)
     # the device's laps (domain/laps.py); NULL = not read from the original yet
     laps: Mapped[list | None] = mapped_column(JSONB)
@@ -396,6 +399,7 @@ class Actor(Base):
     is_fedisport: Mapped[bool] = mapped_column(default=False)
     data: Mapped[dict | None] = mapped_column(JSONB)  # the fetched actor document
     fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    outbox_fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -532,3 +536,38 @@ class Export(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class RemoteActivity(Base):
+    """A workout from someone on another Fedisport server, as their server sent it:
+    the headline numbers and the privacy-trimmed route (no streams, no heart rate).
+    Shown only to people here who may see it (federation/remote.py)."""
+
+    __tablename__ = "remote_activities"
+    __table_args__ = (
+        CheckConstraint("visibility IN ('public', 'followers')", name="remote_visibility"),
+        Index("remote_activities_actor_start", "actor_id", "start_time"),
+        Index("remote_activities_start", "start_time"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    actor_id: Mapped[int] = mapped_column(ForeignKey("actors.id", ondelete="CASCADE"))
+    ap_id: Mapped[str] = mapped_column(Text, unique=True)
+    url: Mapped[str | None] = mapped_column(Text)
+    visibility: Mapped[str] = mapped_column(Text)
+    sport: Mapped[str] = mapped_column(Text)
+    title: Mapped[str] = mapped_column(Text)
+    caption: Mapped[str | None] = mapped_column(Text)
+    start_time: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    utc_offset_min: Mapped[int | None] = mapped_column(SmallInteger)
+    distance_m: Mapped[float | None] = mapped_column(Float)
+    moving_s: Mapped[float | None] = mapped_column(Float)
+    elapsed_s: Mapped[float | None] = mapped_column(Float)
+    elevation_gain_m: Mapped[float | None] = mapped_column(Float)
+    detail_url: Mapped[str | None] = mapped_column(Text)
+    route = mapped_column(Geometry("LINESTRING", srid=4326, spatial_index=False), nullable=True)
+    data: Mapped[dict | None] = mapped_column(JSONB)
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

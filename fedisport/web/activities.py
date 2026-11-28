@@ -108,6 +108,9 @@ async def create_activity(
     try:
         activity = await create_manual_activity(db, user, form)
         await db.commit()
+        from fedisport import jobs
+
+        await jobs.enqueue_sync(activity.id)
     except (ManualEntryError, GearError) as exc:
         await db.rollback()
         values = {**form.__dict__, "day": day.isoformat(), "start": start.strftime("%H:%M")}
@@ -166,6 +169,9 @@ async def save_activity(
         ctx = {"a": a, "error": str(exc), "photos": await photos_for(db, a.id), "flash": []}
         return render(request, "activity_edit.html", ctx, user, 400)
     await db.commit()
+    from fedisport import jobs
+
+    await jobs.enqueue_sync(a.id)  # followers elsewhere get the edit (or the retraction)
     return RedirectResponse(f"/activities/{activity_id}", status_code=303)
 
 
@@ -179,8 +185,13 @@ async def remove_activity(
 ):
     oidc.check_csrf(request, csrf)
     a = await _owned(db, activity_id, uid)
+    sent = a.federated_visibility
     await delete_activity(db, a)
     await db.commit()
+    if sent:
+        from fedisport import jobs
+
+        await jobs.enqueue_retract(uid, activity_id, sent)
     return RedirectResponse("/you", status_code=303)
 
 

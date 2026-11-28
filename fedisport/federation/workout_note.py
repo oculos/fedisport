@@ -51,6 +51,9 @@ class WorkoutPublic:
     caption: str | None = None
     map_png_url: str | None = None
     map_alt: str | None = None
+    title: str | None = None
+    start_time: datetime | None = None
+    utc_offset_min: int | None = None
 
 
 def build_note(w: WorkoutPublic, visibility: str) -> dict:
@@ -63,7 +66,10 @@ def build_note(w: WorkoutPublic, visibility: str) -> dict:
 
     headline = fmt.headline(w.sport, w.distance_m, w.moving_s)
     caption = nh3.clean(w.caption, tags=set()) if w.caption else ""
-    content = f"<p><strong>{escape(headline)}</strong></p>"
+    if w.title:
+        content = f"<p><strong>{escape(w.title)}</strong><br>{escape(headline)}</p>"
+    else:
+        content = f"<p><strong>{escape(headline)}</strong></p>"
     if caption:
         content += f"<p>{escape(caption)}</p>"
     content += f'<p><a href="{escape(w.page_url)}">{escape(w.page_url)}</a></p>'
@@ -90,6 +96,14 @@ def build_note(w: WorkoutPublic, visibility: str) -> dict:
             "detail": w.detail_id,
         },
     }
+    if w.title:
+        note["workout"]["name"] = w.title
+    if w.start_time:
+        note["workout"]["startTime"] = w.start_time.isoformat().replace("+00:00", "Z")
+    if w.utc_offset_min is not None:
+        note["workout"]["utcOffset"] = w.utc_offset_min
+    if caption:
+        note["workout"]["caption"] = caption
     if w.map_png_url:
         note["attachment"].append(
             {

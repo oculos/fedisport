@@ -32,6 +32,7 @@ from fedisport.web import maps as map_routes
 from fedisport.web import photos as photo_routes
 from fedisport.web import picture as picture_routes
 from fedisport.web import profile, routeviz
+from fedisport.web import remote as remote_routes
 from fedisport.web import search as search_routes
 from fedisport.web import settings as settings_routes
 from fedisport.web import social as social_routes
@@ -90,6 +91,7 @@ def create_app(with_queue: bool = True) -> FastAPI:
     app.include_router(admin_routes.router)
     app.include_router(account_routes.router)
     app.include_router(search_routes.router)
+    app.include_router(remote_routes.router)
     app.include_router(federation_routes.router)
 
     @app.middleware("http")
@@ -389,6 +391,10 @@ def create_app(with_queue: bool = True) -> FastAPI:
 
     @app.get("/activities/{activity_id}", response_class=HTMLResponse)
     async def activity_page(request: Request, db: DB, activity_id: int):
+        from fedisport.web import federation as fed
+
+        if fed.wants_activitypub(request):  # another server fetching the Note
+            return await fed.activity_object(request, db, activity_id)
         viewer = await oidc.current_user(request, db)
         row = await _activity_row(db, activity_id)
         if row is None:

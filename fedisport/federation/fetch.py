@@ -153,6 +153,26 @@ async def get_json(
     raise FetchError("Too many redirects")
 
 
+IMAGE_TYPES = ("image/png", "image/jpeg", "image/webp", "image/gif", "image/avif")
+
+
+async def get_image(url: str) -> tuple[bytes, str]:
+    """GET a raster image: (bytes, content type)."""
+    for _ in range(MAX_REDIRECTS + 1):
+        host, url = check_url(url)
+        status, rh, data = await _once("GET", url, {"Accept": ", ".join(IMAGE_TYPES)}, None)
+        if status in (301, 302, 303, 307, 308) and rh.get("location"):
+            url = urljoin(url, rh["location"])
+            continue
+        if status != 200:
+            raise FetchError(f"{host} answered {status}")
+        ctype = rh.get("content-type", "").split(";")[0].strip().lower()
+        if ctype not in IMAGE_TYPES:
+            raise FetchError(f"{host} didn't send an image")
+        return data, ctype
+    raise FetchError("Too many redirects")
+
+
 async def post_activity(inbox: str, activity: dict, signer: Signer) -> int:
     """Deliver an activity to an inbox, signed. Returns the status; raises FetchError on
     anything but 2xx (the job queue retries those)."""

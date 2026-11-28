@@ -52,6 +52,10 @@ async def avatar(request: Request, db: DB, username: str):
 async def profile(request: Request, db: DB, username: str):
     from fedisport.web import federation as fed
 
+    if "@" in username:  # /@name@server: someone elsewhere
+        from fedisport.web.remote import remote_profile
+
+        return await remote_profile(request, db, username)
     if fed.wants_activitypub(request):  # another server resolving a profile link
         return await fed.person(request, db, username)
     viewer = await oidc.current_user(request, db)

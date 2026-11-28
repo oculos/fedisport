@@ -13,8 +13,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import aliased
 
 from fedisport.config import get_settings
-from fedisport.db.models import Actor, Follow
-from fedisport.federation import inbox, instance, publish
+from fedisport.db.models import Activity, Actor, Follow, User
+from fedisport.federation import inbox, instance, notes, publish
 from fedisport.federation.signing import SignatureError
 from fedisport.web.common import DB
 
@@ -119,10 +119,12 @@ async def _count(db, user, kind: str) -> int:
 
 
 @router.get("/users/{username}/{collection}")
-async def person_collection(db: DB, username: str, collection: str):
+async def person_collection(request: Request, db: DB, username: str, collection: str):
     user = await publish.by_username(db, username)
     if user is None or collection not in ("outbox", "followers", "following"):
         raise HTTPException(404)
+    if collection == "outbox":
+        return ap(await notes.outbox(db, user, page="page" in request.query_params))
     uri = f"{publish.social.actor_uri(user.username)}/{collection}"
     total = 0 if collection == "outbox" else await _count(db, user, collection)
     return ap(publish.collection(uri, total))
@@ -175,3 +177,75 @@ async def person_inbox(request: Request, db: DB, username: str):
 @router.post("/actor/inbox")
 async def instance_inbox(request: Request, db: DB):
     return await _inbox(request, db)
+
+
+# --- activities, for other servers ----------------------------------------------------------
+
+
+async def signer_of(request: Request, db) -> Actor | None:
+    """Who signed this GET, if anyone (and if the signature holds)."""
+    if "signature" not in request.headers:
+        return None
+    headers = {k.lower(): v for k, v in request.headers.items()}
+    path = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+    try:
+        return await inbox.verify(db, "GET", path, headers, b"")
+    except SignatureError as e:
+        log.info("signed GET %s refused: %s", path, e)
+        return None
+
+
+async def _shared(db, activity_id: int) -> tuple[Activity, User]:
+    row = (
+        await db.execute(
+            select(Activity, User)
+            .join(User, User.id == Activity.user_id)
+            .where(Activity.id == activity_id)
+        )
+    ).one_or_none()
+    if row is None:
+        raise HTTPException(404)
+    return row
+
+
+async def activity_object(request: Request, db, activity_id: int):
+    a, owner = await _shared(db, activity_id)
+    signer = await signer_of(request, db)
+    if not await notes.may_fetch(db, a, owner, signer):
+        raise HTTPException(404)
+    cache = "public, max-age=300" if a.visibility == "public" else "private, no-store"
+    return ap(notes.note(a, owner), cache)
+
+
+@router.get("/activities/{activity_id:int}/detail")
+async def activity_detail(request: Request, db: DB, activity_id: int):
+    """The privacy-trimmed route, for Fedisport servers: always a signed request."""
+    a, owner = await _shared(db, activity_id)
+    signer = await signer_of(request, db)
+    if signer is None:
+        return Response(status_code=401)
+    if not await notes.may_fetch(db, a, owner, signer):
+        raise HTTPException(404)
+    return ap(await notes.detail(db, a), "private, no-store")
+
+
+@router.get("/activities/{activity_id:int}/map/{token}.png")
+async def activity_map(db: DB, activity_id: int, token: str):
+    """The map picture attached to the Note. Other servers fetch it without signing, so
+    the link itself is the key, and it changes with the visibility."""
+    import hmac
+
+    from fedisport.cpu import TooSlow, run_cpu
+    from fedisport.domain.card import render as render_card
+    from fedisport.web.picture import card_spec
+
+    a, owner = await _shared(db, activity_id)
+    if notes.shared_visibility(a, owner) is None or not hmac.compare_digest(
+        token, notes.map_token(a)
+    ):
+        raise HTTPException(404)
+    try:
+        png = await run_cpu(render_card, await card_spec(db, a, owner), timeout=30)
+    except TooSlow:
+        raise HTTPException(503, "Busy, try again") from None
+    return Response(png, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})

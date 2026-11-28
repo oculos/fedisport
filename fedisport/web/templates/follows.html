@@ -13,7 +13,7 @@
   <ul class="people card">
     {% for person, f in rows %}
     <li class="person">
-      <a href="{{ person.href }}" class="person-id"{% if person.remote %} rel="noopener nofollow" target="_blank"{% endif %}>
+      <a href="{{ person.href }}" class="person-id"{% if person.href.startswith("http") %} rel="noopener nofollow" target="_blank"{% endif %}>
         {{ avatar(person.user, "sm", name=person.name) }}
         <span><strong>{{ person.name }}</strong><small>{{ person.handle }}</small></span>
       </a>

@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from fedisport.db.models import Actor
 from fedisport.domain import social
-from fedisport.federation import fetch, instance, lookup, signing
+from fedisport.federation import fetch, instance, lookup, remote, signing
 from fedisport.federation.fetch import FetchError
 from fedisport.federation.signing import SignatureError
 
@@ -94,14 +94,22 @@ async def receive(db: AsyncSession, sender: Actor, activity: dict) -> None:
         follow = obj if isinstance(obj, dict) else {"id": obj}
         if follow.get("type") not in (None, "Follow"):
             return
-        await social.receive_answer(db, sender, kind, follow)
+        follower_id = await social.receive_answer(db, sender, kind, follow)
+        if follower_id and sender.is_fedisport:  # just accepted: catch up on their workouts
+            from fedisport import jobs
+
+            await jobs.enqueue_backfill(sender.id, follower_id)
     elif kind == "Undo":
         if isinstance(obj, dict) and obj.get("type") == "Follow":
             await social.receive_undo_follow(db, sender, obj)
         elif isinstance(obj, str):
             await social.receive_undo_follow(db, sender, {"id": obj})
+    elif kind in ("Create", "Update") and isinstance(obj, dict) and obj.get("type") == "Note":
+        await remote.receive_note(db, sender, obj)
     elif kind == "Delete" and is_self_delete(activity):
         await db.execute(delete(Actor).where(Actor.id == sender.id))
+    elif kind == "Delete":
+        await remote.remove(db, sender, _first(obj))
     elif kind == "Update" and isinstance(obj, dict) and obj.get("id") == sender.uri:
         if obj.get("type") in lookup.ACTOR_TYPES:
             await lookup.remember(db, obj, sender.uri)

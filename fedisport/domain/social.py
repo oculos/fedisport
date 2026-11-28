@@ -58,11 +58,12 @@ def person_of(actor: Actor, user: User | None) -> Person:
         )
     from fedisport.federation.lookup import profile_url
 
+    href = f"/@{actor.username}@{actor.domain}" if actor.is_fedisport else profile_url(actor)
     return Person(
         actor.id,
         actor.display_name or actor.username,
         f"@{actor.username}@{actor.domain}",
-        profile_url(actor),
+        href,
         None,
         True,
     )
@@ -287,6 +288,9 @@ async def accept(db: AsyncSession, owner: User, follower_actor_id: int) -> bool:
 
         me = actor_uri(owner.username)
         await outbox.send(owner, follower, outbox.answer("Accept", me, follower.uri, f.ap_id))
+        from fedisport import jobs
+
+        await jobs.enqueue_welcome(owner.id, follower.id)
         return True
     from fedisport.domain.interactions import notify
 
@@ -320,6 +324,9 @@ async def accept_all_pending(db: AsyncSession, owner: User) -> int:
         else:
             me = actor_uri(owner.username)
             await outbox.send(owner, follower, outbox.answer("Accept", me, follower.uri, ap_id))
+            from fedisport import jobs
+
+            await jobs.enqueue_welcome(owner.id, follower.id)
     return len(waiting)
 
 
@@ -466,6 +473,9 @@ async def receive_follow(db: AsyncSession, sender: Actor, target: str | None, ap
         await db.flush()
         if accepted:
             await notify(db, owner.id, "follow", sender)
+            from fedisport import jobs
+
+            await jobs.enqueue_welcome(owner.id, sender.id)
     elif ap_id and f.ap_id != ap_id:
         f.ap_id = ap_id  # a repeated Follow: answer the new one
         await db.flush()
@@ -491,21 +501,26 @@ async def _our_follow_of(db: AsyncSession, sender: Actor, follow: dict) -> Follo
     )
 
 
-async def receive_answer(db: AsyncSession, sender: Actor, kind: str, follow: dict) -> None:
+async def receive_answer(db: AsyncSession, sender: Actor, kind: str, follow: dict) -> int | None:
+    """Their answer to our follow. Returns the local follower's user id when it was just
+    accepted."""
     from fedisport.domain.interactions import notify
 
     f = await _our_follow_of(db, sender, follow)
     if f is None:
-        return
+        return None
     follower = await db.get(Actor, f.follower_id)
     if follower is None or follower.user_id is None:
-        return
+        return None
+    accepted = None
     if kind == "Reject":
         await db.delete(f)
     elif f.state == "pending":
         f.state, f.accepted_at = "accepted", datetime.now(UTC)
         await notify(db, follower.user_id, "follow_accepted", sender)
+        accepted = follower.user_id
     await db.flush()
+    return accepted
 
 
 async def receive_undo_follow(db: AsyncSession, sender: Actor, follow: dict) -> None:

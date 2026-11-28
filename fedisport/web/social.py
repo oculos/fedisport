@@ -160,6 +160,9 @@ async def following_response(request: Request, db, me: User):
     page = await feed_page(
         db, social.following_condition(me), me.timezone, before=before, authors=True
     )
+    from fedisport.web.remote import merge_following
+
+    page = await merge_following(db, me, page, before)  # and people elsewhere
     ctx = {"page": page, "more_base": "/following", "prev_month": request.query_params.get("m")}
     if before and request.headers.get("hx-request") == "true":
         return render(request, "_feed_page.html", ctx, me)

@@ -819,3 +819,13 @@ img.avatar { object-fit: cover; padding: 0; background: var(--accent-soft); }
 .remote-summary { color: var(--ink-2); margin: -.25rem 0 .5rem; overflow-wrap: anywhere; }
 .narrow .section-title { margin-top: 1.25rem; }
 .remote-follow { display: flex; align-items: center; gap: .75rem; margin: -.25rem 0 .75rem; }
+
+/* people and workouts elsewhere */
+.remote-head { display: flex; gap: 1.25rem; align-items: flex-start; margin: 1.5rem 0 1rem; }
+.remote-head .page-title { margin: 0; }
+.remote-head .muted { margin: .1rem 0 .5rem; }
+.remote-head-text { min-width: 0; overflow-wrap: anywhere; }
+.remote-head .remote-follow { margin: .5rem 0 0; flex-wrap: wrap; }
+.remote-byline { margin: 1rem 0 .5rem; }
+.remote-stats { margin: .75rem 0 1rem; }
+.remote-route { width: 100%; height: auto; display: block; padding: .5rem; }

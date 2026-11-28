@@ -56,13 +56,16 @@ async def send(sender: User, to: Actor, activity: dict) -> None:
     await jobs.enqueue_delivery(to.shared_inbox or to.inbox, activity, sender.id)
 
 
+def user_signer(user: User):
+    key = load_private_key(
+        get_settings().key_encryption_key.get_secret_value(), user.encrypted_private_key
+    )
+    return signer_for(key, f"{social.actor_uri(user.username)}#main-key")
+
+
 async def deliver_now(db: AsyncSession, inbox: str, activity: dict, sender_id: int) -> None:
     """Run by the job: sign as the sender and POST. A sender deleted meanwhile: dropped."""
     sender = await db.get(User, sender_id)
     if sender is None:
         return
-    key = load_private_key(
-        get_settings().key_encryption_key.get_secret_value(), sender.encrypted_private_key
-    )
-    sign = signer_for(key, f"{social.actor_uri(sender.username)}#main-key")
-    await fetch.post_activity(inbox, activity, sign)
+    await fetch.post_activity(inbox, activity, user_signer(sender))
