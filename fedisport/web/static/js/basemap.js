@@ -1,7 +1,7 @@
 // The route on a street map (MapLibre GL + OpenStreetMap vector tiles from this server).
 // Progressive: the SVG sketch stays underneath and is only hidden once the map has
 // loaded, so no WebGL, no tiles or no JavaScript all still show a route.
-import { LngLatBounds, Map, NavigationControl } from "/static/vendor/maplibre/dist/maplibre-gl.mjs";
+import { LngLatBounds, Map, NavigationControl, Popup } from "/static/vendor/maplibre/dist/maplibre-gl.mjs";
 
 const box = document.querySelector("[data-basemap]");
 if (box && window.basemaps) start(box);
@@ -100,6 +100,17 @@ function start(box) {
   map.touchZoomRotate.disableRotation();
   map.addControl(new NavigationControl({ showCompass: false }), "top-right");
   map.on("load", () => box.closest(".slide-map").classList.add("basemap-on"));
+
+  // tap a spot: list the activities whose route passes through it
+  if (data.near_base) {
+    const popup = new Popup({ closeButton: false, maxWidth: "16rem" });
+    map.on("click", (e) => {
+      const link = document.createElement("a");
+      link.href = data.near_base + "?near=" + e.lngLat.lat.toFixed(5) + "," + e.lngLat.lng.toFixed(5);
+      link.textContent = "Activities through here →";
+      popup.setLngLat(e.lngLat).setDOMContent(link).addTo(map);
+    });
+  }
 
   // follow the theme switch (app.js sets data-theme) and the OS setting under "auto"
   let current = themeFlavor();

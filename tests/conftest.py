@@ -1,6 +1,11 @@
+import os
 from datetime import UTC, datetime, timedelta
 
 import pytest
+
+# Tests talk plain http to a TestClient. A deployed instance's .env (https public URL,
+# hence secure cookies and https-only origin checks) must not leak into them.
+os.environ["FEDISPORT_PUBLIC_URL"] = "http://localhost:8000"
 
 from fedisport.devdata import sample_run
 from fedisport.ingest.model import Sample

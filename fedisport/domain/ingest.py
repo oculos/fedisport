@@ -16,6 +16,8 @@ from fedisport import storage
 from fedisport.config import get_settings
 from fedisport.cpu import TooSlow, run_cpu
 from fedisport.db.models import Activity, Gear, SourceFile, User
+from fedisport.domain.analysis.runner import invalidate as invalidate_analysis
+from fedisport.domain.laps import to_rows as lap_rows
 from fedisport.domain.localtime import default_title, local_start
 from fedisport.domain.photos import attach_pending_photos
 from fedisport.domain.privacy import linestring, public_route, user_zones
@@ -161,6 +163,7 @@ async def process_source_file(db: AsyncSession, source_file_id: int) -> Activity
             {"i": x.index, "m": round(x.distance_m, 1), "s": round(x.elapsed_s, 1)}
             for x in s.splits
         ],
+        laps=lap_rows(parsed.laps, s.start_time),
     )
     if sf.import_id is not None:
         # history: only the gear the source recorded, never today's defaults
@@ -222,4 +225,44 @@ async def reprocess_activity(db: AsyncSession, activity: Activity) -> bool:
     activity.splits = [
         {"i": x.index, "m": round(x.distance_m, 1), "s": round(x.elapsed_s, 1)} for x in s.splits
     ]
+    activity.laps = lap_rows(parsed.laps, s.start_time)
+    await invalidate_analysis(db, activity.id)  # new streams: best efforts etc. again
     return True
+
+
+def _read_laps(filename: str, data: bytes) -> tuple[list, object] | None:
+    """In the CPU pool: just the laps and the start they're measured from."""
+    parsed = parse(filename, data)
+    return parsed.laps, parsed.samples[0].time
+
+
+async def backfill_laps(db: AsyncSession, batch: int = 25) -> int:
+    """Read laps for activities stored before laps existed. Returns how many were
+    looked at; 0 means done. GPX has no laps, so those are settled without parsing."""
+    rows = (
+        await db.execute(
+            select(Activity, SourceFile)
+            .join(SourceFile, SourceFile.id == Activity.source_file_id)
+            .where(Activity.laps.is_(None))
+            .order_by(Activity.start_time.desc())  # recent sessions first
+            .limit(batch)
+            .with_for_update(of=Activity, skip_locked=True)
+        )
+    ).all()
+
+    async def read(sf: SourceFile) -> list:
+        if sf.filename.lower().endswith(".gpx"):
+            return []
+        try:
+            data = await asyncio.to_thread(storage.get, sf.storage_key)
+            laps, start = await run_cpu(_read_laps, sf.filename, data)
+        except (ParseError, TooSlow, MemoryError, OSError):
+            return []  # it parsed once; don't retry a file that now fails forever
+        # offsets from the first sample, the same reference the activity's start uses
+        return lap_rows(laps, start)
+
+    # the whole batch at once: the CPU pool bounds how many parse in parallel
+    results = await asyncio.gather(*(read(sf) for _, sf in rows))
+    for (activity, _), laps in zip(rows, results, strict=True):
+        activity.laps = laps
+    return len(rows)

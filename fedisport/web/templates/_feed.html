@@ -1,4 +1,39 @@
 {# The activity list. Pages after the first are appended by htmx as you scroll. #}
+{% if chips %}
+<nav class="sport-chips" aria-label="Filter by sport">
+  {% for c in chips %}
+  <a href="{{ c.url }}" class="sport-chip{% if c.active %} active{% endif %}"{% if c.active %} aria-current="page"{% endif %}>
+    <span>{{ c.label }}</span> <span class="count">{{ "{:,}".format(c.n).replace(",", " ") }}</span>
+  </a>
+  {% endfor %}
+</nav>
+{% endif %}
+{% if bar %}
+<form class="feed-filters" method="get" action="{{ bar.base }}" role="search">
+  {% for name, value in bar.hidden %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+  <input type="search" name="q" value="{{ bar.q or '' }}" maxlength="80" placeholder="Title or place" aria-label="Search titles and places">
+  <select name="mon" aria-label="Month">
+    <option value="">Month</option>
+    {% for n, name in bar.months %}<option value="{{ n }}"{% if n == bar.mon %} selected{% endif %}>{{ name }}</option>{% endfor %}
+  </select>
+  <select name="year" aria-label="Year">
+    <option value="">Any time</option>
+    {% for y in bar.years %}<option{% if y == bar.year %} selected{% endif %}>{{ y }}</option>{% endfor %}
+  </select>
+  {% if bar.near %}
+  <select name="r" aria-label="Distance from the spot">
+    {% for r in bar.radii %}<option value="{{ r }}"{% if r == bar.near.r %} selected{% endif %}>within {{ r ~ " m" if r < 1000 else (r // 1000) ~ " km" }}</option>{% endfor %}
+  </select>
+  {% endif %}
+  <button class="btn btn-quiet btn-small" type="submit">Go</button>
+  {% if bar.latest %}<a class="feed-filters-clear" href="{{ bar.latest }}">Back to latest</a>{% endif %}
+</form>
+{% if bar.near %}<p class="feed-near"><span aria-hidden="true">◎</span> Passing through the spot you picked on a map · <a href="{{ bar.any_place }}">Anywhere</a></p>{% endif %}
+{% endif %}
+{% if page.items %}
 <ul class="feed feed-cards" aria-label="Activities">
   {% include "_feed_page.html" %}
 </ul>
+{% else %}
+<p class="muted feed-none">{{ bar.empty if bar else "Nothing here." }}</p>
+{% endif %}

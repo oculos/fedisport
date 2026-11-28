@@ -674,3 +674,60 @@ img.avatar { object-fit: cover; padding: 0; background: var(--accent-soft); }
 .avatar-upload label:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
 .btn-link { background: none; border: 0; padding: 0; color: var(--accent); font: inherit;
   font-size: .88rem; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+
+/* laps: the device's own laps; work/rest kinds only when the file tagged them */
+.activity-labels { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; margin: -.25rem 0 .9rem; }
+.workout-label { color: var(--accent); font-weight: 600; font-size: .95rem; }
+/* a best this activity holds: the warm highlight colour, used sparingly */
+.best-badge { font-size: .8rem; font-weight: 600; padding: .2rem .65rem; border-radius: 999px;
+  color: var(--warm); border: 1px solid color-mix(in srgb, var(--warm) 45%, transparent);
+  background: color-mix(in srgb, var(--warm) 8%, transparent); }
+.laps td:first-child { width: 2.25rem; }
+.laps td:nth-child(2) { width: auto; font-weight: 400; }
+.laps td.kind { width: 5.5rem; color: var(--ink-2); font-size: .85rem; }
+.laps td.rate { font-weight: 600; }
+.laps .easy td { color: var(--ink-3); }
+.laps .easy td.rate { font-weight: 400; }
+.laps .easy .bar rect { opacity: .3; }
+.laps .fastest td.rate { color: var(--warm); }
+.laps .fastest td:nth-child(2) { color: inherit; }
+.more-splits { margin-top: 1rem; }
+.more-splits summary { cursor: pointer; color: var(--ink-2); font-size: .9rem; margin-bottom: .5rem; }
+.example-note { margin: 0 0 1.25rem; padding: .7rem .9rem; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); color: var(--ink-2); font-size: .9rem; }
+
+/* sport filter above the feed: tag-like pills, plain links (no JavaScript needed).
+   One row that scrolls sideways on narrow screens instead of wrapping into a wall. */
+.sport-chips { display: flex; gap: .5rem; margin: 0 0 1.25rem; padding: .1rem .1rem .4rem; overflow-x: auto; scrollbar-width: none; }
+.sport-chips::-webkit-scrollbar { display: none; }
+.sport-chip { flex: none; display: inline-flex; align-items: center; gap: .45rem; padding: .35rem .45rem .35rem .85rem;
+  border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+  font-size: .875rem; font-weight: 600; text-decoration: none; transition: border-color .15s, background .15s; }
+.sport-chip .count { min-width: 1.6rem; padding: .05rem .45rem; border-radius: 999px; background: var(--paper);
+  color: var(--ink-3); font-size: .75rem; font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; }
+.sport-chip:hover { border-color: var(--accent); }
+.feed-filters { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: -.4rem 0 1.25rem; font-size: .9rem; }
+.feed-filters input[type=search] { flex: 1 1 11rem; min-width: 0; }
+.feed-filters input[type=search], .feed-filters select { font: inherit; width: auto; padding: .3rem .55rem; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--paper); color: var(--ink); }
+.feed-filters-clear { margin-left: .25rem; }
+.feed-near { margin: -.6rem 0 1.25rem; color: var(--ink-3); font-size: .88rem; }
+.basemap .maplibregl-popup-content { background: var(--surface); color: var(--ink); border-radius: var(--radius-sm); box-shadow: var(--shadow); padding: .5rem .75rem; font: inherit; font-size: .9rem; }
+.basemap .maplibregl-popup-tip { border-top-color: var(--surface); border-bottom-color: var(--surface); }
+.feed-none { margin: 1rem 0 2rem; }
+.sport-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sport-chip.active { background: var(--accent); border-color: var(--accent); color: var(--paper); } /* paper: contrast in both themes */
+.sport-chip.active .count { background: color-mix(in srgb, var(--paper) 22%, transparent); color: inherit; }
+
+/* personal bests on the profile */
+.bests-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: .75rem; }
+.bests-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem 1.1rem .6rem; box-shadow: var(--shadow); }
+.bests-card .year-sport { margin: 0 0 .4rem; }
+.bests { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.bests th, .bests td { padding: .38rem 0; border-top: 1px solid var(--line); text-align: left; font-size: .9rem; }
+.bests tr:first-child th, .bests tr:first-child td { border-top: 0; }
+.bests th { font-weight: 500; color: var(--ink-2); width: 34%; }
+.best-value a { font-weight: 700; color: var(--ink); text-decoration: none; }
+.best-value a:hover { color: var(--accent); }
+.best-rate { color: var(--ink-2); }
+.best-when { color: var(--ink-3); text-align: right !important; font-size: .8rem !important; white-space: nowrap; }
+.bests-note { font-size: .8rem; margin: .6rem 0 0; }
+.bests-grid + .bests-note + .card-title { margin-top: 1.75rem; }

@@ -1,0 +1,9 @@
+# Fedisport ops (install: scripts/ops/install-cron.sh). Logs: ~/.fedisport-ops.log
+SHELL=/bin/bash
+PATH=/usr/local/bin:/usr/bin:/bin
+# >>> fedisport
+*/15 * * * * cd @ROOT@ && scripts/check-disk.sh >>$HOME/.fedisport-ops.log 2>&1
+30 3 * * * cd @ROOT@ && scripts/backup.sh >>$HOME/.fedisport-ops.log 2>&1
+30 5 1 * * cd @ROOT@ && scripts/restore-check.sh >>$HOME/.fedisport-ops.log 2>&1
+0 4 * * 0 docker builder prune -f --filter until=168h >>$HOME/.fedisport-ops.log 2>&1
+# <<< fedisport

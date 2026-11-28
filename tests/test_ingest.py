@@ -124,6 +124,11 @@ def test_real_fit_files_agree_with_the_watch(path):
         assert activity.indoor
     # the watch recorded its local time; Garmin always does
     assert activity.utc_offset_min is not None and activity.utc_offset_min % 15 == 0
+    # the laps add up to the session
+    assert activity.laps
+    assert sum(lap.distance_m or 0 for lap in activity.laps) == pytest.approx(
+        dev.distance_m, abs=20
+    )
 
 
 def test_device_totals_win_but_moving_time_is_capped_by_the_timer():

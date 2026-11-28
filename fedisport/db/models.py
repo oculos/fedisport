@@ -23,6 +23,7 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
+from sqlalchemy import true as sa_true
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.ext.asyncio import AsyncAttrs
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -207,7 +208,12 @@ class Activity(Base):
     )
     streams: Mapped[dict | None] = mapped_column(JSONB)  # downsampled, for charts
     splits: Mapped[list | None] = mapped_column(JSONB)
+    # the device's laps (domain/laps.py); NULL = not read from the original yet
+    laps: Mapped[list | None] = mapped_column(JSONB)
     extra: Mapped[dict] = mapped_column(JSONB, default=dict)  # sport-specific manual fields
+    # the owner's "doesn't count for records" switch (GPS drift on a track, a car ride left
+    # running): bests are picked at read time, so flipping it takes effect at once
+    counts_for_records: Mapped[bool] = mapped_column(default=True, server_default=sa_true())
 
     visibility: Mapped[str] = mapped_column(Text, default="followers")
     comment_policy: Mapped[str] = mapped_column(Text, default="followers")
@@ -282,6 +288,39 @@ class ActivityPhoto(Base):
     position: Mapped[int] = mapped_column(SmallInteger, default=0)
     taken_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # ordering only
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ActivityAnalysis(Base):
+    """Which version of which analyzer has run on an activity (domain/analysis). A missing
+    or older row means the background job still has to (re)compute it."""
+
+    __tablename__ = "activity_analysis"
+
+    activity_id: Mapped[int] = mapped_column(
+        ForeignKey("activities.id", ondelete="CASCADE"), primary_key=True
+    )
+    analyzer: Mapped[str] = mapped_column(Text, primary_key=True)
+    version: Mapped[int] = mapped_column(Integer)
+    computed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class ActivityMetric(Base):
+    """One derived number for one activity, e.g. best_5000 = 1184.2 s. Read through the
+    same visibility condition as the activities themselves."""
+
+    __tablename__ = "activity_metrics"
+    __table_args__ = (Index("activity_metrics_key", "analyzer", "key", "value"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    activity_id: Mapped[int] = mapped_column(
+        ForeignKey("activities.id", ondelete="CASCADE"), index=True
+    )
+    analyzer: Mapped[str] = mapped_column(Text)
+    key: Mapped[str] = mapped_column(Text)
+    value: Mapped[float] = mapped_column(Float)
+    detail: Mapped[dict] = mapped_column(JSONB, default=dict)
 
 
 class MapRegion(Base):

@@ -41,8 +41,32 @@
   </div>
   {% endif %}
 
+  {% if bests %}
+  <h2 class="card-title">Personal bests</h2>
+  <div class="bests-grid">
+    {% for card in bests %}
+    <section class="bests-card">
+      <h3 class="year-sport">{{ card.sport }}</h3>
+      <table class="bests">
+        <tbody>
+        {% for r in card.rows %}
+          <tr>
+            <th scope="row">{{ r.label }}</th>
+            <td class="best-value"><a href="{{ r.url }}" title="{{ r.title }}">{{ r.value }}</a></td>
+            <td class="best-rate">{{ r.rate }}</td>
+            <td class="best-when">{{ r.when }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </section>
+    {% endfor %}
+  </div>
+  <p class="muted bests-note">The fastest stretch inside any recorded outdoor activity, on elapsed time. Manual entries and treadmill or trainer sessions don't count.</p>
+  {% endif %}
+
   <h2 class="card-title">Activities</h2>
-  {% if page and page.items %}
+  {% if page and (page.items or (bar and bar.latest)) %}
   {% include "_feed.html" %}
   {% else %}
   <p class="muted">{% if is_owner %}Nothing here yet. Public activities show up on your profile; everything else stays visible only to you (and later, your followers).{% else %}No public activities yet.{% endif %}</p>

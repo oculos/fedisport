@@ -23,7 +23,8 @@ services:
 
   web:
     <<: *app
-    ports: ["127.0.0.1:8000:8000"]
+    # FEDISPORT_BIND_ADDR=<LAN IP> in .env when a reverse proxy on another host fronts this
+    ports: ["${FEDISPORT_BIND_ADDR:-127.0.0.1}:8000:8000"]
     depends_on:
       migrate: { condition: service_completed_successfully }
 
@@ -60,18 +61,25 @@ services:
     # while the issuer and the login page stay on the public URL.
     command: ["start-dev", "--import-realm",
               "--hostname=${KEYCLOAK_PUBLIC_URL:-http://localhost:8080}",
-              "--hostname-backchannel-dynamic=true"]
+              "--hostname-backchannel-dynamic=true",
+              "--proxy-headers=xforwarded",
+              # admin console on its own URL, so the public proxy can keep /admin blocked
+              "--hostname-admin=${KEYCLOAK_ADMIN_URL:-http://localhost:8080}"]
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set KEYCLOAK_ADMIN_PASSWORD in .env}
       FEDISPORT_OIDC_CLIENT_SECRET: ${FEDISPORT_OIDC_CLIENT_SECRET}
       FEDISPORT_PUBLIC_URL: ${FEDISPORT_PUBLIC_URL:-http://localhost:8000}
     volumes:
+      # start-dev keeps users, credentials and sessions in H2 under /opt/keycloak/data;
+      # without this volume they vanish whenever the container is recreated
+      - keycloak-data:/opt/keycloak/data
       - ./deploy/keycloak/fedisport-realm.json:/opt/keycloak/data/import/fedisport-realm.json:ro
-    ports: ["127.0.0.1:8080:8080"]
+    ports: ["${FEDISPORT_BIND_ADDR:-127.0.0.1}:8080:8080"]
     restart: unless-stopped
 
 volumes:
   pgdata:
+  keycloak-data:
   uploads:
   tiles:

@@ -28,6 +28,13 @@
         {% endfor %}
       </select>
     </label>
+    {% if a.source == "file" and not a.indoor %}
+    <label class="choice-row">
+      <input type="checkbox" name="no_records" value="1"{% if not a.counts_for_records %} checked{% endif %}>
+      <span>Doesn't count for records
+        <small>For bad data, like GPS drifting on a track. Your bests skip this activity; nothing is deleted.</small></span>
+    </label>
+    {% endif %}
     <div class="form-actions">
       <button class="btn" type="submit">Save</button>
       <a href="/activities/{{ a.id }}">Cancel</a>

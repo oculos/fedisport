@@ -1,6 +1,8 @@
 """Shared web plumbing: templates, DB session dependency, rendering with theme + CSRF."""
 
+import hashlib
 from collections.abc import AsyncIterator
+from functools import lru_cache
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import urlsplit
@@ -24,12 +26,23 @@ THEMES = ("auto", "light", "dark")
 THEME_COOKIE = "fedisport_theme"
 
 
+@lru_cache
+def asset(path: str) -> str:
+    """/static/... with ?v=<content hash>: a changed file gets a new URL, so no browser or
+    proxy keeps serving the old one after a deploy."""
+    try:
+        digest = hashlib.sha256((HERE / path.lstrip("/")).read_bytes()).hexdigest()[:10]
+    except OSError:
+        return path
+    return f"{path}?v={digest}"
+
+
 def local_time(activity, user_tz: str):
     return local_start(activity.start_time, activity.utc_offset_min, user_tz)
 
 
 templates.env.globals.update(
-    fmt=fmt, sport_names=SPORT_NAMES, local_time=local_time, avatar_url=avatar_url
+    fmt=fmt, sport_names=SPORT_NAMES, local_time=local_time, avatar_url=avatar_url, asset=asset
 )
 
 

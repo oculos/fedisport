@@ -11,8 +11,11 @@ from fedisport import storage
 from fedisport.auth import oidc
 from fedisport.config import get_settings
 from fedisport.db.models import Activity, User
+from fedisport.domain.analysis.bests import personal_bests
 from fedisport.web.common import DB, render
 from fedisport.web.feed import feed_page
+from fedisport.web.filters import Filters, filter_bar, sport_chips
+from fedisport.web.views import bests_view
 
 router = APIRouter()
 
@@ -58,7 +61,10 @@ async def profile(request: Request, db: DB, username: str):
     show_activities = is_owner or owner.profile_mode == "open"
 
     year = datetime.now(UTC).year
-    year_totals, all_time, page = [], None, None
+    year_totals, all_time, page, chips, bests, bar = [], None, None, [], [], None
+    base = f"/@{owner.username}"
+    f = Filters.from_query(request.query_params)
+    tz = viewer.timezone if viewer else owner.timezone
     if show_activities:
         cond = visible_to(viewer, owner)
         year_totals = (
@@ -84,19 +90,25 @@ async def profile(request: Request, db: DB, username: str):
                 ).where(cond)
             )
         ).one()
+        # the filters narrow the list (and its month totals), not the year summary above
         page = await feed_page(
             db,
-            cond,
-            viewer.timezone if viewer else owner.timezone,
+            cond & f.where(tz, full_route=is_owner),
+            tz,
             before=request.query_params.get("before"),
         )
         if request.query_params.get("before") and request.headers.get("hx-request") == "true":
             ctx = {
                 "page": page,
-                "more_base": f"/@{owner.username}",
+                "more_base": f.url(base),
                 "prev_month": request.query_params.get("m"),
             }
             return render(request, "_feed_page.html", ctx, viewer)
+        chips = await sport_chips(db, cond & f.without_sport().where(tz, is_owner), f, base)
+        bar = await filter_bar(db, cond, f, base)
+        bests = bests_view(
+            await personal_bests(db, cond), viewer.timezone if viewer else owner.timezone
+        )
 
     return render(
         request,
@@ -110,9 +122,12 @@ async def profile(request: Request, db: DB, username: str):
             "year_totals": year_totals,
             "all_time": all_time,
             "page": page,
-            "more_base": f"/@{owner.username}",
+            "chips": chips,
+            "bests": bests,
+            "bar": bar,
+            "more_base": f.url(base),
             "prev_month": request.query_params.get("m"),
-            "tz": viewer.timezone if viewer else owner.timezone,
+            "tz": tz,
         },
         viewer,
     )

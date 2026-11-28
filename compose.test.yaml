@@ -1,0 +1,24 @@
+# Throwaway PostGIS for the integration tests (tests/test_db.py). It is its own compose
+# project with its data in memory, so nothing here can reach the live database or its
+# volume, and `down` leaves nothing behind.
+#
+#   docker compose -f compose.test.yaml up -d --wait
+#   FEDISPORT_TEST_DATABASE_URL=postgresql+psycopg://fedisport:test@127.0.0.1:55432/fedisport \
+#     uv run pytest
+#   docker compose -f compose.test.yaml down
+#
+# or simply: scripts/test.sh
+name: fedisport-test
+services:
+  testdb:
+    image: postgis/postgis:16-3.5  # the same as production
+    environment:
+      POSTGRES_USER: fedisport
+      POSTGRES_DB: fedisport
+      POSTGRES_PASSWORD: test
+    ports: ["127.0.0.1:55432:5432"]
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U fedisport -d fedisport"]
+      interval: 2s
+      retries: 30

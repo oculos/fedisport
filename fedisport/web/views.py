@@ -3,6 +3,7 @@
 from datetime import datetime
 
 from fedisport.domain import format as fmt
+from fedisport.domain import laps as lapmod
 from fedisport.domain import sports
 from fedisport.web import charts
 
@@ -79,6 +80,69 @@ def split_rows(splits: list[dict], streams: dict | None = None) -> list[dict]:
     ]
 
 
+KIND = {
+    "warmup": "Warm-up",
+    "active": "Work",
+    "interval": "Work",
+    "rest": "Rest",
+    "recovery": "Recovery",
+    "cooldown": "Cool-down",
+}
+
+
+def _rate(sport: str, metres: float, seconds: float) -> str:
+    rate = sports.get(sport).rate
+    if not metres or not seconds:
+        return "–"
+    if rate == "pace_100m":
+        return fmt.pace(seconds / (metres / 100)).replace("/km", "/100 m")
+    if rate == "speed":
+        return fmt.speed(metres / seconds * 3.6)
+    return fmt.pace(seconds / (metres / 1000))
+
+
+def lap_rows(laps: list[dict] | None, sport: str, show_hr: bool) -> dict | None:
+    """The device's laps as a table, or None when they'd only repeat the km splits.
+    Work/rest kinds appear only when the file tagged them (see domain/laps.py)."""
+    if not lapmod.worth_showing(laps):
+        return None
+    tagged = lapmod.structured(laps)
+    stepped = lapmod.has_steps(laps)
+    speeds = []
+    for lap in laps:
+        m, s = lap.get("m") or 0, lapmod.duration_s(lap) or 0
+        work = not tagged or lapmod.is_work(lap, stepped)
+        # short laps (the lap press ending a rep, stopping the watch) can't win "fastest"
+        speeds.append(m / s if m >= 200 and s > 0 and work else None)
+    ranked = [v for v in speeds if v]
+    fastest, slowest = (max(ranked), min(ranked)) if ranked else (None, None)
+    rows = []
+    for i, (lap, v) in enumerate(zip(laps, speeds, strict=True), start=1):
+        m, s = lap.get("m") or 0, lapmod.duration_s(lap) or 0
+        kind = KIND.get(lap.get("intensity")) if tagged else None
+        if kind == "Work" and not lapmod.is_work(lap, stepped):
+            kind = "After"  # tagged active, but recorded once the workout had ended
+        rows.append(
+            {
+                "n": i,
+                "kind": kind,
+                "easy": tagged and kind not in ("Work", None),
+                "distance": f"{m:,.0f} m" if sport == "swim" or m < 1000 else fmt.distance_km(m),
+                "time": fmt.duration(s) if s else "–",
+                "rate": _rate(sport, m, s),
+                "hr": lap.get("hr") if show_hr else None,
+                "bar": round(35 + 65 * (v - slowest) / ((fastest - slowest) or 1), 1) if v else 0,
+                "fastest": v is not None and v == fastest and len(ranked) > 1,
+            }
+        )
+    return {
+        "rows": rows,
+        "tagged": tagged,
+        "has_hr": any(r["hr"] for r in rows),
+        "rate_label": {"pace_km": "Pace", "pace_100m": "Pace"}.get(sports.get(sport).rate, "Speed"),
+    }
+
+
 def activity_view(
     *,
     title: str,
@@ -97,7 +161,17 @@ def activity_view(
     visibility: str,
     source_note: str,
     privacy: str | None,  # "trimmed" | "exposed" (owner only) | None
+    laps: list[dict] | None = None,
+    show_health: bool = False,
 ) -> dict:
+    """show_health: heart rate is health data (a GDPR special category), so it's the
+    owner's only. It's dropped here, before tiles, charts, splits and laps are built,
+    so no template can leak it. Safe by default: callers opt in for the owner."""
+    streams = streams or {}
+    has_hr = bool(avg_hr) or any(streams.get("hr") or [])
+    if not show_health:
+        avg_hr = None
+        streams = {k: v for k, v in streams.items() if k != "hr"}
     return {
         "title": title,
         "sport": sport,
@@ -107,8 +181,12 @@ def activity_view(
         "tiles": stat_tiles(sport, distance_m, moving_s, elevation_gain_m, avg_hr),
         "route": None if indoor or not route_view.outline else route_view,
         "privacy": privacy,
-        "charts": charts.stream_charts(streams or {}, sport),
+        "charts": charts.stream_charts(streams, sport),
         "splits": split_rows(splits, streams),
+        "laps": lap_rows(laps, sport, show_health),
+        # tell the owner who sees it (needless on an activity only they can see)
+        "health_private": show_health and has_hr and visibility != "private",
+        "workout": lapmod.interval_label(laps),
         "indoor": indoor,
         "visibility": {
             "public": "Public",
@@ -117,3 +195,47 @@ def activity_view(
         }[visibility],
         "source_note": source_note,
     }
+
+
+BEST_SPORT_ORDER = ("run", "ride", "swim", "walk", "hike", "ski")
+
+
+def bests_view(bests: list, tz: str) -> list[dict]:
+    """Profile cards: one per sport (most-recorded sports first), each row a best with
+    time, pace or speed, date and a link."""
+    from fedisport.domain.localtime import local_start
+
+    by_sport: dict[str, list] = {}
+    for b in bests:
+        by_sport.setdefault(b.sport, []).append(b)
+    cards = []
+    for sport in sorted(
+        by_sport, key=lambda s: BEST_SPORT_ORDER.index(s) if s in BEST_SPORT_ORDER else 99
+    ):
+        rows = []
+        for b in by_sport[sport]:
+            rows.append(
+                {
+                    "label": b.label,
+                    "value": fmt.duration(b.seconds)
+                    if b.key != "longest"
+                    else (f"{b.metres:,.0f} m" if sport == "swim" else fmt.distance_km(b.metres)),
+                    "rate": _rate(sport, b.metres, b.seconds),
+                    "when": local_start(b.start_time, b.utc_offset_min, tz).strftime("%-d %b %Y"),
+                    "url": f"/activities/{b.activity_id}",
+                    "title": b.title,
+                }
+            )
+        cards.append({"sport": sports.label(sport), "rows": rows})
+    return cards
+
+
+def best_badges(bests: list, activity_id: int) -> list[str]:
+    """'Best 5 km', 'Longest run': the bests this activity currently holds."""
+    out = []
+    for b in bests:
+        if b.activity_id == activity_id:
+            out.append(
+                f"Longest {sports.get(b.sport).noun}" if b.key == "longest" else f"Best {b.label}"
+            )
+    return out

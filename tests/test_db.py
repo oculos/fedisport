@@ -1,6 +1,7 @@
-"""Integration tests against a real PostGIS. Set FEDISPORT_TEST_DATABASE_URL to an admin URL
-(e.g. postgresql+psycopg://fedisport:…@localhost:5432/fedisport); a throwaway database
-`fedisport_test` is created and dropped around the session."""
+"""Integration tests against a real PostGIS. Run them with scripts/test.sh, which starts a
+throwaway database (compose.test.yaml) and sets FEDISPORT_TEST_DATABASE_URL. A database
+`fedisport_test` is created and dropped on that server around the session, so the URL
+must never be a server that holds real data: see _refuse_the_live_database."""
 
 import os
 from datetime import date
@@ -19,6 +20,26 @@ def anyio_backend():
     return "asyncio"
 
 
+def _refuse_the_live_database(admin_url: str) -> None:
+    """These tests drop and create databases. Stop before connecting if the test URL is
+    the server this checkout's settings use, or anything on 5432, where real Postgres
+    servers listen (the live one included). The throwaway one is on 55432."""
+    from sqlalchemy.engine import make_url
+
+    from fedisport import config
+
+    test, live = make_url(admin_url), make_url(config.get_settings().database_url)
+    port = test.port or 5432
+    # live.database == fedisport_test: another test module already pointed us at it
+    same = (test.host, port) == (live.host, live.port or 5432) and live.database != "fedisport_test"
+    if port == 5432 or same:
+        pytest.exit(
+            f"refusing to run the database tests against {test.host}:{test.port}: "
+            "it may hold real data. Use scripts/test.sh (a throwaway PostGIS).",
+            returncode=2,
+        )
+
+
 @pytest.fixture(scope="session")
 def test_db_url(tmp_path_factory):
     import psycopg
@@ -27,6 +48,7 @@ def test_db_url(tmp_path_factory):
     from fedisport.crypto import generate_secret
     from fedisport.db import libpq_url
 
+    _refuse_the_live_database(ADMIN_URL)
     base, _ = ADMIN_URL.rsplit("/", 1)
     url = f"{base}/fedisport_test"
     with psycopg.connect(libpq_url(ADMIN_URL), autocommit=True) as conn:
@@ -966,6 +988,7 @@ def test_imports_are_pumped_a_few_files_at_a_time_and_finish(web, monkeypatch):
 
     monkeypatch.setattr(jobs, "enqueue_fill_locations", no_locations)
     monkeypatch.setattr(jobs, "enqueue_map_regions", no_locations)  # same: not under test
+    monkeypatch.setattr(jobs, "enqueue_analyze", no_locations)
     import_id, _ = anyio.run(_seed_import, 20)
 
     async def scenario():
@@ -1478,4 +1501,340 @@ def test_suggestions_need_three_activities_and_can_be_cleared_in_one_click(web):
     page = web.get("/settings").text
     assert "Suggested (" not in page and page.count("Hide routes here") == 2
     assert "Protect your start" not in web.get("/").text
+    web.cookies.clear()
+
+
+async def _seed_sports(username: str):
+    """25 public runs, 3 public rides, and 2 private swims (which visitors mustn't see)."""
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from fedisport.config import get_settings
+    from fedisport.db.models import Activity
+
+    engine = create_async_engine(get_settings().database_url)
+    async with async_sessionmaker(engine, expire_on_commit=False)() as s:
+        u = await make_user(s, username)
+        u.profile_mode = "open"
+        plan = [("run", "public")] * 25 + [("ride", "public")] * 3 + [("swim", "private")] * 2
+        for i, (sport, vis) in enumerate(plan):
+            s.add(
+                Activity(
+                    user_id=u.id,
+                    source="manual",
+                    sport=sport,
+                    title=f"{sport} {i:03d}",
+                    start_time=datetime(2026, 11, 20, 7, tzinfo=UTC) - timedelta(days=i),
+                    elapsed_s=1800,
+                    moving_s=1800,
+                    distance_m=5000 if sport != "swim" else 1500,
+                    visibility=vis,
+                )
+            )
+        await s.commit()
+        uid = u.id
+    await engine.dispose()
+    return uid
+
+
+CHIP = (
+    r'class="sport-chip[^"]*"[^>]*>\s*<span>([A-Za-z]+)</span> <span class="count">([\d ]+)</span>'
+)
+
+
+def test_feed_filters_by_sport_and_keeps_the_filter_while_paging(web):
+    import re
+
+    import anyio
+
+    uid = anyio.run(_seed_sports, "sporty")
+    login_as(web, uid)
+    home = web.get("/").text
+    chips = re.findall(CHIP, home)
+    assert chips == [("All", "30"), ("Run", "25"), ("Ride", "3"), ("Swim", "2")]
+
+    rides = web.get("/?sport=ride").text
+    assert re.findall(r'feed-card-title">(\w+) \d+<', rides) == ["ride"] * 3
+    assert re.search(r'aria-current="page">\s*<span>Ride<', rides)
+
+    # 25 runs: the second page must stay runs only
+    first = web.get("/?sport=run").text
+    nxt = re.search(r'hx-get="([^"]+)"', first.split('class="feed-more"', 1)[1]).group(1)
+    assert "sport=run" in nxt
+    rest = web.get(nxt.replace("&amp;", "&"), headers={"HX-Request": "true"}).text
+    shown = re.findall(r'feed-card-title">(\w+) \d+<', first + rest)
+    assert shown == ["run"] * 25
+
+    assert web.get("/?sport=nonsense").status_code == 200  # unknown sport: everything
+    web.cookies.clear()
+
+    # visitors get chips for what they may see only: the private swims don't exist
+    visitor = web.get("/@sporty").text
+    chips = re.findall(CHIP, visitor)
+    assert chips == [("All", "28"), ("Run", "25"), ("Ride", "3")]
+    swims = web.get("/@sporty?sport=swim").text
+    assert not re.findall(r'feed-card-title">swim', swims) and "Nothing matches." in swims
+
+
+def test_feed_jumps_to_a_month_and_keeps_going_into_older(web):
+    import re
+
+    import anyio
+
+    uid = anyio.run(_seed_sports, "timetraveller")  # one a day, 20 Nov back to 22 Oct 2026
+    login_as(web, uid)
+    titles = r'feed-card-title">(\w+ \d+)<'
+    home = web.get("/").text
+    assert 'class="feed-filters"' in home and '<option value="" selected' not in home
+
+    # October 2026: from 31 Oct (i = 20) down, everything older; no November
+    october = web.get("/?year=2026&mon=10").text
+    shown = re.findall(titles, october)
+    assert shown[0] == "run 020" and shown[-1] == "swim 029" and len(shown) == 10
+    assert "November 2026" not in october.split('class="feed-filters"', 1)[1]
+    assert 'href="/">Back to latest' in october
+    # the sport chips keep the month, and the month keeps the sport
+    assert 'href="/?sport=ride&amp;year=2026&amp;mon=10"' in october
+    rides = re.findall(titles, web.get("/?sport=ride&year=2026&mon=10").text)
+    assert rides == ["ride 025", "ride 026", "ride 027"]
+
+    # paging from a jump: the next page keeps the jump (21 runs up to 31 Oct... 20 Nov)
+    nov = web.get("/?sport=run&year=2026&mon=11").text
+    nxt = re.search(r'hx-get="([^"]+)"', nov.split('class="feed-more"', 1)[1]).group(1)
+    assert "year=2026" in nxt and "sport=run" in nxt
+
+    # before the first activity: an empty list that says so, with the picker still there
+    empty = web.get("/?year=2025&mon=1").text
+    assert "Nothing in January 2025 or before it." in empty and 'class="feed-filters"' in empty
+    assert "<option selected>2025</option>" in empty
+
+    for bad in ("/?year=abc", "/?year=1800&mon=3", "/?year=2026&mon=13"):
+        r = web.get(bad)
+        assert r.status_code == 200 and len(re.findall(titles, r.text)) == 20  # ignored
+    web.cookies.clear()
+
+    # a visitor's jump on the profile: the private swims still don't exist
+    visitor = re.findall(titles, web.get("/@timetraveller?year=2026&mon=10").text)
+    assert visitor[0] == "run 020" and visitor[-1] == "ride 027"
+
+
+async def _seed_places(username: str):
+    """Routes around a made-up Oslo: one loop past a spot by the water, one run from home
+    whose start (home) is cut from the public route, and two runs without a route."""
+    from datetime import UTC, datetime, timedelta
+
+    from geoalchemy2 import WKTElement
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from fedisport.config import get_settings
+    from fedisport.db.models import Activity
+
+    def line(*pts):
+        wkt = ", ".join(f"{lon} {lat} {i * 60}" for i, (lon, lat) in enumerate(pts))
+        return WKTElement(f"LINESTRING M ({wkt})", srid=4326)
+
+    loop = line((10.690, 59.920), (10.700, 59.920), (10.710, 59.920))  # past the spot
+    home = line((10.750, 59.930), (10.760, 59.930), (10.770, 59.930))
+    home_public = line((10.760, 59.930), (10.770, 59.930))  # the first ~560 m hidden
+    plan = [
+        ("Frognerkilen loop", None, loop, loop),
+        ("Run from home", None, home, home_public),
+        ("Interval at Bislett", "Oslo, Norway", None, None),
+        ("Morning run", "Lacanau, France", None, None),
+        ("100% effort", None, None, None),
+    ]
+    engine = create_async_engine(get_settings().database_url)
+    async with async_sessionmaker(engine, expire_on_commit=False)() as s:
+        u = await make_user(s, username)
+        u.profile_mode = "open"
+        for i, (title, place, route, public) in enumerate(plan):
+            s.add(
+                Activity(
+                    user_id=u.id,
+                    source="manual",
+                    sport="run",
+                    title=title,
+                    location_name=place,
+                    start_time=datetime(2026, 11, 20, 7, tzinfo=UTC) - timedelta(days=i),
+                    elapsed_s=1800,
+                    moving_s=1800,
+                    distance_m=5000,
+                    route=route,
+                    route_public=public,
+                    visibility="public",
+                )
+            )
+        await s.commit()
+        uid = u.id
+    await engine.dispose()
+    return uid
+
+
+def test_search_and_the_spot_filter_and_the_spot_respects_privacy_zones(web):
+    import re
+
+    import anyio
+
+    uid = anyio.run(_seed_places, "placefinder")
+    login_as(web, uid)
+    titles = r'feed-card-title">([^<]+)<'
+
+    def shown(url):
+        return re.findall(titles, web.get(url).text)
+
+    assert shown("/?q=bislett") == ["Interval at Bislett"]  # the title, any case
+    assert shown("/?q=lacanau") == ["Morning run"]  # the place name
+    assert shown("/?q=100%25") == ["100% effort"]  # % is a character, not a wildcard
+    assert shown("/?q=50%25") == [] and "Nothing matches." in web.get("/?q=50%25").text
+
+    # a spot by the loop; the owner's own home spot matches on the full route
+    assert shown("/?near=59.92,10.70") == ["Frognerkilen loop"]
+    assert shown("/?near=59.93,10.75") == ["Run from home"]
+    # ~400 m north of the loop: outside 250 m, inside 500 m
+    assert shown("/?near=59.9236,10.70") == []
+    assert shown("/?near=59.9236,10.70&r=500") == ["Frognerkilen loop"]
+    page = web.get("/?near=59.92,10.70&r=500").text
+    assert 'name="near" value="59.92,10.7"' in page and "Anywhere</a>" in page
+    assert shown("/?near=junk") == shown("/")  # a bad spot is ignored
+
+    # visitors are matched against the public route: home is hidden, so it finds nothing
+    web.cookies.clear()
+    assert shown("/@placefinder?near=59.92,10.70") == ["Frognerkilen loop"]
+    assert shown("/@placefinder?near=59.93,10.75") == []
+    assert shown("/@placefinder?q=bislett") == ["Interval at Bislett"]
+
+
+def _run_samples(start_hour: int, steps: int, secs_per_step: float):
+    """A straight run north, 11.12 m per step, starting at a given hour (distinct starts)."""
+    from datetime import UTC, datetime, timedelta
+
+    from fedisport.ingest.model import Sample
+
+    t0 = datetime(2026, 3, 1, start_hour, 0, tzinfo=UTC)
+    return [
+        Sample(time=t0 + timedelta(seconds=i * secs_per_step), lat=60 + i * 0.0001, lon=10.0)
+        for i in range(steps)
+    ]
+
+
+async def test_personal_bests_follow_visibility_and_recompute_on_a_version_bump(db, monkeypatch):
+    from dataclasses import replace
+
+    from sqlalchemy import select
+
+    from fedisport.db.models import Activity
+    from fedisport.domain.analysis import best_efforts
+    from fedisport.domain.analysis.bests import personal_bests
+    from fedisport.domain.analysis.runner import analyze_pending
+    from fedisport.domain.ingest import accept_upload, process_source_file
+    from fedisport.web.profile import visible_to
+
+    from .conftest import to_gpx
+
+    user = await make_user(db, "bestie")
+    user.privacy_trim_m = 0
+    ids = {}
+    # a slow public 6.7 km run, and a faster followers-only 5.6 km one
+    for name, hour, steps, pace, vis in (
+        ("slow", 7, 600, 4.0, "public"),
+        ("fast", 9, 500, 3.0, "followers"),
+    ):
+        up = await accept_upload(
+            db, user.id, f"{name}.gpx", to_gpx(_run_samples(hour, steps, pace))
+        )
+        a = await process_source_file(db, up.source_file.id)
+        a.visibility = vis
+        ids[name] = a.id
+    await db.flush()
+
+    from fedisport.db.models import ActivityAnalysis
+
+    async def versions():
+        rows = await db.execute(
+            select(ActivityAnalysis.activity_id, ActivityAnalysis.version).where(
+                ActivityAnalysis.activity_id.in_(ids.values())
+            )
+        )
+        return dict(rows.all())
+
+    while await analyze_pending(db):  # (other tests' committed activities come along too)
+        pass
+    v = best_efforts.VERSION
+    assert await versions() == {ids["slow"]: v, ids["fast"]: v}
+    assert await analyze_pending(db) == 0  # done: nothing left at this version
+
+    def by_key(bests):
+        return {b.key: b for b in bests}
+
+    mine = by_key(await personal_bests(db, visible_to(user, user)))
+    assert mine["best_5000"].activity_id == ids["fast"]
+    assert mine["best_5000"].seconds == pytest.approx(5000 / 11.119 * 3, rel=0.01)
+    assert mine["longest"].activity_id == ids["slow"]
+
+    # a visitor only gets bests from what they may see: the private fast run doesn't exist
+    theirs = by_key(await personal_bests(db, visible_to(None, user)))
+    assert theirs["best_5000"].activity_id == ids["slow"]
+
+    # treadmill sessions don't make records
+    fast = await db.get(Activity, ids["fast"])
+    fast.indoor = True
+    await db.flush()
+    assert (
+        by_key(await personal_bests(db, visible_to(user, user)))["best_5000"].activity_id
+        == (ids["slow"])
+    )
+
+    # the owner's "doesn't count for records" switch: the next best takes over, and
+    # switching it back restores the record
+    fast.indoor = False
+    fast.counts_for_records = False
+    await db.flush()
+    mine = by_key(await personal_bests(db, visible_to(user, user)))
+    assert mine["best_5000"].activity_id == ids["slow"]
+    fast.counts_for_records = True
+    await db.flush()
+    mine = by_key(await personal_bests(db, visible_to(user, user)))
+    assert mine["best_5000"].activity_id == ids["fast"]
+
+    # bumping the analyzer's version recomputes the history
+    monkeypatch.setattr(best_efforts, "ANALYZER", replace(best_efforts.ANALYZER, version=v + 1))
+    while await analyze_pending(db):
+        pass
+    assert await versions() == {ids["slow"]: v + 1, ids["fast"]: v + 1}
+
+
+def test_the_edit_form_switches_records_off_and_on(web):
+    import re
+
+    import anyio
+    from sqlalchemy import select
+
+    from fedisport.db.models import Activity
+
+    owner = anyio.run(_seed_profile, "recordkeeper", "open")
+    login_as(web, owner)
+    aid = int(re.search(r'href="/activities/(\d+)" class="feed-card"', web.get("/").text).group(1))
+    edit = web.get(f"/activities/{aid}/edit").text
+    csrf = edit.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+    form = {"csrf": csrf, "title": "Track session", "visibility": "followers"}
+
+    async def counts():
+        from sqlalchemy.ext.asyncio import create_async_engine
+
+        from fedisport.config import get_settings
+
+        engine = create_async_engine(get_settings().database_url)
+        try:
+            async with engine.connect() as c:
+                q = select(Activity.counts_for_records).where(Activity.id == aid)
+                return await c.scalar(q)
+        finally:
+            await engine.dispose()
+
+    r = web.post(f"/activities/{aid}/edit", data=form | {"no_records": "1"}, follow_redirects=False)
+    assert r.status_code == 303 and anyio.run(counts) is False
+    # an unticked checkbox sends nothing: saving without it counts again
+    web.post(f"/activities/{aid}/edit", data=form, follow_redirects=False)
+    assert anyio.run(counts) is True
     web.cookies.clear()

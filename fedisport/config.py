@@ -46,6 +46,9 @@ class Settings(BaseSettings):
     map_planet_path: str = ""
     map_max_gb: float = 5.0  # disk budget for regions
     map_maxzoom: int = 14  # street level; the browser overzooms beyond this
+    # the landing page's "See an example": an activity id shown to anyone, trimmed route
+    # and no heart rate, whatever its visibility. Unset: a synthetic run.
+    example_activity: int | None = None
     pmtiles_bin: str = "pmtiles"
     # processes for parsing and photo work: -1 = one per core minus one, 0 = inline
     cpu_workers: int = -1

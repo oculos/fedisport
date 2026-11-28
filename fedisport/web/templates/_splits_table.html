@@ -1,0 +1,14 @@
+<table class="splits">
+  {% set has_hr = a.splits|selectattr("hr")|list|length > 0 %}
+  <thead><tr><th>Km</th><th>Pace</th>{% if has_hr %}<th>HR</th>{% endif %}<th class="bar-col"></th></tr></thead>
+  <tbody>
+  {% for sp in a.splits %}
+    <tr{% if sp.fastest %} class="fastest"{% endif %}>
+      <td>{{ sp.label }}</td>
+      <td>{{ sp.pace }}</td>
+      {% if has_hr %}<td class="hr-col">{{ sp.hr or "–" }}</td>{% endif %}
+      <td class="bar-col"><svg class="bar" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="{{ sp.bar }}" height="10" rx="3" /></svg></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>

@@ -144,12 +144,13 @@ async def save_activity(
     notes: Annotated[str, Form()] = "",
     effort: Annotated[str, Form()] = "",
     location: Annotated[str | None, Form()] = None,
+    no_records: Annotated[str, Form()] = "",  # a checkbox: absent = counts
     uid: int = oidc.RequireUser,
 ):
     oidc.check_csrf(request, csrf)
     a = await _owned(db, activity_id, uid)
     try:
-        update_details(a, title, notes, visibility, _int_or_none(effort), location)
+        update_details(a, title, notes, visibility, _int_or_none(effort), location, not no_records)
     except ActivityError as exc:
         user = await db.get(User, uid)
         ctx = {"a": a, "error": str(exc), "photos": await photos_for(db, a.id), "flash": []}

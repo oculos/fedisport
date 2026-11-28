@@ -18,12 +18,14 @@ def update_details(
     visibility: str,
     effort: int | None,
     location: str | None = None,
+    counts_for_records: bool = True,
 ) -> None:
     if visibility not in ("public", "followers", "private"):
         raise ActivityError("Pick who can see it")
     if effort is not None and not 1 <= effort <= 10:
         raise ActivityError("Effort goes from 1 to 10")
     activity.title = title.strip()[:120] or activity.title
+    activity.counts_for_records = counts_for_records
     activity.notes = notes.strip()[:5000] or None
     activity.visibility = visibility
     activity.effort = effort

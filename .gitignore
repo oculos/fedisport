@@ -53,3 +53,6 @@ compose.override.yaml
 # --- Map assets: fetched and verified by scripts/fetch_map_assets.py -----------
 fedisport/web/static/vendor/
 *.pmtiles
+
+# --- Ops: backup repository and webhook secrets --------------------------------
+backup.env

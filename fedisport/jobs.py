@@ -53,6 +53,7 @@ async def process_upload(source_file_id: int) -> None:
     await _process(source_file_id)
     await enqueue_fill_locations()  # a place name for the new activity
     await enqueue_map_regions()  # and a basemap for its area, if new
+    await enqueue_analyze()  # best efforts and other derived numbers
 
 
 @app.task(name="import.process_file", queue="import", retry=RETRY)
@@ -95,6 +96,7 @@ async def pump_import(import_id: int) -> None:
             await db.commit()
             await enqueue_fill_locations()  # place names for the whole import, politely
             await enqueue_map_regions()
+            await enqueue_analyze()
             return
     for source_file_id in ids:
         # files already waiting keep their place (lock); one being processed right now may
@@ -238,3 +240,55 @@ async def enqueue_map_regions() -> None:
         return
     with contextlib.suppress(procrastinate.exceptions.AlreadyEnqueued):
         await map_regions_job.configure(queueing_lock="map-regions").defer_async()
+
+
+@app.periodic(cron="*/10 * * * *")
+@app.task(name="maintenance.backfill_laps", queue="maintenance", lock="laps")
+async def backfill_laps_job(timestamp: int | None = None) -> None:
+    """Read laps from the stored originals of activities that predate them, in small
+    committed batches for at most ~8 minutes per run. Once done it's a single query."""
+    from fedisport.domain.ingest import backfill_laps
+
+    deadline, total = datetime.now(UTC) + timedelta(minutes=8), 0
+    while datetime.now(UTC) < deadline:
+        async with get_sessionmaker()() as db, db.begin():
+            n = await backfill_laps(db)
+        total += n
+        if n == 0:
+            break
+    if total:
+        log.info("laps: read %s activities", total)
+
+
+@app.periodic(cron="*/5 * * * *")
+@app.task(name="maintenance.retry_stalled_jobs", queue="maintenance", queueing_lock="stalled")
+async def retry_stalled_jobs(timestamp: int | None = None) -> None:
+    """A worker stopped mid-job (a redeploy) leaves the job "doing" forever, and a job
+    lock ("maps", "laps") then blocks every later run. Workers heartbeat; retry the
+    jobs of any worker that stopped."""
+    for job in await app.job_manager.get_stalled_jobs():
+        log.info("retrying stalled job %s %s", job.id, job.task_name)
+        await app.job_manager.retry_job(job)
+
+
+@app.periodic(cron="*/10 * * * *")
+@app.task(name="maintenance.analyze", queue="maintenance", lock="analysis")
+async def analyze_job(timestamp: int | None = None) -> None:
+    """Derived numbers (domain/analysis) for new activities, and for the whole history
+    after an analyzer's version is bumped. Committed batch by batch."""
+    from fedisport.domain.analysis.runner import analyze_pending
+
+    total = 0
+    while True:
+        async with get_sessionmaker()() as db, db.begin():
+            n = await analyze_pending(db)
+        total += n
+        if n == 0:
+            break
+    if total:
+        log.info("analysis: %s activities", total)
+
+
+async def enqueue_analyze() -> None:
+    with contextlib.suppress(procrastinate.exceptions.AlreadyEnqueued):
+        await analyze_job.configure(queueing_lock="analyze").defer_async()

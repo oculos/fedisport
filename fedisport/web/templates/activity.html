@@ -4,6 +4,7 @@
 {% block content %}
 {% set extra = extra or {} %}
 <article class="activity">
+  {% if example %}<p class="example-note">An example: a real run, shown the way anyone would see it if it were public. The start and end are hidden, and heart rate stays with the athlete.</p>{% endif %}
   <header class="activity-head">
     <div class="who">
       {{ avatar(owner if owner is defined else none, name=a.athlete.name) }}
@@ -20,6 +21,13 @@
     {% if is_owner %}<a class="btn btn-quiet btn-small" href="/activities/{{ activity_id }}/edit">Edit</a>{% endif %}
   </div>
   {% if notes %}<p class="activity-notes">{{ notes }}</p>{% endif %}
+
+  {% if a.workout or badges %}
+  <p class="activity-labels">
+    {% if a.workout %}<span class="workout-label">{{ a.workout }}</span>{% endif %}
+    {% for b in badges or [] %}<span class="best-badge">{{ b }}</span>{% endfor %}
+  </p>
+  {% endif %}
 
   <dl class="stats">
     {% for t in a.tiles %}
@@ -146,28 +154,41 @@
   </section>
   {% endif %}
 
-  {% if a.splits %}
+  {% if a.laps %}
   <section class="card">
-    <h2 class="card-title">Splits</h2>
-    <table class="splits">
-      {% set has_hr = a.splits|selectattr("hr")|list|length > 0 %}
-      <thead><tr><th>Km</th><th>Pace</th>{% if has_hr %}<th>HR</th>{% endif %}<th class="bar-col"></th></tr></thead>
+    <h2 class="card-title">Laps</h2>
+    <table class="splits laps">
+      <thead><tr><th>#</th>{% if a.laps.tagged %}<th></th>{% endif %}<th>Distance</th><th>Time</th><th>{{ a.laps.rate_label }}</th>{% if a.laps.has_hr %}<th>HR</th>{% endif %}<th class="bar-col"></th></tr></thead>
       <tbody>
-      {% for sp in a.splits %}
-        <tr{% if sp.fastest %} class="fastest"{% endif %}>
-          <td>{{ sp.label }}</td>
-          <td>{{ sp.pace }}</td>
-          {% if has_hr %}<td class="hr-col">{{ sp.hr or "–" }}</td>{% endif %}
-          <td class="bar-col"><svg class="bar" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="{{ sp.bar }}" height="10" rx="3" /></svg></td>
+      {% for lap in a.laps.rows %}
+        <tr class="{% if lap.fastest %}fastest{% endif %}{% if lap.easy %} easy{% endif %}">
+          <td>{{ lap.n }}</td>
+          {% if a.laps.tagged %}<td class="kind">{{ lap.kind or "" }}</td>{% endif %}
+          <td>{{ lap.distance }}</td>
+          <td>{{ lap.time }}</td>
+          <td class="rate">{{ lap.rate }}</td>
+          {% if a.laps.has_hr %}<td class="hr-col">{{ lap.hr or "–" }}</td>{% endif %}
+          <td class="bar-col">{% if lap.bar %}<svg class="bar" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="{{ lap.bar }}" height="10" rx="3" /></svg>{% endif %}</td>
         </tr>
       {% endfor %}
       </tbody>
     </table>
+    {% if a.splits %}
+    <details class="more-splits">
+      <summary>Km splits</summary>
+      {% include "_splits_table.html" %}
+    </details>
+    {% endif %}
+  </section>
+  {% elif a.splits %}
+  <section class="card">
+    <h2 class="card-title">Splits</h2>
+    {% include "_splits_table.html" %}
   </section>
   {% endif %}
 
   <footer class="activity-foot">
-    <span class="visibility">{{ a.visibility }}</span>
+    <span class="visibility">{{ a.visibility }}{% if a.health_private %} · heart rate only visible to you{% endif %}</span>
     <span>{{ a.source_note }}{% if location_source == "geocoded" %} · place names © <a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">OpenStreetMap</a> contributors{% endif %}</span>
   </footer>
 </article>
@@ -175,5 +196,5 @@
 {% block scripts %}{% if basemap %}
 <link rel="stylesheet" href="/static/vendor/maplibre/dist/maplibre-gl.css">
 <script src="/static/vendor/basemaps/dist/basemaps.js" defer></script>
-<script type="module" src="/static/js/basemap.js"></script>
+<script type="module" src="{{ asset('/static/js/basemap.js') }}"></script>
 {% endif %}{% endblock %}

@@ -12,9 +12,10 @@ import fitdecode
 import gpxpy
 import gpxpy.gpx
 
-from .model import DeviceTotals, ParsedActivity, ParseError, Sample
+from .model import DeviceTotals, Lap, ParsedActivity, ParseError, Sample
 
 MAX_SAMPLES = 200_000  # ~55 h at 1 Hz
+MAX_LAPS = 1_000
 SEMICIRCLE = 180.0 / 2**31
 
 _SPORTS = {
@@ -124,11 +125,47 @@ def _num(v) -> float | None:
     return float(v) if isinstance(v, int | float) else None
 
 
+def _whole(v) -> int | None:
+    return int(v) if isinstance(v, int | float) else None
+
+
+def _enum(v) -> str | None:
+    """fitdecode gives enum names as str, and unknown values as int: keep only names."""
+    return v.strip().lower()[:32] if isinstance(v, str) and v.strip() else None
+
+
+def _add_lap(laps: list[Lap], lap: Lap) -> None:
+    if len(laps) < MAX_LAPS:  # past that, the laps are noise: keep the activity anyway
+        laps.append(lap)
+
+
+def _fit_lap(frame) -> Lap | None:
+    start = frame.get_value("start_time", fallback=None)
+    if not isinstance(start, datetime):
+        return None
+    cad = frame.get_value("avg_running_cadence", fallback=None)
+    if cad is None:
+        cad = frame.get_value("avg_cadence", fallback=None)
+    return Lap(
+        start=_utc(start),
+        elapsed_s=_num(frame.get_value("total_elapsed_time", fallback=None)),
+        timer_s=_num(frame.get_value("total_timer_time", fallback=None)),
+        distance_m=_num(frame.get_value("total_distance", fallback=None)),
+        avg_hr=_whole(frame.get_value("avg_heart_rate", fallback=None)),
+        max_hr=_whole(frame.get_value("max_heart_rate", fallback=None)),
+        cadence=_whole(cad),
+        trigger=_enum(frame.get_value("lap_trigger", fallback=None)),
+        intensity=_enum(frame.get_value("intensity", fallback=None)),
+        step=_whole(frame.get_value("wkt_step_index", fallback=None)),
+    )
+
+
 def parse_fit(data: bytes) -> ParsedActivity:
     samples: list[Sample] = []
     sport = sub_sport = None
     device: DeviceTotals | None = None
     utc_offset_min: int | None = None
+    laps: list[Lap] = []
     with fitdecode.FitReader(io.BytesIO(data), check_crc=fitdecode.CrcCheck.WARN) as fit:
         for frame in fit:
             if frame.frame_type != fitdecode.FIT_FRAME_DATA:
@@ -144,6 +181,9 @@ def parse_fit(data: bytes) -> ParsedActivity:
                     ascent_m=_num(frame.get_value("total_ascent", fallback=None)),
                     descent_m=_num(frame.get_value("total_descent", fallback=None)),
                 )
+            elif frame.name == "lap":
+                if (lap := _fit_lap(frame)) is not None:
+                    _add_lap(laps, lap)
             elif frame.name == "activity":
                 # local_timestamp is wall-clock time (fitdecode labels it UTC); the
                 # difference to timestamp is the watch's timezone offset at the time
@@ -183,6 +223,7 @@ def parse_fit(data: bytes) -> ParsedActivity:
         device=device,
         sub_sport=str(sub_sport) if sub_sport else None,
         utc_offset_min=utc_offset_min,
+        laps=sorted(laps, key=lambda lap: lap.start),
     )
 
 
@@ -271,11 +312,36 @@ def _float(v: str | None) -> float | None:
 def parse_tcx(data: bytes) -> ParsedActivity:
     root = SafeET.fromstring(data)
     samples: list[Sample] = []
+    laps: list[Lap] = []
     sport_raw = None
     for activity in root.iter():
         if _local(activity) != "Activity":
             continue
         sport_raw = sport_raw or activity.get("Sport")
+        for el in activity:
+            if _local(el) != "Lap" or not el.get("StartTime"):
+                continue
+            try:
+                start = _utc(datetime.fromisoformat(el.get("StartTime").replace("Z", "+00:00")))
+            except ValueError:
+                continue
+            timer = _float(_text(el, "TotalTimeSeconds"))
+            trigger = _text(el, "TriggerMethod")
+            _add_lap(
+                laps,
+                Lap(
+                    start=start,
+                    timer_s=timer,
+                    elapsed_s=timer,  # TCX has only the one duration
+                    distance_m=_float(_text(el, "DistanceMeters")),
+                    avg_hr=_int(_text(el, "AverageHeartRateBpm", "Value")),
+                    max_hr=_int(_text(el, "MaximumHeartRateBpm", "Value")),
+                    cadence=_int(_text(el, "Cadence")),
+                    trigger=trigger.lower()[:32] if trigger else None,
+                    # TCX <Intensity> (Active/Resting) isn't trusted yet: exporters write
+                    # "Active" on everything. Add it when a real file shows it's reliable.
+                ),
+            )
         for tp in activity.iter():
             if _local(tp) != "Trackpoint":
                 continue
@@ -299,4 +365,5 @@ def parse_tcx(data: bytes) -> ParsedActivity:
         samples=samples,
         source_format="tcx",
         indoor=not any(s.has_position for s in samples),
+        laps=sorted(laps, key=lambda lap: lap.start),
     )

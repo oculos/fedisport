@@ -31,6 +31,7 @@ from fedisport.web import profile, routeviz
 from fedisport.web import settings as settings_routes
 from fedisport.web.common import DB, HERE, render
 from fedisport.web.feed import feed_page
+from fedisport.web.filters import Filters, filter_bar, sport_chips
 from fedisport.web.views import activity_view
 
 log = logging.getLogger(__name__)
@@ -199,8 +200,15 @@ def create_app(with_queue: bool = True) -> FastAPI:
         if not user:
             return render(request, "home.html", {})
         before = request.query_params.get("before")
-        page = await feed_page(db, Activity.user_id == user.id, user.timezone, before=before)
-        paging = {"page": page, "more_base": "/", "prev_month": request.query_params.get("m")}
+        f = Filters.from_query(request.query_params)
+        mine = Activity.user_id == user.id
+        cond = mine & f.where(user.timezone, full_route=True)
+        page = await feed_page(db, cond, user.timezone, before=before)
+        paging = {
+            "page": page,
+            "more_base": f.url("/"),
+            "prev_month": request.query_params.get("m"),
+        }
         if before and request.headers.get("hx-request") == "true":
             return render(request, "_feed_page.html", paging, user)  # the next cards only
         year = datetime.now(UTC).year
@@ -228,6 +236,10 @@ def create_app(with_queue: bool = True) -> FastAPI:
                 "year": year,
                 "totals": totals,
                 **paging,
+                "chips": await sport_chips(
+                    db, mine & f.without_sport().where(user.timezone, True), f, "/"
+                ),
+                "bar": await filter_bar(db, mine, f, "/"),
                 "paged": bool(before),  # no-JS "older" link: offer a way back
                 "flash": request.session.pop("flash", []),
                 "importing": await import_routes.running_import(db, user.id),
@@ -306,10 +318,8 @@ def create_app(with_queue: bool = True) -> FastAPI:
             request.session["flash"] = notes[:10]
         return RedirectResponse("/", status_code=303)
 
-    @app.get("/activities/{activity_id}", response_class=HTMLResponse)
-    async def activity_page(request: Request, db: DB, activity_id: int):
-        viewer = await oidc.current_user(request, db)
-        row = (
+    async def _activity_row(db, activity_id: int):
+        return (
             await db.execute(
                 select(
                     Activity,
@@ -325,13 +335,25 @@ def create_app(with_queue: bool = True) -> FastAPI:
                 .where(Activity.id == activity_id)
             )
         ).one_or_none()
+
+    @app.get("/activities/{activity_id}", response_class=HTMLResponse)
+    async def activity_page(request: Request, db: DB, activity_id: int):
+        viewer = await oidc.current_user(request, db)
+        row = await _activity_row(db, activity_id)
         if row is None:
             raise HTTPException(404)
-        a, owner, full_wkt, public_wkt, n_full, n_public = row
-        is_owner = viewer is not None and viewer.id == owner.id
+        is_owner = viewer is not None and viewer.id == row[1].id
         # Followers-only visibility needs follows (M2); until then only the owner sees it.
-        if a.visibility != "public" and not is_owner:
+        if row[0].visibility != "public" and not is_owner:
             raise HTTPException(404)
+        return await _activity_response(request, db, row, viewer, is_owner)
+
+    async def _activity_response(
+        request: Request, db, row, viewer, is_owner: bool, example: bool = False
+    ):
+        """example: the instance's chosen activity on the public example page, shown as
+        a stranger would see it if it were public, minus notes and photos."""
+        a, owner, full_wkt, public_wkt, n_full, n_public = row
         public = parse_linestring_m(public_wkt)
         route = routeviz.build(
             public,
@@ -356,6 +378,8 @@ def create_app(with_queue: bool = True) -> FastAPI:
             route_view=route,
             streams=streams,
             splits=a.splits or [],
+            laps=a.laps,
+            show_health=is_owner,
             indoor=a.indoor or not public,
             visibility=a.visibility,
             source_note="Entered manually" if a.source == "manual" else "Recorded on a device",
@@ -380,7 +404,16 @@ def create_app(with_queue: bool = True) -> FastAPI:
                     "segments": [{"step": s.step, "coords": s.coords} for s in route.segments],
                     "markers": [[m.lon, m.lat, m.label] for m in route.markers],
                     "hidden": [h["coords"] for h in route.hidden],  # empty unless owner
+                    # tap the map: "Activities through here", in the list this viewer has
+                    "near_base": None if example else ("/" if is_owner else f"/@{owner.username}"),
                 }
+        badges = []
+        if a.source == "file":  # bests among what this viewer may see, like the profile
+            from fedisport.domain.analysis.bests import personal_bests
+            from fedisport.web.profile import visible_to
+            from fedisport.web.views import best_badges
+
+            badges = best_badges(await personal_bests(db, visible_to(viewer, owner)), a.id)
         gear_ctx = {}
         if is_owner:  # gear is private: only the owner sees what was used
             gear_ctx = await activity_routes._gear_ctx(db, a, owner.id, editing=False)
@@ -390,10 +423,12 @@ def create_app(with_queue: bool = True) -> FastAPI:
             {
                 "a": view,
                 **gear_ctx,
-                "notes": a.notes,
+                "notes": None if example else a.notes,
+                "example": example,
+                "badges": badges,
                 "location": a.location_name,
                 "location_source": a.location_source,
-                "photos": await photos_for(db, a.id),
+                "photos": [] if example else await photos_for(db, a.id),
                 "basemap": basemap,
                 "effort": a.effort,
                 "extra": a.extra or {},
@@ -407,8 +442,14 @@ def create_app(with_queue: bool = True) -> FastAPI:
         )
 
     @app.get("/preview/activity", response_class=HTMLResponse)
-    async def preview_activity(request: Request):
-        """Design preview: the real pipeline over a synthetic run."""
+    async def preview_activity(request: Request, db: DB):
+        """The landing page's example. With FEDISPORT_EXAMPLE_ACTIVITY set, a real activity
+        the instance owner chose, through the same privacy rules as any visitor (trimmed
+        route, no heart rate, gear, notes or photos). Otherwise a synthetic run."""
+        if settings.example_activity:
+            row = await _activity_row(db, settings.example_activity)
+            if row is not None and row[0].source == "file":
+                return await _activity_response(request, db, row, None, False, example=True)
         activity = sample_run()
         first = activity.samples[0]
         zone = PrivacyZone(first.lat, first.lon, radius_m=200, extra_trim_m=120)
@@ -440,6 +481,7 @@ def create_app(with_queue: bool = True) -> FastAPI:
             visibility="followers",
             source_note="Synthetic preview",
             privacy="trimmed",
+            show_health=True,  # synthetic data: show the full design
         )
         return render(request, "activity.html", {"a": view})
 
