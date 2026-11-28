@@ -538,6 +538,22 @@ class Export(Base):
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class RemoteLike(Base):
+    """A like from someone here on a workout from another server. The like itself lives
+    on that server; this row is for the button, and so the Undo can name it."""
+
+    __tablename__ = "remote_likes"
+    __table_args__ = (UniqueConstraint("remote_activity_id", "user_id", name="remote_likes_once"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    remote_activity_id: Mapped[int] = mapped_column(
+        ForeignKey("remote_activities.id", ondelete="CASCADE")
+    )
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    ap_id: Mapped[str] = mapped_column(Text, unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class RemoteActivity(Base):
     """A workout from someone on another Fedisport server, as their server sent it:
     the headline numbers and the privacy-trimmed route (no streams, no heart rate).

@@ -41,6 +41,7 @@ class RemoteObject:
     url: str
     excerpt: str
     published: str | None
+    doc: dict | None = None  # as fetched
 
 
 def parse(q: str) -> Query:
@@ -240,6 +241,7 @@ async def find_url(
         url=_first(doc.get("url")) or obj_id,
         excerpt=_text(doc.get("name") or doc.get("content") or doc.get("summary"), 280),
         published=doc.get("published") if isinstance(doc.get("published"), str) else None,
+        doc=doc,
     )
     return actor, obj
 

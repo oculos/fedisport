@@ -14,8 +14,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import aliased
 
 from fedisport.config import get_settings
-from fedisport.db.models import Activity, Actor, Follow, User
-from fedisport.federation import inbox, instance, notes, publish
+from fedisport.db.models import Activity, Actor, Comment, Follow, User
+from fedisport.federation import conversation, inbox, instance, notes, publish
 from fedisport.federation.signing import SignatureError
 from fedisport.web.common import DB
 
@@ -230,10 +230,51 @@ async def activity_detail(request: Request, db: DB, activity_id: int):
     return ap(await notes.detail(db, a), "private, no-store")
 
 
+@router.get("/activities/{activity_id:int}/replies")
+async def activity_replies(request: Request, db: DB, activity_id: int):
+    return await _thread(request, db, activity_id, "replies")
+
+
+@router.get("/activities/{activity_id:int}/likes")
+async def activity_likes(request: Request, db: DB, activity_id: int):
+    return await _thread(request, db, activity_id, "likes")
+
+
+async def _thread(request: Request, db, activity_id: int, collection: str):
+    """Its comments and likes, by the same rule as the activity itself."""
+    a, owner = await _shared(db, activity_id)
+    if not await notes.may_fetch(db, a, owner, await signer_of(request, db)):
+        raise HTTPException(404)
+    if collection == "replies":
+        doc = await conversation.replies_collection(db, a)
+    else:
+        doc = await conversation.likes_collection(db, a)
+    return ap(doc, "private, no-store")
+
+
+@router.get("/comments/{comment_id:int}")
+async def comment_object(request: Request, db: DB, comment_id: int):
+    """A comment made here: the Note for other servers, the activity page for people."""
+    c = await db.get(Comment, comment_id)
+    if c is None:
+        raise HTTPException(404)
+    if not wants_activitypub(request):
+        return RedirectResponse(f"/activities/{c.activity_id}#comment-{c.id}", status_code=303)
+    if c.deleted_at is not None:
+        return Response(status_code=410)
+    built = None if c.ap_id else await conversation.comment_note(db, c)
+    if built is None:
+        raise HTTPException(404)
+    n, a, owner, _ = built
+    if not await notes.may_fetch(db, a, owner, await signer_of(request, db)):
+        raise HTTPException(404)
+    return ap(n, "public, max-age=300" if a.visibility == "public" else "private, no-store")
+
+
 _render_locks: dict[str, asyncio.Lock] = {}
 
 
-async def _map_fingerprint(db, a: Activity, owner: User) -> str:
+async def _map_fingerprint(db, a: Activity, owner: User, tile_paths) -> str:
     """Everything the picture shows: a change to any of it makes a new picture."""
     import hashlib
 
@@ -251,6 +292,7 @@ async def _map_fingerprint(db, a: Activity, owner: User) -> str:
         owner.username,
         owner.timezone,
         route,
+        sorted(tile_paths or []),  # a picture made before the basemap arrived is redone
     )
     return hashlib.sha256(repr(parts).encode()).hexdigest()[:24]
 
@@ -274,7 +316,10 @@ async def activity_map(request: Request, db: DB, activity_id: int, token: str):
         token, notes.map_token(a)
     ):
         raise HTTPException(404)
-    key = f"federated-maps/{a.id}-{token}-{await _map_fingerprint(db, a, owner)}.png"
+    spec = await card_spec(db, a, owner)
+    key = (
+        f"federated-maps/{a.id}-{token}-{await _map_fingerprint(db, a, owner, spec.tile_paths)}.png"
+    )
     headers = {"Cache-Control": "public, max-age=86400"}
     if storage.exists(key):
         await db.rollback()
@@ -286,7 +331,6 @@ async def activity_map(request: Request, db: DB, activity_id: int, token: str):
     lock = _render_locks.setdefault(key, asyncio.Lock())
     async with lock:  # simultaneous requests wait for one render
         if not storage.exists(key):
-            spec = await card_spec(db, a, owner)
             await db.rollback()  # the connection goes back to the pool during the render
             try:
                 png = await run_cpu(render_card, spec, timeout=30)

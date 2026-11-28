@@ -54,23 +54,29 @@ def cmd_migrate(args: argparse.Namespace) -> None:
 
     cfg = Config()  # alembic.ini is for developers; the image only ships the package
     cfg.set_main_option("script_location", str(Path(__file__).parent / "db" / "migrations"))
-    command.upgrade(cfg, "head")
+    # several web pods starting at once: one migrates, the others wait for it and then
+    # find nothing left to do (the lock goes with the connection)
+    with psycopg.connect(libpq_url(get_settings().database_url), autocommit=True) as lock:
+        lock.execute("SELECT pg_advisory_lock(hashtext(%s))", ("fedisport-migrate",))
+        command.upgrade(cfg, "head")
 
-    with psycopg.connect(libpq_url(get_settings().database_url)) as conn:
-        has_queue = conn.execute("SELECT to_regclass('procrastinate_jobs') IS NOT NULL").fetchone()
-        if has_queue and has_queue[0]:
-            print("procrastinate schema present")
-            return
-    import asyncio
+        with psycopg.connect(libpq_url(get_settings().database_url)) as conn:
+            has_queue = conn.execute(
+                "SELECT to_regclass('procrastinate_jobs') IS NOT NULL"
+            ).fetchone()
+            if has_queue and has_queue[0]:
+                print("procrastinate schema present")
+                return
+        import asyncio
 
-    from fedisport.jobs import app as jobs_app
+        from fedisport.jobs import app as jobs_app
 
-    async def apply() -> None:
-        async with jobs_app.open_async():
-            await jobs_app.schema_manager.apply_schema_async()
+        async def apply() -> None:
+            async with jobs_app.open_async():
+                await jobs_app.schema_manager.apply_schema_async()
 
-    asyncio.run(apply())
-    print("procrastinate schema applied")
+        asyncio.run(apply())
+        print("procrastinate schema applied")
 
 
 def cmd_invite(args: argparse.Namespace) -> None:

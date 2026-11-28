@@ -237,6 +237,7 @@ async def map_regions_job(timestamp: int | None = None) -> None:
         deadline = datetime.now(UTC) + timedelta(minutes=25)
         while datetime.now(UTC) < deadline and await maps.fetch_next_region(db):
             pass
+    await _defer(federation_sweep)  # new activities that waited for their basemap
 
 
 async def enqueue_map_regions() -> None:
@@ -410,6 +411,30 @@ async def enqueue_retract(owner_id: int, activity_id: int, visibility: str) -> N
 
 async def enqueue_backfill(actor_id: int, user_id: int) -> None:
     await _defer(backfill, actor_id=actor_id, user_id=user_id)
+
+
+@app.task(name="federation.comment", queue="federation_out", retry=RETRY)
+async def send_comment(comment_id: int) -> None:
+    from fedisport.federation import conversation
+
+    async with get_sessionmaker()() as db:
+        await conversation.send_comment(db, comment_id)
+
+
+@app.task(name="federation.uncomment", queue="federation_out", retry=RETRY)
+async def send_uncomment(comment_id: int) -> None:
+    from fedisport.federation import conversation
+
+    async with get_sessionmaker()() as db:
+        await conversation.send_uncomment(db, comment_id)
+
+
+async def enqueue_comment(comment_id: int) -> None:
+    await _defer(send_comment, comment_id=comment_id)
+
+
+async def enqueue_uncomment(comment_id: int) -> None:
+    await _defer(send_uncomment, comment_id=comment_id)
 
 
 @app.task(name="federation.welcome", queue="federation_out", retry=RETRY)

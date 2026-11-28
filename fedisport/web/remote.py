@@ -3,16 +3,18 @@ fetches on the viewer's behalf, and isn't a public mirror of anyone."""
 
 import time
 from types import SimpleNamespace
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, Form, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import func, select
 
 from fedisport.auth import oidc
-from fedisport.db.models import Actor, RemoteActivity, User
+from fedisport.db.models import Actor, RemoteActivity, RemoteLike, User
 from fedisport.domain import social, sports
+from fedisport.domain.interactions import MAX_COMMENT
 from fedisport.domain.localtime import local_start
-from fedisport.federation import fetch, instance, lookup, remote
+from fedisport.federation import conversation, fetch, instance, lookup, outbox, publish, remote
 from fedisport.federation.fetch import FetchError
 from fedisport.web import routeviz
 from fedisport.web.common import DB, render
@@ -131,9 +133,141 @@ async def remote_activity(request: Request, db: DB, ra_id: int, uid: int = oidc.
             "actor": actor,
             "tiles": tiles,
             "handle": f"{actor.username}@{actor.domain}",
+            "interactive": conversation.interactive(ra),
         },
         me,
     )
+
+
+# --- likes and comments on it, which live on its server --------------------------------
+
+
+async def _one(db, ra_id: int, me: User) -> tuple[RemoteActivity, Actor]:
+    rows = await _rows(db, (RemoteActivity.id == ra_id) & remote.visible_to(me), 1)
+    if not rows:
+        raise HTTPException(404)
+    return rows[0][0], rows[0][1]
+
+
+def _like_rule(me: User, ra: RemoteActivity) -> str | None:
+    if not conversation.interactive(ra):
+        return "Its server doesn't take likes and comments from here yet"
+    if not publish.published(me):
+        return "Your profile is private, so other servers can't tell who you are"
+    return None
+
+
+async def _comment_rule(db, me: User, ra: RemoteActivity, actor: Actor, policy) -> str | None:
+    why = _like_rule(me, ra)
+    if why:
+        return why
+    if policy == "nobody":
+        return "Comments are off"
+    if policy == "followers" and await social.remote_follow_state(db, me, actor) != "accepted":
+        name = actor.display_name or actor.username
+        return f"Only people {name} has accepted as followers can comment"
+    return None
+
+
+@router.get("/remote/{ra_id:int}/social", response_class=HTMLResponse)
+async def remote_social(request: Request, db: DB, ra_id: int, uid: int = oidc.RequireUser):
+    from fedisport.web.interactions import like_line
+
+    me = await db.get(User, uid)
+    ra, actor = await _one(db, ra_id, me)
+    liked = bool(
+        await db.scalar(
+            select(RemoteLike.id).where(
+                RemoteLike.remote_activity_id == ra.id, RemoteLike.user_id == me.id
+            )
+        )
+    )
+    signer = outbox.user_signer(me) if publish.published(me) else await instance.signer(db)
+    t = await conversation.remote_thread(ra, social.actor_uri(me.username), signer)
+    likes = {"mine": liked, "names": t["like_people"][:3],
+             "count": max(t["like_total"], len(t["like_people"]) + liked)}  # fmt: skip
+    return render(
+        request,
+        "_remote_social.html",
+        {
+            "ra_id": ra.id,
+            "domain": actor.domain,
+            "ok": t["ok"],
+            "thread": t["thread"],
+            "liked": liked,
+            "like_line": like_line(likes),
+            "like_rule": _like_rule(me, ra),
+            "comment_rule": await _comment_rule(db, me, ra, actor, t["policy"]),
+            "max_comment": MAX_COMMENT,
+            "flash": request.session.pop("flash", None),
+        },
+        me,
+    )
+
+
+async def _sent(request: Request, ok: bool, domain: str) -> None:
+    if not ok:
+        request.session["flash"] = [f"{domain} didn't answer; it'll be sent when it does."]
+
+
+@router.post("/remote/{ra_id:int}/like")
+async def remote_like(
+    request: Request, db: DB, ra_id: int, csrf: Annotated[str, Form()],
+    uid: int = oidc.RequireUser,
+):  # fmt: skip
+    oidc.check_csrf(request, csrf)
+    me = await db.get(User, uid)
+    ra, actor = await _one(db, ra_id, me)
+    why = _like_rule(me, ra)
+    if why:
+        raise HTTPException(400, why)
+    activity, _ = await conversation.toggle_remote_like(db, me, ra)
+    await db.commit()
+    await _sent(request, await conversation.send_now(actor.shared_inbox or actor.inbox,
+                                                     activity, me), actor.domain)  # fmt: skip
+    return RedirectResponse(f"/remote/{ra_id}#likes", status_code=303)
+
+
+@router.post("/remote/{ra_id:int}/comments")
+async def remote_comment(
+    request: Request, db: DB, ra_id: int, csrf: Annotated[str, Form()],
+    body: Annotated[str, Form()] = "", reply_to: Annotated[str | None, Form()] = None,
+    uid: int = oidc.RequireUser,
+):  # fmt: skip
+    oidc.check_csrf(request, csrf)
+    me = await db.get(User, uid)
+    ra, actor = await _one(db, ra_id, me)
+    why = await _comment_rule(db, me, ra, actor, (ra.data or {}).get("commentPolicy"))
+    body = body.strip().replace("\r\n", "\n")
+    if not why and not body:
+        why = "Write something first"
+    if not why and len(body) > MAX_COMMENT:
+        why = f"Keep it under {MAX_COMMENT} characters"
+    if why:
+        request.session["flash"] = [why]
+        return RedirectResponse(f"/remote/{ra_id}#comments", status_code=303)
+    activity = conversation.remote_comment(me, ra, actor, body, reply_to)
+    await db.commit()
+    ok = await conversation.send_now(actor.shared_inbox or actor.inbox, activity, me)
+    await _sent(request, ok, actor.domain)
+    return RedirectResponse(f"/remote/{ra_id}#comments", status_code=303)
+
+
+@router.post("/remote/{ra_id:int}/comments/delete")
+async def remote_uncomment(
+    request: Request, db: DB, ra_id: int, csrf: Annotated[str, Form()],
+    note: Annotated[str, Form()], uid: int = oidc.RequireUser,
+):  # fmt: skip
+    oidc.check_csrf(request, csrf)
+    me = await db.get(User, uid)
+    ra, actor = await _one(db, ra_id, me)
+    activity = conversation.remote_uncomment(me, actor, note)
+    if activity is None:
+        raise HTTPException(403, "You can only remove your own comments")
+    await db.commit()
+    ok = await conversation.send_now(actor.shared_inbox or actor.inbox, activity, me)
+    await _sent(request, ok, actor.domain)
+    return RedirectResponse(f"/remote/{ra_id}#comments", status_code=303)
 
 
 async def _find(db, handle: str) -> Actor | None:

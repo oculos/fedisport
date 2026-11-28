@@ -90,6 +90,9 @@ async def comment(
         request.session["draft"] = body[: interactions.MAX_COMMENT]
         return RedirectResponse(f"/activities/{a.id}#comments", status_code=303)
     await db.commit()
+    from fedisport import jobs  # not at import: it opens the queue from settings
+
+    await jobs.enqueue_comment(c.id)  # to the servers in the conversation, if any
     return RedirectResponse(f"/activities/{a.id}#comment-{c.id}", status_code=303)
 
 
@@ -108,6 +111,9 @@ async def delete_comment(
     except interactions.InteractionError as exc:
         raise HTTPException(403, str(exc)) from exc
     await db.commit()
+    from fedisport import jobs
+
+    await jobs.enqueue_uncomment(c.id)
     return RedirectResponse(f"/activities/{a.id}#comments", status_code=303)
 
 

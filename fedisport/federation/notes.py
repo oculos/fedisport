@@ -13,7 +13,9 @@
 
 import hashlib
 import hmac
+import re
 from datetime import UTC, datetime, timedelta
+from urllib.parse import urlsplit
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,12 +29,31 @@ from fedisport.federation import publish
 from fedisport.federation.workout_note import CONTEXT, WorkoutPublic, build_note
 
 ANNOUNCE_WINDOW = timedelta(days=7)
+BASEMAP_WAIT = timedelta(hours=1)  # then it goes out with whatever map there is
 DETAIL_SIMPLIFY_DEG = 0.00002  # ~2 m
 OUTBOX_PAGE = 20
 
 
 def note_id(a: Activity) -> str:
     return f"{get_settings().public_url}/activities/{a.id}"
+
+
+def comment_id(c) -> str:
+    """A comment's ActivityPub id: its own for one from elsewhere, ours for one here."""
+    return c.ap_id or f"{get_settings().public_url}/comments/{c.id}"
+
+
+def local_comment(url) -> int | None:
+    """The id of the comment here that url names (or None)."""
+    from fedisport.federation import lookup
+
+    if not isinstance(url, str):
+        return None
+    parts = urlsplit(url)
+    if not lookup.is_ours((parts.hostname or "").lower()):
+        return None
+    m = re.fullmatch(r"/comments/(\d+)", parts.path)
+    return int(m.group(1)) if m else None
 
 
 def map_token(a: Activity) -> str:
@@ -80,6 +101,47 @@ def announceable(a: Activity) -> bool:
     return not imported and a.start_time >= datetime.now(UTC) - ANNOUNCE_WINDOW
 
 
+async def basemap_pending(db: AsyncSession, a: Activity) -> bool:
+    """A new activity whose area's basemap is still being fetched: its map picture would
+    go out bare, and Mastodon keeps the first copy it gets for good. The sweep (and the
+    end of each region fetch) tries again."""
+    from fedisport.domain import maps
+
+    if get_settings().maps != "regions" or a.route_public is None:
+        return False
+    if a.created_at and datetime.now(UTC) - a.created_at > BASEMAP_WAIT:
+        return False
+    box = (
+        await db.execute(
+            select(
+                func.ST_XMin(Activity.route_public),
+                func.ST_YMin(Activity.route_public),
+                func.ST_XMax(Activity.route_public),
+                func.ST_YMax(Activity.route_public),
+            ).where(Activity.id == a.id)
+        )
+    ).one()
+    return None not in box and not await maps.covered(db, tuple(box))
+
+
+def map_alt(a: Activity, owner: User) -> str:
+    """What the map picture shows, in words: title, sport, day, place and its numbers."""
+    from fedisport.domain import sports
+    from fedisport.domain.localtime import local_start
+    from fedisport.web.views import stat_tiles
+
+    when = local_start(a.start_time, a.utc_offset_min, owner.timezone)
+    sport = sports.label(a.sport).lower()
+    text = f"Route map of {a.title or 'an activity'}, a {sport} on {when:%A %-d %B %Y}"
+    if a.location_name:
+        text += f" near {a.location_name}"
+    stats = [
+        f"{t['label']} {t['value']}{' ' + t['unit'] if t['unit'] else ''}"
+        for t in stat_tiles(a.sport, a.distance_m, a.moving_s, a.elevation_gain_m, None)
+    ]
+    return text + (". " + ", ".join(stats) + "." if stats else ".")
+
+
 def note(a: Activity, owner: User, photos: tuple = ()) -> dict:
     vis = shared_visibility(a, owner)
     if vis is None:
@@ -99,10 +161,14 @@ def note(a: Activity, owner: User, photos: tuple = ()) -> dict:
         elevation_gain_m=a.elevation_gain_m or 0.0,
         caption=a.notes,
         map_png_url=map_url(a) if a.route_public is not None else None,
+        map_alt=map_alt(a, owner),
         title=a.title,
         photos=photos,
         start_time=a.start_time,
         utc_offset_min=a.utc_offset_min,
+        comment_policy=a.comment_policy,
+        replies_id=f"{note_id(a)}/replies",
+        likes_id=f"{note_id(a)}/likes",
     )
     return build_note(w, vis)
 
@@ -175,7 +241,7 @@ async def sync(db: AsyncSession, activity_id: int) -> str | None:
     want, had = shared_visibility(a, owner), a.federated_visibility
     sent = None
     if want and not had:
-        if not announceable(a):
+        if not announceable(a) or await basemap_pending(db, a):
             return None
         await _deliver(db, owner, create(await note_for(db, a, owner)))
         sent = "Create"

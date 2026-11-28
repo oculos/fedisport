@@ -122,6 +122,15 @@ async def store(
     ra.elevation_gain_m = _num(w.get("elevationGain"))
     detail = w.get("detail") if isinstance(w.get("detail"), str) else None
     ra.detail_url = detail if detail and _host(detail) == _host(sender.uri) else None
+    data = {}
+    policy = w.get("commentPolicy")
+    if policy in ("everyone", "followers", "nobody"):
+        data["commentPolicy"] = policy
+    for key in ("replies", "likes"):
+        url = lookup._first(obj.get(key))
+        if url and _host(url) == _host(sender.uri):
+            data[key] = url
+    ra.data = data or None
     ra.updated_at = datetime.now(UTC)
     await db.flush()
     if ra.detail_url and signer is not None:

@@ -29,6 +29,7 @@ CONTEXT = [
         "movingTime": "fedisport:movingTime",
         "elapsedTime": "fedisport:elapsedTime",
         "elevationGain": "fedisport:elevationGain",
+        "commentPolicy": "fedisport:commentPolicy",
     },
 ]
 
@@ -56,6 +57,9 @@ class WorkoutPublic:
     photos: tuple[tuple[str, str | None, int, int], ...] = ()
     start_time: datetime | None = None
     utc_offset_min: int | None = None
+    comment_policy: str | None = None  # everyone, followers or nobody
+    replies_id: str | None = None
+    likes_id: str | None = None
 
 
 def build_note(w: WorkoutPublic, visibility: str) -> dict:
@@ -117,6 +121,12 @@ def build_note(w: WorkoutPublic, visibility: str) -> dict:
         note["workout"]["utcOffset"] = w.utc_offset_min
     if caption:
         note["workout"]["caption"] = caption
+    if w.comment_policy:
+        note["workout"]["commentPolicy"] = w.comment_policy
+    if w.replies_id:
+        note["replies"] = w.replies_id
+    if w.likes_id:
+        note["likes"] = w.likes_id
     if w.map_png_url:
         note["attachment"].append(
             {

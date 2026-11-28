@@ -2848,6 +2848,7 @@ class _FarServer:
             "publicKey": {"id": self.key_id, "owner": self.uri, "publicKeyPem": pair.public_pem},
         }
         self.outbox_items = []
+        self.extra = {}  # url -> document, for a test to serve
         self.detail_seen_signed = []
         self.masto = {
             **self.doc,
@@ -2867,6 +2868,8 @@ class _FarServer:
     async def get_json(self, url, accept=None, signer=None):
         from fedisport.federation.fetch import FetchError
 
+        if url in self.extra:
+            return self.extra[url], url
         for host, software, doc in (
             ("far.example", "fedisport", self.doc),
             ("masto.example", "mastodon", self.masto),
@@ -3222,11 +3225,24 @@ def test_activities_go_to_the_servers_of_followers(web, monkeypatch):
             await s.commit()
             return r
 
+    from fedisport.domain import maps
+
+    tiles = {"ready": False}
+
+    async def covered(db, bbox):
+        return tiles["ready"]
+
+    monkeypatch.setattr(maps, "covered", covered)
+    monkeypatch.setattr(get_settings(), "maps", "regions")
+    assert anyio.run(sync, "pub") is None and not sent  # its basemap is still coming
+    tiles["ready"] = True
     assert anyio.run(sync, "pub") == "Create"
     inbox, create = sent.pop()
     note = create["object"]
     assert inbox == "https://far.example/inbox" and create["type"] == "Create"
     assert "https://www.w3.org/ns/activitystreams#Public" in note["to"]
+    alt = next(x["name"] for x in note["attachment"] if x["mediaType"] == "image/png")
+    assert alt.startswith("Route map of Fedrun pub, a run on ") and "Distance 10" in alt
     assert note["workout"]["name"] == "Fedrun pub" and note["workout"]["distance"] == 10000
     assert "/map/" in note["attachment"][0]["url"] and "heart" not in str(note).lower()
     assert anyio.run(sync, "fol") == "Create"
@@ -3483,3 +3499,184 @@ def test_likes_and_comments_from_people_elsewhere(web, monkeypatch):
     }
     far.post(web, "/inbox", mlike, key=mkey, key_id=mid)
     assert "Max liked this" not in web.get(f"/activities/{acts['fol']}").text
+
+
+def _token(web):
+    return web.get("/follows").text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+
+
+def test_comments_here_reach_the_servers_in_the_conversation(web, monkeypatch):
+    import anyio
+    from sqlalchemy import select as _select
+
+    from fedisport import db as dbmod
+    from fedisport import jobs
+    from fedisport.config import get_settings
+    from fedisport.db.models import Comment
+    from fedisport.federation import conversation, fetch
+
+    ids = anyio.run(_seed_fed)
+    far = _FarServer()
+    monkeypatch.setattr(fetch, "get_json", far.get_json)
+    sent, queued = [], {"comment": [], "uncomment": []}
+
+    async def capture(inbox, activity, sender_id):
+        sent.append((inbox, activity, sender_id))
+
+    async def nothing(*a, **kw):
+        return None
+
+    async def q_comment(cid):
+        queued["comment"].append(cid)
+
+    async def q_uncomment(cid):
+        queued["uncomment"].append(cid)
+
+    monkeypatch.setattr(jobs, "enqueue_delivery", capture)
+    monkeypatch.setattr(jobs, "enqueue_welcome", nothing)
+    monkeypatch.setattr(jobs, "enqueue_comment", q_comment)
+    monkeypatch.setattr(jobs, "enqueue_uncomment", q_uncomment)
+    base = get_settings().public_url
+    public = "https://www.w3.org/ns/activitystreams#Public"
+    acts = anyio.run(_activities_for, ids["fed_open"])
+    note = f"{base}/activities/{acts['pub']}"
+    follow = {"id": "https://far.example/f/conv", "type": "Follow", "actor": far.uri,
+              "object": f"{base}/users/fed_open"}  # fmt: skip
+    far.post(web, "/inbox", follow)  # rita follows fed_open (open: accepted)
+    reply = {"id": "https://far.example/n/conv1", "type": "Note", "attributedTo": far.uri,
+             "inReplyTo": note, "to": [public], "content": "<p>Lovely route</p>"}  # fmt: skip
+    create = {"id": "https://far.example/c/conv1", "type": "Create", "actor": far.uri,
+              "object": reply}  # fmt: skip
+    assert far.post(web, "/inbox", create).status_code == 202
+
+    async def comments():
+        async with dbmod.get_sessionmaker()() as s:
+            rows = await s.scalars(_select(Comment).where(Comment.activity_id == acts["pub"]))
+            return {c.ap_id or c.id: (c.id, c.in_reply_to_id) for c in rows}
+
+    rita_c = anyio.run(comments)[reply["id"]][0]
+
+    # fed_open answers rita: it goes to far.example, mentioning her
+    login_as(web, ids["fed_open"])
+    data = {"csrf": _token(web), "body": "Thanks!\n\nSee you out there", "reply_to": rita_c}
+    r = web.post(f"/activities/{acts['pub']}/comments", data=data, follow_redirects=False)
+    assert r.status_code == 303
+    mine = queued["comment"].pop()
+
+    async def run(fn, cid):
+        async with dbmod.get_sessionmaker()() as s:
+            return await fn(s, cid)
+
+    assert anyio.run(run, conversation.send_comment, mine) == 1
+    inbox, activity, sender = sent.pop()
+    assert inbox == "https://far.example/inbox" and sender == ids["fed_open"]
+    n = activity["object"]
+    assert activity["type"] == "Create" and n["id"] == f"{base}/comments/{mine}"
+    assert n["inReplyTo"] == reply["id"] and n["attributedTo"] == f"{base}/users/fed_open"
+    assert public in n["to"] and far.uri in n["cc"]
+    assert n["tag"][0]["href"] == far.uri and "@<span>rita</span>" in n["content"]
+    assert "<p>See you out there</p>" in n["content"]
+
+    # the comment and the thread, for other servers
+    AP = {"Accept": "application/activity+json"}
+    assert web.get(f"/comments/{mine}", headers=AP).json()["id"] == n["id"]
+    r = web.get(f"/comments/{mine}", follow_redirects=False)
+    assert r.headers["location"] == f"/activities/{acts['pub']}#comment-{mine}"
+    col = web.get(f"/activities/{acts['pub']}/replies", headers=AP).json()
+    by = {i["id"]: i for i in col["orderedItems"]}
+    assert by[reply["id"]]["attributedTo"]["name"] == "Rita Far"
+    assert by[n["id"]]["inReplyTo"] == reply["id"] and col["commentPolicy"] == "followers"
+    assert web.get(f"/activities/{acts['pub']}/likes", headers=AP).json()["totalItems"] == 0
+    shown = web.get(f"/activities/{acts['pub']}", headers=AP).json()
+    assert shown["replies"] == f"{note}/replies" and shown["workout"]["commentPolicy"]
+
+    # rita answers our comment: a reply under it here
+    answer = {**reply, "id": "https://far.example/n/conv2", "inReplyTo": n["id"],
+              "content": "<p>Deal!</p>"}  # fmt: skip
+    far.post(web, "/inbox", {**create, "id": "https://far.example/c/conv2", "object": answer})
+    assert anyio.run(comments)[answer["id"]][1] == mine
+
+    # removing ours sends Delete to the same server
+    web.post(f"/comments/{mine}/delete", data={"csrf": _token(web)})
+    assert queued["uncomment"].pop() == mine
+    assert anyio.run(run, conversation.send_uncomment, mine) == 1
+    _, gone, _ = sent.pop()
+    assert gone["type"] == "Delete" and gone["object"]["id"] == n["id"]
+    assert web.get(f"/comments/{mine}", headers=AP).status_code == 410
+
+
+def test_likes_and_comments_on_a_workout_elsewhere(web, monkeypatch):
+    import anyio
+
+    from fedisport.config import get_settings
+    from fedisport.federation import fetch
+
+    ids = anyio.run(_seed_fed)
+    far = _FarServer()
+    monkeypatch.setattr(fetch, "get_json", far.get_json)
+    posted = []
+
+    async def fake_post(inbox, activity, signer):
+        posted.append((inbox, activity))
+
+    monkeypatch.setattr(fetch, "post_activity", fake_post)
+    me_uri = f"{get_settings().public_url}/users/fed_open"
+    n = far.note(41, "Hill reps", visibility="public")
+    n.update(replies=n["id"] + "/replies", likes=n["id"] + "/likes")
+    n["workout"]["commentPolicy"] = "everyone"
+    far.extra[n["id"]] = n
+    far.extra[n["replies"]] = {"type": "OrderedCollection", "commentPolicy": "everyone",
+                               "orderedItems": []}  # fmt: skip
+    far.extra[n["likes"]] = {"type": "OrderedCollection", "totalItems": 0, "orderedItems": []}
+
+    # found by search, it opens here
+    login_as(web, ids["fed_open"])
+    r = web.get(f"/search?q={n['id']}", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"].startswith("/remote/")
+    path = r.headers["location"]
+    page = web.get(path).text
+    assert "Hill reps" in page and f'hx-get="{path}/social"' in page
+    social = web.get(path + "/social").text
+    assert "No comments yet." in social and "<span>Like</span>" in social
+    token = _token(web)
+
+    web.post(path + "/like", data={"csrf": token}, follow_redirects=False)
+    inbox, like = posted.pop()
+    assert inbox == "https://far.example/inbox" and like["type"] == "Like"
+    assert like["object"] == n["id"] and like["actor"] == me_uri
+    far.extra[n["likes"]] = {"totalItems": 2, "orderedItems": [
+        {"id": far.uri, "name": "Rita Far", "preferredUsername": "rita"},
+        {"id": me_uri, "name": "Me", "preferredUsername": "fed_open"}]}  # fmt: skip
+    social = web.get(path + "/social").text
+    assert "You and Rita Far liked this" in social and "<span>Liked</span>" in social
+
+    web.post(path + "/comments", data={"csrf": token, "body": "Brutal hills!"})
+    _, create = posted.pop()
+    c = create["object"]
+    assert create["type"] == "Create" and c["inReplyTo"] == n["id"]
+    assert c["attributedTo"] == me_uri and "Brutal hills!" in c["content"]
+    rita_c = "https://far.example/comments/9"
+    far.extra[n["replies"]] = {"commentPolicy": "everyone", "orderedItems": [
+        {"id": rita_c, "type": "Note", "inReplyTo": n["id"], "published": "2030-01-02T09:00:00Z",
+         "attributedTo": {"id": far.uri, "name": "Rita Far", "preferredUsername": "rita"},
+         "content": "<p>Thanks for coming</p>"},
+        {**c, "inReplyTo": rita_c, "attributedTo": {"id": me_uri, "name": "Me",
+                                                   "preferredUsername": "fed_open"}}]}  # fmt: skip
+    social = web.get(path + "/social").text
+    assert "Thanks for coming" in social and "Brutal hills!" in social
+    assert "@rita@far.example" in social and social.count('name="note"') == 1  # only ours
+
+    web.post(path + "/comments", data={"csrf": token, "body": "Again soon", "reply_to": rita_c})
+    assert posted.pop()[1]["object"]["inReplyTo"] == rita_c
+    web.post(path + "/comments/delete", data={"csrf": token, "note": c["id"]})
+    _, d = posted.pop()
+    assert d["type"] == "Delete" and d["object"]["id"] == c["id"]
+    r = web.post(path + "/comments/delete", data={"csrf": token, "note": rita_c})
+    assert r.status_code == 403 and not posted
+
+    web.post(path + "/like", data={"csrf": token})
+    undo = posted.pop()[1]
+    assert undo["type"] == "Undo" and undo["object"]["id"] == like["id"]
+
+    far.extra[n["replies"]] = {"commentPolicy": "nobody", "orderedItems": []}
+    assert "Comments are off" in web.get(path + "/social").text

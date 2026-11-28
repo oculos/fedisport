@@ -9,7 +9,7 @@ from sqlalchemy import case, or_, select
 from fedisport.auth import oidc
 from fedisport.db.models import Actor, User
 from fedisport.domain import social
-from fedisport.federation import instance, lookup
+from fedisport.federation import instance, lookup, remote
 from fedisport.federation.fetch import FetchError
 from fedisport.web.common import DB, render
 
@@ -113,6 +113,12 @@ async def search(request: Request, db: DB, q: str = "", uid: int = oidc.RequireU
                 ctx["remote"] = await lookup.find_account(db, query.value, query.domain, sign)
             else:
                 ctx["remote"], ctx["obj"] = await lookup.find_url(db, query.value, sign)
+                obj, actor = ctx["obj"], ctx["remote"]
+                if obj and obj.doc and actor.is_fedisport:
+                    ra = await remote.store(db, actor, obj.doc, sign)
+                    if ra is not None:  # a workout: open it here, where you can comment
+                        await db.commit()
+                        return RedirectResponse(f"/remote/{ra.id}", status_code=303)
             await db.commit()
         except FetchError as e:
             ctx["error"] = str(e)

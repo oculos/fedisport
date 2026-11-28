@@ -1,0 +1,69 @@
+{# Likes and comments on a workout from another Fedisport server, as its server has them. Loaded by htmx. #}
+{% macro one(c, reply=false) %}
+<li class="comment{% if reply %} comment-reply{% endif %}">
+  <div class="comment-head">
+    {% if c.author.href %}<a href="{{ c.author.href }}" class="comment-who">{% else %}<span class="comment-who">{% endif %}{{ c.author.name }} <small class="muted">{{ c.author.handle }}</small>{% if c.author.href %}</a>{% else %}</span>{% endif %}
+    {% if c.replying_to %}<span class="comment-to">replying to {{ c.replying_to }}</span>{% endif %}
+    {% if c.when %}<time datetime="{{ c.when.isoformat() }}">{{ fmt.ago(c.when) }}</time>{% endif %}
+  </div>
+  <div class="comment-body">{{ c.body }}</div>
+  <div class="comment-actions">
+    {% if comment_rule is none %}
+    <details class="comment-reply-form">
+      <summary>Reply</summary>
+      <form method="post" action="/remote/{{ ra_id }}/comments" class="comment-form">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="reply_to" value="{{ c.id }}">
+        <textarea name="body" rows="2" maxlength="{{ max_comment }}" required aria-label="Your reply"></textarea>
+        <button class="btn btn-small" type="submit">Reply</button>
+      </form>
+    </details>
+    {% endif %}
+    {% if c.author.mine %}
+    <form method="post" action="/remote/{{ ra_id }}/comments/delete">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="note" value="{{ c.id }}">
+      <button class="linkish" type="submit">Remove</button>
+    </form>
+    {% endif %}
+  </div>
+</li>
+{% endmacro %}
+<div id="remote-social">
+  <div class="social-bar" id="likes">
+    {% if like_rule is none %}
+    <form method="post" action="/remote/{{ ra_id }}/like">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="like-btn{% if liked %} on{% endif %}" type="submit" aria-pressed="{{ 'true' if liked else 'false' }}">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z" /></svg>
+        <span>{{ "Liked" if liked else "Like" }}</span>
+      </button>
+    </form>
+    {% endif %}
+    {% if like_line %}<span class="like-line">{{ like_line }}</span>{% endif %}
+  </div>
+  <section class="card comments" id="comments">
+    <h2 class="card-title">Comments</h2>
+    {% for msg in flash or [] %}<p class="alert" role="alert">{{ msg }}</p>{% endfor %}
+    {% if not ok %}<p class="muted">{{ domain }} didn't answer just now, so some of this may be missing.</p>{% endif %}
+    {% if thread %}
+    <ol class="comment-list">
+      {% for top, replies in thread %}
+      {{ one(top) }}
+      {% if replies %}<li class="comment-replies"><ol>{% for r in replies %}{{ one(r, true) }}{% endfor %}</ol></li>{% endif %}
+      {% endfor %}
+    </ol>
+    {% elif comment_rule is none %}
+    <p class="muted">No comments yet.</p>
+    {% endif %}
+    {% if comment_rule is none %}
+    <form method="post" action="/remote/{{ ra_id }}/comments" class="comment-form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <textarea name="body" rows="3" maxlength="{{ max_comment }}" required placeholder="Say something nice" aria-label="Your comment"></textarea>
+      <button class="btn btn-small" type="submit">Comment</button>
+    </form>
+    {% else %}
+    <p class="muted comment-rule">{{ comment_rule }}</p>
+    {% endif %}
+  </section>
+</div>

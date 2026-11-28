@@ -25,6 +25,9 @@
     {% for seg in it.route.segments %}<path class="route-seg{% if seg.step >= 0 %} pace-{{ seg.step }}{% endif %}" d="{{ seg.path }}" />{% endfor %}
   </svg>
   {% endif %}
+  {% if interactive %}
+  <div hx-get="/remote/{{ ra.id }}/social" hx-trigger="load" hx-swap="outerHTML"><p class="muted">Loading likes and comments…</p></div>
+  {% endif %}
   <p class="hint">From {{ actor.domain }}, another Fedisport server. <a href="{{ ra.url }}" rel="noopener nofollow" target="_blank">Open it there</a></p>
 </section>
 {% endblock %}

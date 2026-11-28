@@ -79,9 +79,12 @@ async def receive_undo_like(db: AsyncSession, sender: Actor, obj) -> bool:
     return False
 
 
-def _body(obj: dict) -> str:
-    text = lookup._text(obj.get("content"), MAX_COMMENT + 200)
+def strip_mentions(text: str) -> str:
     return _LEADING_MENTIONS.sub("", text).strip()[:MAX_COMMENT]
+
+
+def _body(obj: dict) -> str:
+    return strip_mentions(lookup._text(obj.get("content"), MAX_COMMENT + 200))
 
 
 async def receive_reply(db: AsyncSession, sender: Actor, obj: dict, update: bool) -> bool:
@@ -103,6 +106,8 @@ async def receive_reply(db: AsyncSession, sender: Actor, obj: dict, update: bool
     found = await _ours(db, target)
     if found is None:
         parent = await db.scalar(select(Comment).where(Comment.ap_id == target))
+        if parent is None and (local := notes.local_comment(target)):
+            parent = await db.get(Comment, local)
         if parent is None:
             return False  # a reply to something that isn't ours
         a = await db.get(Activity, parent.activity_id)
