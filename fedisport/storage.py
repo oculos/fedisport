@@ -41,3 +41,63 @@ def get(key: str) -> bytes:
 
 def delete(key: str) -> None:
     _path(key).unlink(missing_ok=True)
+
+
+# --- large files: encrypted in chunks, never whole in memory ------------------------
+
+CHUNK = 4 * 1024 * 1024
+
+
+class EncryptedWriter:
+    """A write-only file for big things (exports): plaintext in, one Fernet token per
+    4 MB out, a line each. Nothing unencrypted touches the disk. Not seekable, which
+    zipfile handles (it writes data descriptors instead)."""
+
+    def __init__(self, key: str):
+        self.path = _path(key)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.tmp = self.path.with_suffix(".tmp")
+        self._out = open(self.tmp, "wb")  # noqa: SIM115 (closed in close/abort)
+        self._buf = bytearray()
+        self._n = 0
+        self._f = _fernet()
+
+    def write(self, data: bytes) -> int:
+        self._buf += data
+        self._n += len(data)
+        while len(self._buf) >= CHUNK:
+            self._emit(CHUNK)
+        return len(data)
+
+    def _emit(self, size: int) -> None:
+        piece = bytes(self._buf[:size])
+        del self._buf[:size]
+        self._out.write(self._f.encrypt(piece) + b"\n")
+
+    def tell(self) -> int:
+        return self._n
+
+    def flush(self) -> None:
+        pass
+
+    def close(self) -> int:
+        """Finish and put the file in place; returns its plaintext size."""
+        if self._buf:
+            self._emit(len(self._buf))
+        self._out.close()
+        self.tmp.replace(self.path)
+        return self._n
+
+    def abort(self) -> None:
+        self._out.close()
+        self.tmp.unlink(missing_ok=True)
+
+
+def read_chunks(key: str):
+    """The plaintext of an EncryptedWriter file, 4 MB at a time (for streaming out)."""
+    f = _fernet()
+    with open(_path(key), "rb") as fh:
+        for line in fh:
+            line = line.rstrip(b"\n")
+            if line:
+                yield f.decrypt(line)

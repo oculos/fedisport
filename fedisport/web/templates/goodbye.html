@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Account deleted · Fedisport{% endblock %}
+{% block content %}
+<section class="narrow">
+  <h1 class="page-title">Your account is deleted</h1>
+  <p class="lede">Your profile, activities, original files, photos, gear, follows, likes and comments are gone from this server.</p>
+  {% if warning %}<p class="alert" role="alert">{{ warning }}</p>{% endif %}
+  <p class="hint">Thanks for training with us.</p>
+</section>
+{% endblock %}

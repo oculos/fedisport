@@ -585,7 +585,7 @@ def test_feed_has_one_add_activity_menu_and_uploads_explain_skips(web, monkeypat
     uid = anyio.run(_seed_profile, "feeder", "open")
     login_as(web, uid)
 
-    home = web.get("/").text
+    home = web.get("/you").text
     assert home.count('href="/upload"') == 1 and 'href="/activities/new"' in home
     assert 'type="file"' not in home  # uploading lives on its own page now
     assert "feed-card" in home and "Shared run" in home and "Secret run" in home
@@ -599,7 +599,7 @@ def test_feed_has_one_add_activity_menu_and_uploads_explain_skips(web, monkeypat
     assert r.status_code == 200 and len(queued) == 1
     assert "again.gpx was already uploaded" in r.text and "e.gpx: That file is empty" in r.text
     assert "Processing" in r.text  # the pending upload sits at the top of the feed
-    assert "already uploaded" not in web.get("/").text  # notices show once
+    assert "already uploaded" not in web.get("/you").text  # notices show once
     web.cookies.clear()
 
 
@@ -867,7 +867,7 @@ def test_import_page_rejects_non_zip_uploads(web):
         "/import", data={"csrf": csrf}, files={"archive": ("export.zip", b"not really a zip")}
     )
     assert r.status_code == 400 and "a zip file" in r.text  # (the apostrophe is HTML-escaped)
-    assert "Import from Strava" in web.get("/").text  # in the Add activity menu
+    assert "Import from Strava" in web.get("/you").text  # in the Add activity menu
     web.cookies.clear()
 
 
@@ -881,7 +881,7 @@ def test_photos_follow_activity_visibility_and_show_in_feed(web):
     owner = anyio.run(_seed_profile, "snapper", "open")
     other = anyio.run(_seed_profile, "lurker", "open")
     login_as(web, owner)
-    home = web.get("/").text
+    home = web.get("/you").text
     ids = dict(
         (t.strip(), i)
         for i, t in re.findall(
@@ -900,7 +900,7 @@ def test_photos_follow_activity_visibility_and_show_in_feed(web):
         assert r.status_code == 200 and "bad.txt" in r.text  # the bad file is explained
     page = web.get(f"/activities/{secret_id}").text
     photo = re.search(r"/photos/(\d+)/display.webp", page).group(1)
-    assert "data-carousel" in page and "feed-photo" in web.get("/").text
+    assert "data-carousel" in page and "feed-photo" in web.get("/you").text
 
     web.cookies.clear()
     assert web.get(f"/photos/{photo}/display.webp").status_code == 404  # followers-only
@@ -1099,7 +1099,7 @@ def test_progress_estimates_time_left_and_the_feed_shows_a_banner(web):
 
     anyio.run(finish_some)
     login_as(web, uid)
-    home = web.get("/").text
+    home = web.get("/you").text
     assert "import-banner" in home and "10 of 30" in home and "min" in home
     # the import's pending files belong to the banner, not the "Processing…" upload box
     assert "Processing…" not in home and 'hx-get="/uploads/status"' not in home
@@ -1493,14 +1493,14 @@ def test_suggestions_need_three_activities_and_can_be_cleared_in_one_click(web):
     page = web.get("/settings").text
     assert "Suggested (2)" in page  # the single holiday loop doesn't count
     assert page.index('value="52.') < page.index('value="50.')  # most recently used first
-    home = web.get("/").text
+    home = web.get("/you").text
     assert "1 of 2" in home and "Review all" in home
 
     csrf = page.split('name="csrf" value="', 1)[1].split('"', 1)[0]
     web.post("/settings/zones/leave-visible", data={"csrf": csrf})
     page = web.get("/settings").text
     assert "Suggested (" not in page and page.count("Hide routes here") == 2
-    assert "Protect your start" not in web.get("/").text
+    assert "Protect your start" not in web.get("/you").text
     web.cookies.clear()
 
 
@@ -1550,7 +1550,7 @@ def test_feed_filters_by_sport_and_keeps_the_filter_while_paging(web):
 
     uid = anyio.run(_seed_sports, "sporty")
     login_as(web, uid)
-    home = web.get("/").text
+    home = web.get("/you").text
     chips = re.findall(CHIP, home)
     assert chips == [("All", "30"), ("Run", "25"), ("Ride", "3"), ("Swim", "2")]
 
@@ -1585,7 +1585,7 @@ def test_feed_jumps_to_a_month_and_keeps_going_into_older(web):
     uid = anyio.run(_seed_sports, "timetraveller")  # one a day, 20 Nov back to 22 Oct 2026
     login_as(web, uid)
     titles = r'feed-card-title">(\w+ \d+)<'
-    home = web.get("/").text
+    home = web.get("/you").text
     assert 'class="feed-filters"' in home and '<option value="" selected' not in home
 
     # October 2026: from 31 Oct (i = 20) down, everything older; no November
@@ -1696,7 +1696,7 @@ def test_search_and_the_spot_filter_and_the_spot_respects_privacy_zones(web):
     assert shown("/?near=59.9236,10.70&r=500") == ["Frognerkilen loop"]
     page = web.get("/?near=59.92,10.70&r=500").text
     assert 'name="near" value="59.92,10.7"' in page and "Anywhere</a>" in page
-    assert shown("/?near=junk") == shown("/")  # a bad spot is ignored
+    assert shown("/?near=junk") == shown("/you")  # a bad spot is ignored
 
     # visitors are matched against the public route: home is hidden, so it finds nothing
     web.cookies.clear()
@@ -2244,6 +2244,161 @@ async def test_an_invite_for_a_handle_only_lets_that_handle_in(db):
     assert user.username == "solo_kim" and made.invite.used_by == user.id
 
 
+async def test_encrypted_writer_round_trips_in_chunks(db, monkeypatch):
+    import os
+
+    from fedisport import storage
+
+    monkeypatch.setattr(storage, "CHUNK", 1000)
+    data = os.urandom(4321)
+    w = storage.EncryptedWriter("exports/test/roundtrip.enc")
+    for i in range(0, len(data), 333):
+        w.write(data[i : i + 333])
+    assert w.tell() == len(data) and w.close() == len(data)
+    raw = storage._path("exports/test/roundtrip.enc").read_bytes()
+    assert raw.count(b"\n") == 5 and data[:50] not in raw  # five tokens, nothing plain
+    assert b"".join(storage.read_chunks("exports/test/roundtrip.enc")) == data
+    storage.delete("exports/test/roundtrip.enc")
+
+
+async def _seed_leaver():
+    """leaver has a recorded run (with its original), gear, a private area; stayer
+    follows them and commented on the run."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from fedisport.config import get_settings
+    from fedisport.db.models import Gear
+    from fedisport.domain import privacy, social
+    from fedisport.domain.ingest import accept_upload, process_source_file
+    from fedisport.domain.interactions import add_comment
+
+    from .conftest import to_gpx
+
+    engine = create_async_engine(get_settings().database_url)
+    async with async_sessionmaker(engine, expire_on_commit=False)() as s:
+        leaver, stayer = await make_user(s, "bye_leaver"), await make_user(s, "bye_stayer")
+        leaver.profile_mode = stayer.profile_mode = "open"
+        leaver.privacy_trim_m = 0
+        gpx = to_gpx(_run_samples(6, 300, 4.0))
+        up = await accept_upload(s, leaver.id, "morning.gpx", gpx)
+        await s.commit()
+        run = await process_source_file(s, up.source_file.id)
+        s.add(Gear(user_id=leaver.id, type="shoes", name="Old faithful"))
+        await privacy.add_zone(s, leaver.id, 59.9, 10.7, 200, "Home")
+        await social.follow(s, stayer, leaver)
+        acc = await social.access(s, stayer, leaver)
+        await add_comment(s, stayer, run, leaver, acc, "Strong finish!")
+        await s.commit()
+        out = {"leaver": leaver.id, "stayer": stayer.id, "run": run.id, "gpx": gpx,
+               "key": up.source_file.storage_key, "sub": leaver.oidc_subject}  # fmt: skip
+    await engine.dispose()
+    return out
+
+
+async def _run_export_job(export_id: int):
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from fedisport.config import get_settings
+    from fedisport.domain.account import run_export
+
+    engine = create_async_engine(get_settings().database_url)
+    async with async_sessionmaker(engine, expire_on_commit=False)() as s:
+        await run_export(s, export_id)
+    await engine.dispose()
+
+
+def test_export_everything_then_delete_the_account(web, monkeypatch):
+    import io
+    import json
+    import re
+    import zipfile
+
+    import anyio
+
+    from fedisport import jobs, storage
+    from fedisport.web import account as account_routes
+
+    queued = []
+
+    async def fake_enqueue(export_id):
+        queued.append(export_id)
+
+    monkeypatch.setattr(jobs, "enqueue_export", fake_enqueue)
+    kc = _FakeKeycloak()
+    monkeypatch.setattr(account_routes, "get_idp_admin", lambda: kc)
+    ids = anyio.run(_seed_leaver)
+
+    def csrf():
+        return web.get("/settings").text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+
+    # ask for an export; a second ask while it's being made doesn't queue another
+    login_as(web, ids["leaver"])
+    web.post("/settings/export", data={"csrf": csrf()}, follow_redirects=False)
+    web.post("/settings/export", data={"csrf": csrf()}, follow_redirects=False)
+    assert len(queued) == 1 and "Making your export" in web.get("/settings").text
+    anyio.run(_run_export_job, queued[0])
+    page = web.get("/settings").text
+    url = re.search(r'href="(/settings/export/\d+\.zip)"', page).group(1)
+    r = web.get(url)
+    assert r.status_code == 200 and r.headers["content-type"] == "application/zip"
+    z = zipfile.ZipFile(io.BytesIO(r.content))
+    names = set(z.namelist())
+    run = ids["run"]
+    expected = ["README.txt", "profile.json", "activities.json", f"activities/{run}.json"]
+    expected += [f"originals/{run}_morning.gpx", "gear.json", "privacy_zones.json", "social.json"]
+    for name in expected:
+        assert name in names, name
+    assert z.read(f"originals/{run}_morning.gpx") == ids["gpx"]  # exactly as uploaded
+    profile = json.loads(z.read("profile.json"))
+    assert profile["handle"].startswith("@bye_leaver@") and "encrypted_private_key" not in profile
+    detail = json.loads(z.read(f"activities/{run}.json"))
+    assert len(detail["route"]["geometry"]["coordinates"]) > 100  # the full route: it's theirs
+    assert json.loads(z.read("gear.json"))[0]["name"] == "Old faithful"
+    social_part = json.loads(z.read("social.json"))
+    assert social_part["followers"][0]["handle"].startswith("@bye_stayer@")
+    assert social_part["comments_received"][0]["text"] == "Strong finish!"
+
+    # nobody else can fetch it
+    login_as(web, ids["stayer"])
+    assert web.get(url).status_code == 404
+
+    # deleting: the handle must be typed; then everything goes, the sign-in account too
+    login_as(web, ids["leaver"])
+    r = web.post(
+        "/settings/delete", data={"csrf": csrf(), "confirm": "nope"}, follow_redirects=False
+    )
+    assert r.headers["location"] == "/settings#data" and web.get("/@bye_leaver").status_code == 200
+    assert storage._path(ids["key"]).exists()
+    r = web.post(
+        "/settings/delete", data={"csrf": csrf(), "confirm": "@bye_leaver"}, follow_redirects=False
+    )
+    assert r.headers["location"] == "/goodbye"
+    assert kc.deleted == [ids["sub"]]
+    assert not storage._path(ids["key"]).exists()  # the original, gone from disk
+    login_as(web, ids["stayer"])
+    assert web.get("/@bye_leaver").status_code == 404
+    assert web.get(f"/activities/{run}").status_code == 404
+    assert "<strong>0</strong> following" in web.get("/@bye_stayer").text
+    web.cookies.clear()
+
+
+async def test_the_only_admin_cant_delete_their_account(db):
+    from sqlalchemy import update
+
+    from fedisport.auth.idp_admin import NullAdmin
+    from fedisport.db.models import User
+    from fedisport.domain.account import AccountError, delete_account
+
+    boss = await make_user(db, "lone_boss")
+    await make_user(db, "lone_member")
+    # alone at the top (this transaction is rolled back, other tests' admins come back)
+    await db.execute(update(User).where(User.id != boss.id).values(is_admin=False))
+    boss.is_admin = True
+    await db.flush()
+    with pytest.raises(AccountError, match="only admin"):
+        await delete_account(db, boss, NullAdmin())
+
+
 def _run_samples(start_hour: int, steps: int, secs_per_step: float):
     """A straight run north, 11.12 m per step, starting at a given hour (distinct starts)."""
     from datetime import UTC, datetime, timedelta
@@ -2354,7 +2509,9 @@ def test_the_edit_form_switches_records_off_and_on(web):
 
     owner = anyio.run(_seed_profile, "recordkeeper", "open")
     login_as(web, owner)
-    aid = int(re.search(r'href="/activities/(\d+)" class="feed-card"', web.get("/").text).group(1))
+    aid = int(
+        re.search(r'href="/activities/(\d+)" class="feed-card"', web.get("/you").text).group(1)
+    )
     edit = web.get(f"/activities/{aid}/edit").text
     csrf = edit.split('name="csrf" value="', 1)[1].split('"', 1)[0]
     form = {"csrf": csrf, "title": "Track session", "visibility": "followers"}
@@ -2378,3 +2535,79 @@ def test_the_edit_form_switches_records_off_and_on(web):
     web.post(f"/activities/{aid}/edit", data=form, follow_redirects=False)
     assert anyio.run(counts) is True
     web.cookies.clear()
+
+
+async def _seed_everyone():
+    """Who shows on Everyone: open, approval (followed and not), private and suspended."""
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from fedisport.config import get_settings
+    from fedisport.db.models import Activity, Follow
+
+    engine = create_async_engine(get_settings().database_url)
+    ids = {}
+    async with async_sessionmaker(engine, expire_on_commit=False)() as s:
+        people = {}
+        for name, mode in (
+            ("me", "approval"),
+            ("open", "open"),
+            ("appr", "approval"),
+            ("friend", "approval"),
+            ("priv", "private"),
+            ("gone", "open"),
+        ):
+            u = await make_user(s, f"every_{name}")
+            u.profile_mode = mode
+            people[name] = u
+        people["gone"].suspended_at = datetime.now(UTC)
+        await s.flush()
+        n = 0
+        for name, u in people.items():
+            for vis in ("public", "followers", "private"):
+                n += 1
+                s.add(
+                    Activity(
+                        user_id=u.id,
+                        source="manual",
+                        sport="run",
+                        title=f"Every {name} {vis}",
+                        start_time=datetime(2030, 1, 1, 7, tzinfo=UTC) - timedelta(hours=n),
+                        elapsed_s=1800,
+                        moving_s=1800,
+                        distance_m=5000,
+                        visibility=vis,
+                    )
+                )
+        from fedisport.domain.social import local_actor
+
+        me, friend = await local_actor(s, people["me"]), await local_actor(s, people["friend"])
+        s.add(Follow(follower_id=me.id, followed_id=friend.id, state="accepted"))
+        await s.commit()
+        ids = {k: v.id for k, v in people.items()}
+    await engine.dispose()
+    return ids
+
+
+def test_everyone_feed_shows_only_what_profiles_would(web):
+    import re
+
+    import anyio
+
+    ids = anyio.run(_seed_everyone)
+    login_as(web, ids["me"])
+    shown = set(re.findall(r'feed-card-title">(Every [^<]+)<', web.get("/everyone").text))
+    assert shown == {
+        "Every me public",
+        "Every me followers",
+        "Every open public",
+        "Every friend public",
+        "Every friend followers",
+    }
+    tabs = web.get("/everyone").text
+    assert tabs.index(">Everyone<") < tabs.index(">Following<") < tabs.index(">You<")
+    # following someone: home is Following; the feed carries author names
+    assert "Every friend public" in web.get("/").text
+    web.cookies.clear()
+    assert web.get("/everyone", follow_redirects=False).status_code in (302, 303, 401)

@@ -21,6 +21,7 @@ from fedisport.domain.photos import photos_for
 from fedisport.domain.privacy import parse_linestring_m
 from fedisport.ingest.metrics import downsample, summarize
 from fedisport.ingest.privacy import PrivacyZone, trim
+from fedisport.web import account as account_routes
 from fedisport.web import activities as activity_routes
 from fedisport.web import admin as admin_routes
 from fedisport.web import gear as gear_routes
@@ -85,6 +86,7 @@ def create_app(with_queue: bool = True) -> FastAPI:
     app.include_router(social_routes.router)
     app.include_router(interaction_routes.router)
     app.include_router(admin_routes.router)
+    app.include_router(account_routes.router)
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
@@ -226,8 +228,8 @@ def create_app(with_queue: bool = True) -> FastAPI:
 
     @app.get("/", response_class=HTMLResponse)
     async def home(request: Request, db: DB):
-        """Signed in: what the people you follow did, or your own feed until you follow
-        someone. Your own feed, with its search and filters, lives at /you."""
+        """Signed in: what the people you follow did, or everyone on the server until you
+        follow someone. Your own feed, with its search and filters, lives at /you."""
         user = await oidc.current_user(request, db)
         if not user:
             from fedisport.domain.admin import site as site_settings
@@ -237,7 +239,7 @@ def create_app(with_queue: bool = True) -> FastAPI:
             return RedirectResponse(f"/you?{request.url.query}", status_code=307)
         if (await social.counts(db, user))[1]:
             return await social_routes.following_response(request, db, user)
-        return await _you(request, db, user)
+        return await social_routes.everyone_response(request, db, user)
 
     @app.get("/you", response_class=HTMLResponse)
     async def you(request: Request, db: DB, uid: int = oidc.RequireUser):
@@ -449,7 +451,9 @@ def create_app(with_queue: bool = True) -> FastAPI:
                     "markers": [[m.lon, m.lat, m.label] for m in route.markers],
                     "hidden": [h["coords"] for h in route.hidden],  # empty unless owner
                     # tap the map: "Activities through here", in the list this viewer has
-                    "near_base": None if example else ("/" if is_owner else f"/@{owner.username}"),
+                    "near_base": None
+                    if example
+                    else ("/you" if is_owner else f"/@{owner.username}"),
                 }
         acc = await social.access(db, viewer, owner)
         social_part = {}

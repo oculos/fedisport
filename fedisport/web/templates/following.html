@@ -2,10 +2,7 @@
 {% block title %}Following · Fedisport{% endblock %}
 {% block content %}
 <div class="feed-head">
-  <nav class="tabs feed-tabs" aria-label="Feeds">
-    <a href="/following" class="tab current" aria-current="page">Following</a>
-    <a href="/you" class="tab">You</a>
-  </nav>
+  {% set feed = "following" %}{% include "_feed_tabs.html" %}
 </div>
 {% if page.items %}
 <ul class="feed feed-cards" aria-label="Activities from people you follow">

@@ -140,6 +140,31 @@ def following_condition(viewer: User):
     return Activity.user_id.in_(followed) & Activity.visibility.in_(SEEN_BY_FOLLOWERS)
 
 
+def everyone_condition(viewer: User):
+    """SQL for the Everyone feed: the activities on this server the viewer may see.
+
+    Public activities of open profiles, public and followers-only ones of people the
+    viewer follows, and the viewer's own (not the private ones: this is a shared feed).
+    The same rules as a profile page, so nothing shows here that wouldn't show there."""
+    me, them = aliased(Actor), aliased(Actor)
+    followed = (
+        select(them.user_id)
+        .join(Follow, Follow.followed_id == them.id)
+        .join(me, me.id == Follow.follower_id)
+        .where(me.user_id == viewer.id, Follow.state == "accepted")
+    )
+    visible = User.suspended_at.is_(None) & (User.profile_mode != "private")
+    open_owners = select(User.id).where(visible, User.profile_mode == "open")
+    listed_owners = select(User.id).where(visible)
+    return ((Activity.user_id == viewer.id) & Activity.visibility.in_(SEEN_BY_FOLLOWERS)) | (
+        Activity.user_id.in_(listed_owners)
+        & (
+            (Activity.user_id.in_(open_owners) & (Activity.visibility == "public"))
+            | (Activity.user_id.in_(followed) & Activity.visibility.in_(SEEN_BY_FOLLOWERS))
+        )
+    )
+
+
 # --- changing follows -----------------------------------------------------------------
 
 

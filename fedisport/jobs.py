@@ -292,3 +292,28 @@ async def analyze_job(timestamp: int | None = None) -> None:
 async def enqueue_analyze() -> None:
     with contextlib.suppress(procrastinate.exceptions.AlreadyEnqueued):
         await analyze_job.configure(queueing_lock="analyze").defer_async()
+
+
+@app.task(name="export.build", queue="import")
+async def build_export_job(export_id: int) -> None:
+    """Everything someone has here, zipped and encrypted (domain/account.py)."""
+    from fedisport.domain.account import run_export
+
+    async with get_sessionmaker()() as db:
+        await run_export(db, export_id)
+
+
+async def enqueue_export(export_id: int) -> None:
+    await build_export_job.defer_async(export_id=export_id)
+
+
+@app.periodic(cron="17 * * * *")
+@app.task(name="maintenance.expire_exports", queue="maintenance", queueing_lock="exports")
+async def expire_exports_job(timestamp: int | None = None) -> None:
+    """Exports are kept for a week, then the file and its row go."""
+    from fedisport.domain.account import expire_exports
+
+    async with get_sessionmaker()() as db, db.begin():
+        n = await expire_exports(db)
+    if n:
+        log.info("expired %s exports", n)

@@ -1,0 +1,6 @@
+{# The feed switcher. Set `feed` to everyone, following or you before including. #}
+<nav class="tabs feed-tabs" aria-label="Feeds">
+  {% for key, label in (("everyone", "Everyone"), ("following", "Following"), ("you", "You")) %}
+  <a href="/{{ key }}" class="tab{% if feed == key %} current{% endif %}"{% if feed == key %} aria-current="page"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>

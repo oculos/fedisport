@@ -10,6 +10,7 @@ from fedisport.auth import oidc
 from fedisport.db.models import Activity, User
 from fedisport.db.models import PrivacyZone as ZoneRow
 from fedisport.domain import avatars, privacy, social
+from fedisport.domain.account import latest_export
 from fedisport.domain.localtime import all_timezones, valid_timezone
 from fedisport.domain.photos import MAX_INPUT_BYTES, PhotoError
 from fedisport.web.common import DB, THEME_COOKIE, THEMES, render, safe_back
@@ -93,6 +94,8 @@ async def settings_page(request: Request, db: DB, uid: int = oidc.RequireUser):
             "radius_choices": privacy.RADIUS_CHOICES,
             "saved": request.query_params.get("saved"),
             "flash": request.session.pop("flash", []),
+            "export": await latest_export(db, uid),
+            "data_flash": request.session.pop("data_flash", []),
         },
         user,
     )

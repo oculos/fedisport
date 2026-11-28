@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Everyone · Fedisport{% endblock %}
+{% block content %}
+<div class="feed-head">
+  {% set feed = "everyone" %}{% include "_feed_tabs.html" %}
+</div>
+{% if page.items %}
+<ul class="feed feed-cards" aria-label="Activities from everyone on this server">
+  {% include "_feed_page.html" %}
+</ul>
+{% else %}
+<section class="empty-feed card">
+  <p class="lede">Nothing to show yet.</p>
+  <p class="muted">Public activities from open profiles appear here, and everything shared with you by people you follow.</p>
+</section>
+{% endif %}
+{% endblock %}

@@ -50,7 +50,7 @@
         <ul>{% for e in p.errors %}<li>{{ e }}</li>{% endfor %}</ul>
       </details>
       {% endif %}
-      {% if p.phase == "finished" %}<p><a href="/">See your feed</a> · <a href="/gear">Check your gear</a></p>{% endif %}
+      {% if p.phase == "finished" %}<p><a href="/you">See your feed</a> · <a href="/gear">Check your gear</a></p>{% endif %}
       {% if p.phase == "cancelled" %}<p class="hint">Activities imported before you cancelled are kept; you can delete them one by one, or import again later: anything already in your log is skipped.</p>{% endif %}
     {% endif %}
   </article>

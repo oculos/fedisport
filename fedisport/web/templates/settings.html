@@ -121,6 +121,38 @@
   {% endif %}
 </section>
 
+<section class="card settings-section" id="data">
+  <h2 class="section-title">Your data</h2>
+  {% for msg in data_flash %}<p class="alert" role="alert">{{ msg }}</p>{% endfor %}
+  <p class="hint">Everything you have here in one zip: your original files as uploaded, every activity with its full route, photos, gear, and your follows, likes and comments. It's made in the background and kept for a week.</p>
+  {% if export and export.status in ("pending", "building") %}
+  <p class="export-state"><span class="import-banner-dot" aria-hidden="true"></span> Making your export. This can take a few minutes for a long history; refresh to check.</p>
+  {% elif export and export.status == "ready" %}
+  <p><a class="btn" href="/settings/export/{{ export.id }}.zip" download>Download your data</a>
+    <small class="muted">{{ "{:,.0f}".format(export.size_bytes / 1000000) if export.size_bytes >= 10000000 else "{:,.1f}".format(export.size_bytes / 1000000) }} MB · until {{ export.expires_at.strftime("%-d %B") }}</small></p>
+  {% elif export and export.status == "failed" %}
+  <p class="alert" role="alert">The last export didn't finish. Try again.</p>
+  {% endif %}
+  {% if not export or export.status in ("ready", "failed") %}
+  <form method="post" action="/settings/export">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="btn btn-quiet" type="submit">{{ "Make a new export" if export else "Export my data" }}</button>
+  </form>
+  {% endif %}
+
+  <details class="danger-zone">
+    <summary>Delete my account</summary>
+    <p class="hint">This deletes your profile, every activity and original file, your photos, gear, follows, likes and comments, and your sign-in account. It can't be undone, so export first if you want a copy.</p>
+    <form method="post" action="/settings/delete" class="form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>To confirm, type your handle: <strong>{{ user.username }}</strong>
+        <input name="confirm" autocomplete="off" spellcheck="false" required>
+      </label>
+      <button class="btn btn-danger" type="submit">Delete everything</button>
+    </form>
+  </details>
+</section>
+
 <section class="card settings-section" id="appearance">
   <h2 class="section-title">Appearance</h2>
   <p class="hint">Use the switch next to your name at the top: <strong>auto</strong> follows your device, or pick light or dark.</p>

@@ -107,6 +107,24 @@ async def following_feed(request: Request, db: DB, uid: int = oidc.RequireUser):
     return await following_response(request, db, await oidc.current_user(request, db))
 
 
+@router.get("/everyone", response_class=HTMLResponse)
+async def everyone_feed(request: Request, db: DB, uid: int = oidc.RequireUser):
+    return await everyone_response(request, db, await oidc.current_user(request, db))
+
+
+async def everyone_response(request: Request, db, me: User):
+    """Everyone on this server, as far as you may see them. The signed-in home page
+    until you follow someone."""
+    before = request.query_params.get("before")
+    page = await feed_page(
+        db, social.everyone_condition(me), me.timezone, before=before, authors=True
+    )
+    ctx = {"page": page, "more_base": "/everyone", "prev_month": request.query_params.get("m")}
+    if before and request.headers.get("hx-request") == "true":
+        return render(request, "_feed_page.html", ctx, me)
+    return render(request, "everyone.html", ctx, me)
+
+
 async def following_response(request: Request, db, me: User):
     """Also the signed-in home page, once you follow someone."""
     before = request.query_params.get("before")

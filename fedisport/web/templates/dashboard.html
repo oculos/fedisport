@@ -1,10 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="feed-head">
-  <nav class="tabs feed-tabs" aria-label="Feeds">
-    <a href="/following" class="tab">Following</a>
-    <a href="/you" class="tab current" aria-current="page">You</a>
-  </nav>
+  {% set feed = "you" %}{% include "_feed_tabs.html" %}
   <div class="toolbar">
     <details class="menu">
       <summary class="btn">Add activity</summary>
