@@ -808,3 +808,13 @@ img.avatar { object-fit: cover; padding: 0; background: var(--accent-soft); }
 .foot-links { margin-top: .4rem; }
 .foot-links a { color: var(--ink-3); }
 .invite-landing { padding-top: 2rem; }
+
+/* search */
+.search-form { display: flex; gap: .5rem; margin: .5rem 0 1rem; }
+.search-form input[type=search] { flex: 1; min-width: 0; font: inherit; padding: .55rem .75rem; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--paper); color: var(--ink); }
+.search-error, .search-pending { padding: .9rem 1rem; color: var(--ink-2); }
+.remote-object { padding: 1rem; margin-bottom: .75rem; overflow-wrap: anywhere; }
+.remote-object p { margin: 0 0 .5rem; }
+.remote-object p:last-child { margin: 0; }
+.remote-summary { color: var(--ink-2); margin: -.25rem 0 .5rem; overflow-wrap: anywhere; }
+.narrow .section-title { margin-top: 1.25rem; }

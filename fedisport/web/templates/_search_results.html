@@ -1,0 +1,54 @@
+{# Search results: the page includes it, and htmx swaps it in while typing. #}
+{% from "_avatar.html" import avatar %}
+{% macro remote_row(a) -%}
+<li class="person">
+  <a href="{{ remote_profile_url(a) }}" class="person-id" rel="noopener nofollow" target="_blank">
+    {{ avatar(none, "sm", name=(a.display_name or a.username)) }}
+    <span><strong>{{ a.display_name or a.username }}</strong><small>@{{ a.username }}@{{ a.domain }}</small></span>
+  </a>
+  <div class="person-actions"><small class="muted">On {{ a.domain }}</small></div>
+</li>
+{%- endmacro %}
+{% if pending %}
+<p class="search-pending card">{% if pending.href %}<a href="{{ pending.href }}">{{ pending.text }}</a>{% else %}{{ pending.text }}{% endif %}</p>
+{% endif %}
+  {% if error %}
+  <p class="search-error card" role="status">{{ error }}</p>
+  {% endif %}
+
+  {% if remote %}
+  {% if obj %}
+  <article class="card remote-object">
+    <p class="muted">A {{ obj.type|lower }} by <strong>{{ remote.display_name or remote.username }}</strong>{% if obj.published %} · {{ obj.published[:10] }}{% endif %}</p>
+    {% if obj.excerpt %}<p>{{ obj.excerpt }}</p>{% endif %}
+    <p><a href="{{ obj.url }}" rel="noopener nofollow" target="_blank">Open on {{ remote.domain }}</a></p>
+  </article>
+  {% endif %}
+  <ul class="people card">{{ remote_row(remote) }}</ul>
+  {% if remote_summary(remote) %}<p class="remote-summary">{{ remote_summary(remote) }}</p>{% endif %}
+  <p class="hint">Following people on other servers comes with federation. For now this shows who they are and links to their page.</p>
+  {% endif %}
+
+  {% if q and not remote and not error and not pending %}
+  {% if people %}
+  <h2 class="section-title">On this server</h2>
+  <ul class="people card">
+    {% for person in people %}
+    <li class="person">
+      <a href="/@{{ person.username }}" class="person-id">
+        {{ avatar(person, "sm") }}
+        <span><strong>{{ person.display_name }}</strong><small>@{{ person.username }}</small></span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% if known %}
+  <h2 class="section-title">Elsewhere, looked up before</h2>
+  <ul class="people card">{% for a in known %}{{ remote_row(a) }}{% endfor %}</ul>
+  {% endif %}
+  {% if not people and not known %}
+  <p class="muted">No one here matches “{{ q }}”.</p>
+  {% endif %}
+  {% endif %}
+

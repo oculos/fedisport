@@ -492,6 +492,9 @@ class InstanceSettings(Base):
     invites_per_user: Mapped[int] = mapped_column(default=5)
     invite_days: Mapped[int] = mapped_column(default=14)
     default_profile_mode: Mapped[str] = mapped_column(Text, default="approval")
+    # the instance actor's keypair (federation/instance.py), private part encrypted with the KEK
+    actor_public_key_pem: Mapped[str | None] = mapped_column(Text)
+    actor_private_key: Mapped[str | None] = mapped_column(Text)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )

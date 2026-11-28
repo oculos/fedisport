@@ -36,5 +36,6 @@
     }
   ],
   "loginTheme": "fedisport",
-  "editUsernameAllowed": false
+  "editUsernameAllowed": false,
+  "accountTheme": "fedisport"
 }

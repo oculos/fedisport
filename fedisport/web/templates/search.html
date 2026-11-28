@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}{% if q %}{{ q }} · {% endif %}Search · Fedisport{% endblock %}
+
+{% block content %}
+<section class="narrow">
+  <h1 class="page-title">Search</h1>
+  <form class="search-form" method="get" action="/search" role="search">
+    <label class="sr-only" for="search-q">Search</label>
+    <input id="search-q" type="search" name="q" value="{{ q }}" placeholder="Name, @user@server or a link" autocomplete="off" spellcheck="false" {% if not q %}autofocus{% endif %}
+           hx-get="/search" hx-trigger="input changed delay:250ms, search" hx-target="#search-results" hx-replace-url="true" hx-sync="this:replace">
+    <button class="btn" type="submit">Search</button>
+  </form>
+
+  <div id="search-results" aria-live="polite">
+  {% include "_search_results.html" %}
+  </div>
+  <p class="hint">Find people here by name or handle. For someone on another server, type their full address, like <code>@someone@mastodon.social</code>, or paste a link to their profile or to one of their posts.</p>
+</section>
+{% endblock %}

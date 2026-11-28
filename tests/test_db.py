@@ -2611,3 +2611,179 @@ def test_everyone_feed_shows_only_what_profiles_would(web):
     assert "Every friend public" in web.get("/").text
     web.cookies.clear()
     assert web.get("/everyone", follow_redirects=False).status_code in (302, 303, 401)
+
+
+async def _seed_search():
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from fedisport.config import get_settings
+
+    engine = create_async_engine(get_settings().database_url)
+    async with async_sessionmaker(engine, expire_on_commit=False)() as s:
+        ids = {}
+        for name, mode in (
+            ("seek_me", "approval"),
+            ("seek_open", "open"),
+            ("seek_hidden", "private"),
+        ):
+            u = await make_user(s, name)
+            u.profile_mode = mode
+            ids[name] = u
+        await s.commit()
+        ids = {k: v.id for k, v in ids.items()}
+    await engine.dispose()
+    return ids
+
+
+def test_search_finds_people_here_and_elsewhere(web, monkeypatch):
+    import anyio
+
+    from fedisport.config import get_settings
+    from fedisport.federation import fetch
+    from fedisport.federation.fetch import FetchError
+
+    ids = anyio.run(_seed_search)
+    login_as(web, ids["seek_me"])
+    assert 'href="/search"' in web.get("/you").text  # the button in the top bar
+
+    # by name: open and approval profiles, never a private one
+    page = web.get("/search?q=seek_").text
+    assert "@seek_open" in page and "@seek_me" in page and "@seek_hidden" not in page
+    assert "No one here matches" in web.get("/search?q=zzznobody").text
+
+    # our own handles and URLs go straight to the page
+    domain = get_settings().domain
+    r = web.get(f"/search?q=@seek_open@{domain}", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/@seek_open"
+    r = web.get(f"/search?q=@seek_hidden@{domain}", follow_redirects=False)
+    assert r.status_code == 200 and "No one here is called" in r.text
+    base = get_settings().public_url
+    r = web.get(f"/search?q={base}/@seek_open", follow_redirects=False)
+    assert r.headers["location"] == "/@seek_open"
+    r = web.get(f"/search?q={base}/activities/5", follow_redirects=False)
+    assert r.headers["location"] == "/activities/5"
+
+    # someone elsewhere: WebFinger, then their actor document; remembered for next time
+    calls = []
+
+    async def fake_get_json(url, accept=fetch.AP_ACCEPT, signer=None):
+        assert signer is not None  # every lookup is signed as the instance actor
+        calls.append(url)
+        if "/.well-known/webfinger" in url:
+            assert "resource=acct%3Arunner%40remote.example" in url
+            return {
+                "links": [
+                    {
+                        "rel": "self",
+                        "type": "application/activity+json",
+                        "href": "https://remote.example/users/runner",
+                    }
+                ]
+            }, url
+        if url == "https://remote.example/users/runner":
+            return {
+                "id": url,
+                "type": "Person",
+                "preferredUsername": "runner",
+                "name": "Rita <b>Runner</b>",
+                "summary": "<p>Trail &amp; road</p>",
+                "inbox": url + "/inbox",
+                "url": "https://remote.example/@runner",
+            }, url
+        if url == "https://remote.example/@runner/42":
+            return {
+                "id": "https://remote.example/users/runner/statuses/42",
+                "type": "Note",
+                "attributedTo": "https://remote.example/users/runner",
+                "content": "<p>Long run today</p>",
+                "url": url,
+                "published": "2026-11-27T08:00:00Z",
+            }, url
+        raise FetchError("remote.example doesn't know that address")
+
+    monkeypatch.setattr(fetch, "get_json", fake_get_json)
+    page = web.get("/search?q=@runner@remote.example").text
+    assert "Rita Runner" in page and "@runner@remote.example" in page
+    assert "Trail &amp; road" in page and 'href="https://remote.example/@runner"' in page
+    n = len(calls)
+    web.get("/search?q=runner@remote.example")
+    assert len(calls) == n  # cached: no second fetch
+    assert "@runner@remote.example" in web.get("/search?q=rita").text  # looked up before
+
+    page = web.get("/search?q=https://remote.example/@runner/42").text
+    assert "Long run today" in page and "Open on remote.example" in page
+
+    # a post whose author is on another server is refused
+    async def lying(url, accept=fetch.AP_ACCEPT, signer=None):
+        return {"id": url, "type": "Note", "attributedTo": "https://other.example/users/x"}, url
+
+    monkeypatch.setattr(fetch, "get_json", lying)
+    assert (
+        "claims an author on another server"
+        in web.get("/search?q=https://remote.example/notes/1").text
+    )
+
+    # live (htmx, while typing): just the results, and never a remote fetch
+    async def no_fetch(*a, **kw):
+        raise AssertionError("typing must not fetch")
+
+    monkeypatch.setattr(fetch, "get_json", no_fetch)
+    hx = {"HX-Request": "true"}
+    part = web.get("/search?q=seek_op", headers=hx)
+    assert "<html" not in part.text and "@seek_open" in part.text
+    assert (
+        "Press Enter to look up @someone@far.example"
+        in web.get("/search?q=@someone@far.example", headers=hx).text
+    )
+    assert "Rita Runner" in web.get("/search?q=@runner@remote.example", headers=hx).text  # cached
+    part = web.get(f"/search?q=@seek_open@{domain}", headers=hx, follow_redirects=False)
+    assert part.status_code == 200 and "@seek_open" in part.text
+    assert 'href="/@seek_open"' in web.get(f"/search?q={base}/@seek_open", headers=hx).text
+    assert 'hx-get="/search"' in web.get("/search").text
+
+    web.cookies.clear()
+    assert web.get("/search?q=x", follow_redirects=False).status_code in (302, 303, 401)
+
+    # the instance actor that signed those lookups, and its key verifies a signature
+    import base64
+
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import padding
+    from cryptography.hazmat.primitives.serialization import load_pem_public_key
+
+    from fedisport.federation.signing import signing_string
+
+    r = web.get("/actor")
+    assert r.headers["content-type"].startswith("application/activity+json")
+    doc = r.json()
+    assert doc["id"] == f"{base}/actor" and doc["type"] == "Application"
+    assert doc["publicKey"]["id"] == f"{base}/actor#main-key"
+    assert "PRIVATE" not in r.text
+    import anyio as _anyio
+
+    from fedisport import db as dbmod
+    from fedisport.federation import instance
+
+    async def sign_one():
+        async with dbmod.get_sessionmaker()() as s:
+            return (await instance.signer(s))(
+                "GET", "https://remote.example/users/x?a=1", "remote.example"
+            )
+
+    h = _anyio.run(sign_one)
+    fields = dict(p.split("=", 1) for p in h["Signature"].split(","))
+    assert fields["keyId"].strip('"') == f"{base}/actor#main-key"
+    sig = base64.b64decode(fields["signature"].strip('"'))
+    load_pem_public_key(doc["publicKey"]["publicKeyPem"].encode()).verify(
+        sig,
+        signing_string(
+            "GET", "https://remote.example/users/x?a=1", "remote.example", h["Date"]
+        ).encode(),
+        padding.PKCS1v15(),
+        hashes.SHA256(),
+    )
+    assert web.get("/actor").json()["publicKey"] == doc["publicKey"]  # made once, then kept
+    domain = get_settings().domain
+    jrd = web.get(f"/.well-known/webfinger?resource=acct:{domain}@{domain}").json()
+    assert jrd["links"][0]["href"] == f"{base}/actor"
+    assert web.get(f"/.well-known/webfinger?resource=acct:seek_open@{domain}").status_code == 404

@@ -24,6 +24,7 @@ from fedisport.ingest.privacy import PrivacyZone, trim
 from fedisport.web import account as account_routes
 from fedisport.web import activities as activity_routes
 from fedisport.web import admin as admin_routes
+from fedisport.web import federation as federation_routes
 from fedisport.web import gear as gear_routes
 from fedisport.web import imports as import_routes
 from fedisport.web import interactions as interaction_routes
@@ -31,6 +32,7 @@ from fedisport.web import maps as map_routes
 from fedisport.web import photos as photo_routes
 from fedisport.web import picture as picture_routes
 from fedisport.web import profile, routeviz
+from fedisport.web import search as search_routes
 from fedisport.web import settings as settings_routes
 from fedisport.web import social as social_routes
 from fedisport.web.common import DB, HERE, render
@@ -87,6 +89,8 @@ def create_app(with_queue: bool = True) -> FastAPI:
     app.include_router(interaction_routes.router)
     app.include_router(admin_routes.router)
     app.include_router(account_routes.router)
+    app.include_router(search_routes.router)
+    app.include_router(federation_routes.router)
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
