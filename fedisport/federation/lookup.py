@@ -144,14 +144,16 @@ async def remember(db: AsyncSession, doc: dict, uri: str) -> Actor:
     elif actor.user_id is not None:
         return actor  # one of ours: never overwritten from outside
     key = doc.get("publicKey")
-    software_hint = "fedisport" if "fedisport" in str(doc.get("@context", "")) else None
+    if isinstance(key, list):
+        key = next((k for k in key if isinstance(k, dict)), None)
     actor.inbox = inbox
     actor.shared_inbox = _first((doc.get("endpoints") or {}).get("sharedInbox"))
     actor.username = username[:200]
     actor.domain = host
     actor.display_name = _text(doc.get("name"), 200) or None
     actor.public_key_pem = key.get("publicKeyPem") if isinstance(key, dict) else None
-    actor.is_fedisport = actor.is_fedisport or software_hint == "fedisport"
+    actor.software = await software_of(db, host, actor)
+    actor.is_fedisport = actor.software == "fedisport"
     actor.data = {
         k: doc.get(k)
         for k in ("id", "type", "preferredUsername", "name", "summary", "url", "icon")
@@ -160,6 +162,36 @@ async def remember(db: AsyncSession, doc: dict, uri: str) -> Actor:
     actor.fetched_at = datetime.now(UTC)
     await db.flush()
     return actor
+
+
+async def software_of(db: AsyncSession, host: str, actor: Actor | None = None) -> str | None:
+    """What a server runs, from its NodeInfo (lower-case name, "fedisport" for ours).
+    Asked once a week per server; another account there already knows."""
+    known = await db.scalar(
+        select(Actor.software).where(
+            Actor.domain == host,
+            Actor.software.is_not(None),
+            Actor.fetched_at > datetime.now(UTC) - timedelta(days=7),
+        )
+    )
+    if known:
+        return known
+    try:
+        links, _ = await fetch.get_json(f"https://{host}/.well-known/nodeinfo", fetch.JRD_ACCEPT)
+        hrefs = [
+            link.get("href")
+            for link in links.get("links") or []
+            if isinstance(link, dict)
+            and str(link.get("rel", "")).startswith("http://nodeinfo.diaspora.software/ns/schema/")
+        ]
+        href = next((h for h in reversed(hrefs) if isinstance(h, str)), None)
+        if not href or (urlsplit(href).hostname or "").lower() != host:
+            return actor.software if actor else None
+        info, _ = await fetch.get_json(href, "application/json")
+        name = (info.get("software") or {}).get("name")
+        return str(name).lower()[:60] if name else None
+    except FetchError:
+        return actor.software if actor else None
 
 
 async def cached_account(db: AsyncSession, user: str, domain: str) -> Actor | None:

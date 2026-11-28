@@ -8,8 +8,8 @@ Every page, image and feed asks here; nothing else compares visibilities. The ru
 - anyone else sees public activities, and only on an open profile: an approval-only
   profile shows strangers its header and nothing more.
 
-Follows are between actors, not users, so the same rows carry follows from other servers
-once federation arrives (M3). For now every actor is a local user's.
+Follows are between actors, not users, so the same rows carry follows to and from other
+servers. A remote actor has no user_id; its follows travel as ActivityPub (federation/).
 """
 
 from dataclasses import dataclass
@@ -36,7 +36,46 @@ class Access:
 
 
 def actor_uri(username: str) -> str:
-    return f"https://{get_settings().domain}/users/{username}"
+    return f"{get_settings().public_url}/users/{username}"
+
+
+@dataclass(frozen=True, slots=True)
+class Person:
+    """Someone in a list (People, notifications), from here or another server."""
+
+    actor_id: int
+    name: str
+    handle: str  # "@ana" here, "@ana@far.example" elsewhere
+    href: str
+    user: User | None  # None when remote
+    remote: bool
+
+
+def person_of(actor: Actor, user: User | None) -> Person:
+    if user is not None:
+        return Person(
+            actor.id, user.display_name, f"@{user.username}", f"/@{user.username}", user, False
+        )
+    from fedisport.federation.lookup import profile_url
+
+    return Person(
+        actor.id,
+        actor.display_name or actor.username,
+        f"@{actor.username}@{actor.domain}",
+        profile_url(actor),
+        None,
+        True,
+    )
+
+
+async def local_user_for_uri(db: AsyncSession, uri: str | None) -> User | None:
+    """The local user an actor URI names (their actor row may not exist yet)."""
+    if not uri:
+        return None
+    prefix = f"{get_settings().public_url}/users/"
+    if not uri.startswith(prefix):
+        return None
+    return await db.scalar(select(User).where(User.username == uri[len(prefix) :].lower()))
 
 
 async def local_actor(db: AsyncSession, user: User) -> Actor:
@@ -211,20 +250,47 @@ async def unfollow(db: AsyncSession, viewer: User, owner: User) -> bool:
     return await _drop(db, viewer.id, owner.id)
 
 
-async def remove_follower(db: AsyncSession, owner: User, follower_user_id: int) -> bool:
-    """Decline a request, or remove someone who follows you."""
-    return await _drop(db, follower_user_id, owner.id)
+async def remove_follower(db: AsyncSession, owner: User, follower_actor_id: int) -> bool:
+    """Decline a request, or remove someone who follows you (a remote one is told)."""
+    f = await _follow_of(db, follower_actor_id, owner)
+    if f is None:
+        return False
+    follower = await db.get(Actor, follower_actor_id)
+    if follower.user_id is None:
+        from fedisport.federation import outbox
+
+        me = actor_uri(owner.username)
+        await outbox.send(owner, follower, outbox.answer("Reject", me, follower.uri, f.ap_id))
+    await db.delete(f)
+    await db.flush()
+    return True
 
 
-async def accept(db: AsyncSession, owner: User, follower_user_id: int) -> bool:
-    f = await db.scalar(_follow_between(follower_user_id, owner.id))
+async def _follow_of(db: AsyncSession, follower_actor_id: int, owner: User) -> Follow | None:
+    them = aliased(Actor)
+    return await db.scalar(
+        select(Follow)
+        .join(them, them.id == Follow.followed_id)
+        .where(Follow.follower_id == follower_actor_id, them.user_id == owner.id)
+    )
+
+
+async def accept(db: AsyncSession, owner: User, follower_actor_id: int) -> bool:
+    f = await _follow_of(db, follower_actor_id, owner)
     if f is None or f.state != "pending":
         return False
     f.state, f.accepted_at = "accepted", datetime.now(UTC)
     await db.flush()
+    follower = await db.get(Actor, follower_actor_id)
+    if follower.user_id is None:  # from another server: tell it
+        from fedisport.federation import outbox
+
+        me = actor_uri(owner.username)
+        await outbox.send(owner, follower, outbox.answer("Accept", me, follower.uri, f.ap_id))
+        return True
     from fedisport.domain.interactions import notify
 
-    await notify(db, follower_user_id, "follow_accepted", owner)
+    await notify(db, follower.user_id, "follow_accepted", owner)
     return True
 
 
@@ -234,8 +300,8 @@ async def accept_all_pending(db: AsyncSession, owner: User) -> int:
     if actor is None:
         return 0
     waiting = (
-        await db.scalars(
-            select(Actor.user_id)
+        await db.execute(
+            select(Actor, Follow.ap_id)
             .join(Follow, Follow.follower_id == Actor.id)
             .where(Follow.followed_id == actor, Follow.state == "pending")
         )
@@ -246,10 +312,14 @@ async def accept_all_pending(db: AsyncSession, owner: User) -> int:
         .values(state="accepted", accepted_at=datetime.now(UTC))
     )
     from fedisport.domain.interactions import notify
+    from fedisport.federation import outbox
 
-    for uid in waiting:
-        if uid is not None:
-            await notify(db, uid, "follow_accepted", owner)
+    for follower, ap_id in waiting:
+        if follower.user_id is not None:
+            await notify(db, follower.user_id, "follow_accepted", owner)
+        else:
+            me = actor_uri(owner.username)
+            await outbox.send(owner, follower, outbox.answer("Accept", me, follower.uri, ap_id))
     return len(waiting)
 
 
@@ -284,29 +354,176 @@ async def counts(db: AsyncSession, user: User) -> tuple[int, int]:
     return rows.get(True, 0), rows.get(False, 0)
 
 
-async def people(db: AsyncSession, user: User, kind: str) -> list[tuple[User, Follow]]:
-    """kind: 'requests' (waiting for you), 'followers', 'following'. Newest first."""
+async def people(db: AsyncSession, user: User, kind: str) -> list[tuple[Person, Follow]]:
+    """kind: 'requests' (waiting for you), 'followers', 'following'. Newest first.
+    Remote people included; local ones that are suspended are left out."""
     me, other = aliased(Actor), aliased(Actor)
     if kind == "following":
         mine, theirs = Follow.follower_id, Follow.followed_id
-    else:
-        mine, theirs = Follow.followed_id, Follow.follower_id
-    state = "pending" if kind == "requests" else "accepted"
-    if kind == "following":
         state_clause = Follow.state.in_(("pending", "accepted"))  # your requests show too
     else:
-        state_clause = Follow.state == state
+        mine, theirs = Follow.followed_id, Follow.follower_id
+        state_clause = Follow.state == ("pending" if kind == "requests" else "accepted")
     rows = await db.execute(
-        select(User, Follow)
-        .join(other, other.user_id == User.id)
+        select(other, User, Follow)
         .join(Follow, theirs == other.id)
         .join(me, me.id == mine)
-        .where(me.user_id == user.id, state_clause)
+        .outerjoin(User, User.id == other.user_id)
+        .where(
+            me.user_id == user.id,
+            state_clause,
+            other.user_id.is_(None) | User.suspended_at.is_(None),
+        )
         .order_by(Follow.created_at.desc())
     )
-    return [(u, f) for u, f in rows.all()]
+    return [(person_of(a, u), f) for a, u, f in rows.all()]
 
 
 async def forget_user(db: AsyncSession, user_id: int) -> None:
     """For account deletion later: the actor row cascades its follows."""
     await db.execute(delete(Actor).where(Actor.user_id == user_id))
+
+
+# --- following people on other servers ------------------------------------------------
+
+
+async def remote_follow_state(db: AsyncSession, viewer: User, actor: Actor) -> str | None:
+    me = await db.scalar(select(Actor.id).where(Actor.user_id == viewer.id))
+    if me is None:
+        return None
+    return await db.scalar(
+        select(Follow.state).where(Follow.follower_id == me, Follow.followed_id == actor.id)
+    )
+
+
+async def follow_remote(db: AsyncSession, viewer: User, actor: Actor) -> str:
+    """Ask to follow someone on another Fedisport server: pending until their server
+    answers (an open profile answers at once)."""
+    from fedisport.federation import outbox
+
+    if actor.user_id is not None:
+        raise SocialError("That's someone on this server")
+    if not actor.is_fedisport:
+        raise SocialError("Following people on other kinds of servers comes later")
+    me = await local_actor(db, viewer)
+    existing = await db.scalar(
+        select(Follow).where(Follow.follower_id == me.id, Follow.followed_id == actor.id)
+    )
+    if existing:
+        return existing.state
+    ap_id = outbox.new_id(me.uri, "follows")
+    db.add(Follow(follower_id=me.id, followed_id=actor.id, state="pending", ap_id=ap_id))
+    await db.flush()
+    await outbox.send(viewer, actor, outbox.follow(me.uri, actor.uri, ap_id))
+    return "pending"
+
+
+async def unfollow_remote(db: AsyncSession, viewer: User, actor: Actor) -> bool:
+    from fedisport.federation import outbox
+
+    me = await db.scalar(select(Actor).where(Actor.user_id == viewer.id))
+    if me is None:
+        return False
+    f = await db.scalar(
+        select(Follow).where(Follow.follower_id == me.id, Follow.followed_id == actor.id)
+    )
+    if f is None:
+        return False
+    if f.ap_id:
+        await outbox.send(viewer, actor, outbox.undo_follow(me.uri, actor.uri, f.ap_id))
+    await db.delete(f)
+    await db.flush()
+    return True
+
+
+async def receive_follow(db: AsyncSession, sender: Actor, target: str | None, ap_id) -> str:
+    """Someone elsewhere follows one of ours: the profile's mode decides, as here."""
+    from fedisport.domain.interactions import notify
+    from fedisport.federation import outbox
+
+    owner = await local_user_for_uri(db, target)
+    ap_id = ap_id if isinstance(ap_id, str) else None
+    if owner is None or not profile_exists(owner, Access()):
+        if owner is not None:  # private or suspended: say no
+            await outbox.send(
+                owner, sender, outbox.answer("Reject", actor_uri(owner.username), sender.uri, ap_id)
+            )
+        return "rejected"
+    me = await local_actor(db, owner)
+    f = await db.scalar(
+        select(Follow).where(Follow.follower_id == sender.id, Follow.followed_id == me.id)
+    )
+    if f is None:
+        accepted = owner.profile_mode == "open"
+        f = Follow(
+            follower_id=sender.id,
+            followed_id=me.id,
+            state="accepted" if accepted else "pending",
+            accepted_at=datetime.now(UTC) if accepted else None,
+            ap_id=ap_id,
+        )
+        db.add(f)
+        await db.flush()
+        if accepted:
+            await notify(db, owner.id, "follow", sender)
+    elif ap_id and f.ap_id != ap_id:
+        f.ap_id = ap_id  # a repeated Follow: answer the new one
+        await db.flush()
+    if f.state == "accepted":
+        await outbox.send(owner, sender, outbox.answer("Accept", me.uri, sender.uri, f.ap_id))
+    return f.state
+
+
+async def _our_follow_of(db: AsyncSession, sender: Actor, follow: dict) -> Follow | None:
+    """Our Follow of sender that an Accept/Reject refers to: by its id, or (servers that
+    don't echo the id) by who follows whom."""
+    fid = follow.get("id") if isinstance(follow.get("id"), str) else None
+    if fid:
+        f = await db.scalar(select(Follow).where(Follow.ap_id == fid))
+        if f is not None and f.followed_id == sender.id:
+            return f
+    follower = await local_user_for_uri(db, follow.get("actor"))
+    if follower is None or follow.get("object") not in (None, sender.uri):
+        return None
+    me = await db.scalar(select(Actor.id).where(Actor.user_id == follower.id))
+    return await db.scalar(
+        select(Follow).where(Follow.follower_id == me, Follow.followed_id == sender.id)
+    )
+
+
+async def receive_answer(db: AsyncSession, sender: Actor, kind: str, follow: dict) -> None:
+    from fedisport.domain.interactions import notify
+
+    f = await _our_follow_of(db, sender, follow)
+    if f is None:
+        return
+    follower = await db.get(Actor, f.follower_id)
+    if follower is None or follower.user_id is None:
+        return
+    if kind == "Reject":
+        await db.delete(f)
+    elif f.state == "pending":
+        f.state, f.accepted_at = "accepted", datetime.now(UTC)
+        await notify(db, follower.user_id, "follow_accepted", sender)
+    await db.flush()
+
+
+async def receive_undo_follow(db: AsyncSession, sender: Actor, follow: dict) -> None:
+    """Someone elsewhere stops following (or withdraws a request)."""
+    f = None
+    fid = follow.get("id") if isinstance(follow.get("id"), str) else None
+    if fid:
+        f = await db.scalar(
+            select(Follow).where(Follow.ap_id == fid, Follow.follower_id == sender.id)
+        )
+    if f is None:
+        owner = await local_user_for_uri(db, follow.get("object"))
+        if owner is None:
+            return
+        me = await db.scalar(select(Actor.id).where(Actor.user_id == owner.id))
+        f = await db.scalar(
+            select(Follow).where(Follow.follower_id == sender.id, Follow.followed_id == me)
+        )
+    if f is not None:
+        await db.delete(f)
+        await db.flush()

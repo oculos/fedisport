@@ -7,7 +7,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import select
 
 from fedisport.auth import oidc
-from fedisport.db.models import User
+from fedisport.db.models import Actor, User
 from fedisport.domain import social
 from fedisport.web.common import DB, render, safe_back
 from fedisport.web.feed import feed_page
@@ -62,7 +62,8 @@ async def answer(
     request: Request, db: DB, follower_id: int, action: str, csrf: Annotated[str, Form()],
     uid: int = oidc.RequireUser,
 ):  # fmt: skip
-    """accept or decline a request; remove a follower (both are the same delete)."""
+    """accept or decline a request; remove a follower (both are the same delete).
+    follower_id is the follower's actor id: they may be on another server."""
     oidc.check_csrf(request, csrf)
     me = await db.get(User, uid)
     if action == "accept":
@@ -73,6 +74,34 @@ async def answer(
         raise HTTPException(404)
     await db.commit()
     return RedirectResponse(safe_back(request, "/follows"), status_code=303)
+
+
+@router.post("/actors/{actor_id:int}/{action}")
+async def remote_follow(
+    request: Request, db: DB, actor_id: int, action: str, csrf: Annotated[str, Form()],
+    uid: int = oidc.RequireUser,
+):  # fmt: skip
+    """Follow or unfollow someone on another server (found through search)."""
+    oidc.check_csrf(request, csrf)
+    me = await db.get(User, uid)
+    actor = await db.get(Actor, actor_id)
+    if actor is None or actor.user_id is not None:
+        raise HTTPException(404)
+    if action == "follow":
+        try:
+            state = await social.follow_remote(db, me, actor)
+        except social.SocialError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        if state == "pending":
+            request.session["flash"] = [f"Request sent to {actor.domain}."]
+    elif action == "unfollow":
+        await social.unfollow_remote(db, me, actor)
+    else:
+        raise HTTPException(404)
+    await db.commit()
+    return RedirectResponse(
+        safe_back(request, f"/search?q=@{actor.username}@{actor.domain}"), status_code=303
+    )
 
 
 @router.get("/follows", response_class=HTMLResponse)

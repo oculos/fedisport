@@ -50,6 +50,10 @@ async def avatar(request: Request, db: DB, username: str):
 
 @router.get("/@{username}", response_class=HTMLResponse)
 async def profile(request: Request, db: DB, username: str):
+    from fedisport.web import federation as fed
+
+    if fed.wants_activitypub(request):  # another server resolving a profile link
+        return await fed.person(request, db, username)
     viewer = await oidc.current_user(request, db)
     owner = await db.scalar(select(User).where(User.username == username.lower()))
     if owner is None:

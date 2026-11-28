@@ -16,7 +16,7 @@ import nh3
 from fedisport.domain import format as fmt
 
 AS_PUBLIC = "https://www.w3.org/ns/activitystreams#Public"
-FEDISPORT_NS = "https://fedisports.no/ns#"
+FEDISPORT_NS = "https://fedisport.no/ns#"
 
 CONTEXT = [
     "https://www.w3.org/ns/activitystreams",

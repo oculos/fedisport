@@ -25,8 +25,21 @@
   </article>
   {% endif %}
   <ul class="people card">{{ remote_row(remote) }}</ul>
+  {% if remote.is_fedisport %}
+  <form method="post" action="/actors/{{ remote.id }}/{{ 'unfollow' if remote_state else 'follow' }}" class="remote-follow">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% if remote_state == "accepted" %}
+    <button class="btn btn-quiet follow-on" type="submit" title="Unfollow"><span class="when-idle">Following</span><span class="when-hover">Unfollow</span></button>
+    {% elif remote_state == "pending" %}
+    <button class="btn btn-quiet" type="submit" title="Withdraw the request">Requested</button>
+    {% else %}
+    <button class="btn" type="submit">Follow</button>
+    {% endif %}
+    <small class="muted">On a Fedisport server</small>
+  </form>
+  {% endif %}
   {% if remote_summary(remote) %}<p class="remote-summary">{{ remote_summary(remote) }}</p>{% endif %}
-  <p class="hint">Following people on other servers comes with federation. For now this shows who they are and links to their page.</p>
+  {% if not remote.is_fedisport %}<p class="hint">{{ remote.domain }} runs {{ (remote.software or "other software")|capitalize }}. Following people there comes later; for now this shows who they are and links to their page.</p>{% endif %}
   {% endif %}
 
   {% if q and not remote and not error and not pending %}

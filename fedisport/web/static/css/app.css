@@ -818,3 +818,4 @@ img.avatar { object-fit: cover; padding: 0; background: var(--accent-soft); }
 .remote-object p:last-child { margin: 0; }
 .remote-summary { color: var(--ink-2); margin: -.25rem 0 .5rem; overflow-wrap: anywhere; }
 .narrow .section-title { margin-top: 1.25rem; }
+.remote-follow { display: flex; align-items: center; gap: .75rem; margin: -.25rem 0 .75rem; }

@@ -7,12 +7,12 @@
   {% if rows %}
   <ul class="notes card">
     {% for n in rows %}
-    {% set link = "/activities/" ~ n.activity_id ~ ("#comments" if n.kind in ("comment", "reply") else "") if n.activity_id else "/@" ~ n.who.username %}
+    {% set link = "/activities/" ~ n.activity_id ~ ("#comments" if n.kind in ("comment", "reply") else "") if n.activity_id else n.who.href %}
     <li class="note{% if n.unread %} unread{% endif %}">
       <a href="{{ link }}">
-        {{ avatar(n.who, "sm") }}
+        {{ avatar(n.who.user, "sm", name=n.who.name) }}
         <span class="note-text">
-          <strong>{{ n.who.display_name }}</strong>
+          <strong>{{ n.who.name }}</strong>{% if n.who.remote %} <small class="muted">{{ n.who.handle }}</small>{% endif %}
           {% if n.kind == "follow" %}started following you
           {% elif n.kind == "follow_accepted" %}accepted your follow request
           {% elif n.kind == "like" %}liked <em>{{ n.activity_title }}</em>

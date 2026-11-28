@@ -4,7 +4,7 @@ Queues and priorities (workers fetch by priority DESC, then age, across queues):
   ingest       single uploads, priority 10: never wait behind someone's import
   import       archive unpacking and imported files, priority 0
   maintenance  sweeps, route recomputes
-`federation_in` / `federation_out` arrive with M3.
+  federation_out  signed deliveries to other servers' inboxes, retried with backoff
 
 Imports are *pumped*: each keeps only IMPORT_IN_FLIGHT files queued, and every
 finished file queues the next. Several imports then share the workers fairly,
@@ -317,3 +317,18 @@ async def expire_exports_job(timestamp: int | None = None) -> None:
         n = await expire_exports(db)
     if n:
         log.info("expired %s exports", n)
+
+
+DELIVERY_RETRY = procrastinate.RetryStrategy(max_attempts=7, exponential_wait=6)  # ~3 h in all
+
+
+@app.task(name="federation.deliver", queue="federation_out", retry=DELIVERY_RETRY)
+async def deliver(inbox: str, activity: dict, sender_id: int) -> None:
+    from fedisport.federation import outbox
+
+    async with get_sessionmaker()() as db:
+        await outbox.deliver_now(db, inbox, activity, sender_id)
+
+
+async def enqueue_delivery(inbox: str, activity: dict, sender_id: int) -> None:
+    await deliver.defer_async(inbox=inbox, activity=activity, sender_id=sender_id)

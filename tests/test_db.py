@@ -1793,7 +1793,10 @@ def test_follows_requests_and_what_followers_see(web):
     assert 'class="nav-badge">1' in home
     people = web.get("/follows").text
     assert "Circle_Cy" in people and "Accept" in people
-    assert post(f"/follows/{ids['cy']}/accept").status_code == 303
+    import re as _re
+
+    cy_actor = _re.search(r'action="/follows/(\d+)/accept"', people).group(1)
+    assert post(f"/follows/{cy_actor}/accept").status_code == 303
     assert 'class="nav-badge"' not in web.get("/").text
 
     # now cy sees public and followers-only, never private, in the feed and on the page
@@ -1812,7 +1815,7 @@ def test_follows_requests_and_what_followers_see(web):
 
     # ana removes cy: back to a stranger
     login_as(web, ids["ana"])
-    assert post(f"/follows/{ids['cy']}/remove").status_code == 303
+    assert post(f"/follows/{cy_actor}/remove").status_code == 303
     login_as(web, ids["cy"])
     assert not sees("ana_followers") and not sees("ana_public")
     assert re.findall(titles, web.get("/following").text) == ["Bo public"]
@@ -2667,7 +2670,8 @@ def test_search_finds_people_here_and_elsewhere(web, monkeypatch):
     calls = []
 
     async def fake_get_json(url, accept=fetch.AP_ACCEPT, signer=None):
-        assert signer is not None  # every lookup is signed as the instance actor
+        if "nodeinfo" not in url:
+            assert signer is not None  # lookups are signed as the instance actor
         calls.append(url)
         if "/.well-known/webfinger" in url:
             assert "resource=acct%3Arunner%40remote.example" in url
@@ -2786,4 +2790,320 @@ def test_search_finds_people_here_and_elsewhere(web, monkeypatch):
     domain = get_settings().domain
     jrd = web.get(f"/.well-known/webfinger?resource=acct:{domain}@{domain}").json()
     assert jrd["links"][0]["href"] == f"{base}/actor"
-    assert web.get(f"/.well-known/webfinger?resource=acct:seek_open@{domain}").status_code == 404
+    person = web.get(f"/.well-known/webfinger?resource=acct:seek_open@{domain}").json()
+    assert person["links"][0]["href"] == f"{base}/users/seek_open"  # people are published
+
+
+# --- federation: publishing, the inbox, following across servers ----------------------
+
+
+async def _seed_fed():
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from fedisport.config import get_settings
+
+    engine = create_async_engine(get_settings().database_url)
+    async with async_sessionmaker(engine, expire_on_commit=False)() as s:
+        ids = {}
+        from sqlalchemy import select as _select
+
+        from fedisport.db.models import User as _User
+
+        for name, mode in (("fed_open", "open"), ("fed_appr", "approval"), ("fed_priv", "private")):
+            u = await s.scalar(_select(_User).where(_User.username == name))  # shared by tests
+            u = u or await make_user(s, name)
+            u.profile_mode = mode
+            ids[name] = u
+        await s.commit()
+        ids = {k: v.id for k, v in ids.items()}
+    await engine.dispose()
+    return ids
+
+
+class _FarServer:
+    """A pretend Fedisport server at far.example (and a Mastodon at masto.example)."""
+
+    _keys = None  # one keypair per server, like a real one (the inbox caches keys)
+
+    def __init__(self):
+        from fedisport.crypto import generate_actor_keypair, generate_secret, load_private_key
+
+        if _FarServer._keys is None:
+            kek = generate_secret()
+            _FarServer._keys = (kek, generate_actor_keypair(kek), generate_actor_keypair(kek))
+        kek, pair, other = _FarServer._keys
+        self.key = load_private_key(kek, pair.encrypted_private)
+        self.uri = "https://far.example/users/rita"
+        self.key_id = self.uri + "#main-key"
+        self.doc = {
+            "@context": ["https://www.w3.org/ns/activitystreams"],
+            "id": self.uri,
+            "type": "Person",
+            "preferredUsername": "rita",
+            "name": "Rita Far",
+            "inbox": self.uri + "/inbox",
+            "endpoints": {"sharedInbox": "https://far.example/inbox"},
+            "url": "https://far.example/@rita",
+            "publicKey": {"id": self.key_id, "owner": self.uri, "publicKeyPem": pair.public_pem},
+        }
+        self.masto = {
+            **self.doc,
+            "id": "https://masto.example/users/max",
+            "preferredUsername": "max",
+            "name": "Max",
+            "inbox": "https://masto.example/users/max/inbox",
+            "endpoints": {},
+            "url": "https://masto.example/@max",
+            "publicKey": {
+                "id": "https://masto.example/users/max#main-key",
+                "owner": "https://masto.example/users/max",
+                "publicKeyPem": other.public_pem,
+            },
+        }
+
+    async def get_json(self, url, accept=None, signer=None):
+        from fedisport.federation.fetch import FetchError
+
+        for host, software, doc in (
+            ("far.example", "fedisport", self.doc),
+            ("masto.example", "mastodon", self.masto),
+        ):
+            if url == f"https://{host}/.well-known/nodeinfo":
+                return {
+                    "links": [
+                        {
+                            "rel": "http://nodeinfo.diaspora.software/ns/schema/2.1",
+                            "href": f"https://{host}/nodeinfo/2.1",
+                        }
+                    ]
+                }, url
+            if url == f"https://{host}/nodeinfo/2.1":
+                return {"software": {"name": software}}, url
+            if url.startswith(f"https://{host}/.well-known/webfinger"):
+                return {
+                    "links": [
+                        {"rel": "self", "type": "application/activity+json", "href": doc["id"]}
+                    ]
+                }, url
+            if url == doc["id"]:
+                return doc, url
+        raise FetchError("not found")
+
+    def post(self, web, path, activity, key=None, key_id=None, body=None):
+        import json
+
+        from fedisport.config import get_settings
+        from fedisport.federation import lookup
+        from fedisport.federation.signing import signer_for
+
+        signed = json.dumps(activity).encode()
+        h = signer_for(key or self.key, key_id or self.key_id)(
+            "POST", f"{get_settings().public_url}{path}", lookup.our_host(), signed
+        )
+        return web.post(
+            path,
+            content=body if body is not None else signed,
+            headers={**h, "Content-Type": "application/activity+json"},
+        )
+
+
+def test_people_are_published_as_their_profile_mode_allows(web):
+    import anyio
+
+    from fedisport.config import get_settings
+
+    anyio.run(_seed_fed)
+    base, domain = get_settings().public_url, get_settings().domain
+    AP = {"Accept": "application/activity+json"}
+
+    doc = web.get("/users/fed_open", headers=AP).json()
+    assert doc["id"] == f"{base}/users/fed_open" and doc["type"] == "Person"
+    assert doc["manuallyApprovesFollowers"] is False
+    assert doc["publicKey"]["id"] == f"{base}/users/fed_open#main-key"
+    assert doc["endpoints"]["sharedInbox"] == f"{base}/inbox"
+    assert "PRIVATE" not in web.get("/users/fed_open", headers=AP).text
+    assert web.get("/users/fed_appr", headers=AP).json()["manuallyApprovesFollowers"] is True
+    assert web.get("/users/fed_priv", headers=AP).status_code == 404
+    assert web.get("/@fed_open", headers=AP).json()["id"] == doc["id"]  # profile links resolve
+    assert web.get("/@fed_priv", headers=AP).status_code == 404
+
+    jrd = web.get(f"/.well-known/webfinger?resource=acct:fed_open@{domain}").json()
+    assert {"rel": "self", "type": "application/activity+json", "href": doc["id"]} in jrd["links"]
+    assert web.get(f"/.well-known/webfinger?resource=acct:fed_priv@{domain}").status_code == 404
+    assert web.get(f"/.well-known/webfinger?resource=acct:nobody@{domain}").status_code == 404
+
+    href = web.get("/.well-known/nodeinfo").json()["links"][0]["href"]
+    assert href == f"{base}/nodeinfo/2.1"
+    info = web.get("/nodeinfo/2.1").json()
+    assert info["software"]["name"] == "fedisport" and info["openRegistrations"] is False
+    assert web.get("/users/fed_open/followers").json()["totalItems"] == 0
+    assert "orderedItems" not in web.get("/users/fed_open/followers").json()  # totals only
+
+
+def test_the_inbox_checks_signatures_and_handles_follows_from_other_servers(web, monkeypatch):
+    import re
+
+    import anyio
+
+    from fedisport import jobs
+    from fedisport.config import get_settings
+    from fedisport.crypto import generate_actor_keypair, generate_secret, load_private_key
+    from fedisport.federation import fetch
+
+    ids = anyio.run(_seed_fed)
+    far = _FarServer()
+    monkeypatch.setattr(fetch, "get_json", far.get_json)
+    sent = []
+
+    async def capture(inbox, activity, sender_id):
+        sent.append((inbox, activity, sender_id))
+
+    monkeypatch.setattr(jobs, "enqueue_delivery", capture)
+    base = get_settings().public_url
+    follow = {"id": "https://far.example/f/1", "type": "Follow", "actor": far.uri,
+              "object": f"{base}/users/fed_open"}  # fmt: skip
+
+    # no signature, a stranger's key, a body other than the one signed, someone else's name
+    assert web.post("/inbox", json=follow).status_code == 401
+    kek = generate_secret()
+    stranger = load_private_key(kek, generate_actor_keypair(kek).encrypted_private)
+    assert far.post(web, "/inbox", follow, key=stranger).status_code == 401
+    assert far.post(web, "/inbox", follow, body=b'{"type":"Follow","actor":"x"}').status_code == 401
+    other = {**follow, "actor": "https://far.example/users/someone-else"}
+    assert far.post(web, "/inbox", other).status_code == 400
+    assert sent == []
+
+    # a follow of an open profile: accepted, and their server is told
+    assert far.post(web, "/users/fed_open/inbox", follow).status_code == 202
+    inbox, accept, sender = sent.pop()
+    assert inbox == "https://far.example/inbox" and sender == ids["fed_open"]
+    assert accept["type"] == "Accept" and accept["object"]["id"] == follow["id"]
+    assert web.get("/users/fed_open/followers").json()["totalItems"] == 1
+    login_as(web, ids["fed_open"])
+    notes = web.get("/notifications").text
+    assert "Rita Far" in notes and "started following you" in notes and "@rita@far.example" in notes
+    assert "@rita@far.example" in web.get("/follows?tab=followers").text
+
+    # an approval profile: a request, answered when its owner accepts
+    req = {**follow, "id": "https://far.example/f/2", "object": f"{base}/users/fed_appr"}
+    assert far.post(web, "/inbox", req).status_code == 202
+    assert sent == []
+    login_as(web, ids["fed_appr"])
+    page = web.get("/follows?tab=requests").text
+    assert "Rita Far" in page
+    actor_id = re.search(r'action="/follows/(\d+)/accept"', page).group(1)
+    token = page.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+    assert web.post(f"/follows/{actor_id}/accept", data={"csrf": token},
+                    follow_redirects=False).status_code == 303  # fmt: skip
+    assert sent.pop()[1]["type"] == "Accept"
+
+    # a private profile says no; an unfollow removes the follow
+    priv = {**follow, "id": "https://far.example/f/3", "object": f"{base}/users/fed_priv"}
+    assert far.post(web, "/inbox", priv).status_code == 202
+    assert sent.pop()[1]["type"] == "Reject"
+    undo = {"id": "https://far.example/u/1", "type": "Undo", "actor": far.uri, "object": follow}
+    assert far.post(web, "/inbox", undo).status_code == 202
+    assert web.get("/users/fed_open/followers").json()["totalItems"] == 0
+
+    # an account deleted on a server we never heard from: nothing to check, nothing to do
+    gone = "https://gone.example/users/x"
+    r = web.post("/inbox", json={"type": "Delete", "actor": gone, "object": gone})
+    assert r.status_code == 202
+
+
+def test_following_someone_on_another_fedisport_server(web, monkeypatch):
+    import anyio
+
+    from fedisport import jobs
+    from fedisport.config import get_settings
+    from fedisport.federation import fetch
+
+    ids = anyio.run(_seed_fed)
+    far = _FarServer()
+    monkeypatch.setattr(fetch, "get_json", far.get_json)
+    sent = []
+
+    async def capture(inbox, activity, sender_id):
+        sent.append((inbox, activity, sender_id))
+
+    monkeypatch.setattr(jobs, "enqueue_delivery", capture)
+    base = get_settings().public_url
+    login_as(web, ids["fed_appr"])
+
+    page = web.get("/search?q=@rita@far.example").text
+    assert "Rita Far" in page and "On a Fedisport server" in page and ">Follow<" in page
+    action = page.split('class="remote-follow"', 1)[0].rsplit('action="', 1)[1].split('"', 1)[0]
+    token = page.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+    assert web.post(action, data={"csrf": token}, follow_redirects=False).status_code == 303
+    inbox, activity, sender = sent.pop()
+    assert inbox == "https://far.example/inbox" and sender == ids["fed_appr"]
+    assert activity["type"] == "Follow" and activity["object"] == far.uri
+    assert activity["actor"] == f"{base}/users/fed_appr"
+    assert "Requested" in web.get("/search?q=@rita@far.example").text
+
+    # their server accepts: we're following, and told so
+    accept = {"id": "https://far.example/a/1", "type": "Accept", "actor": far.uri,
+              "object": {"id": activity["id"], "type": "Follow", "actor": activity["actor"],
+                         "object": far.uri}}  # fmt: skip
+    assert far.post(web, "/users/fed_appr/inbox", accept).status_code == 202
+    assert "accepted your follow request" in web.get("/notifications").text
+    assert "Following" in web.get("/search?q=@rita@far.example").text
+    assert "@rita@far.example" in web.get("/follows?tab=following").text
+
+    # unfollow sends Undo of that same Follow
+    page = web.get("/search?q=@rita@far.example").text
+    token = page.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+    web.post(action.replace("/follow", "/unfollow"), data={"csrf": token})
+    undo = sent.pop()[1]
+    assert undo["type"] == "Undo" and undo["object"]["id"] == activity["id"]
+
+    # a Mastodon account: shown, but no follow button (and the route refuses)
+    page = web.get("/search?q=@max@masto.example").text
+    assert "Max" in page and "runs Mastodon" in page and "remote-follow" not in page
+    from sqlalchemy import select as _select
+
+    async def max_id():
+        from fedisport import db as dbmod
+        from fedisport.db.models import Actor
+
+        async with dbmod.get_sessionmaker()() as s:
+            return await s.scalar(_select(Actor.id).where(Actor.username == "max"))
+
+    r = web.post(f"/actors/{anyio.run(max_id)}/follow", data={"csrf": token})
+    assert r.status_code == 400
+
+
+def test_deliveries_are_signed_as_the_sender(web, monkeypatch):
+    import anyio
+
+    from fedisport import db as dbmod
+    from fedisport.config import get_settings
+    from fedisport.federation import fetch, lookup, outbox, signing
+
+    ids = anyio.run(_seed_fed)
+    seen = {}
+
+    async def fake_post(inbox, activity, signer):
+        import json
+
+        body = json.dumps(activity).encode()
+        headers = {k.lower(): v for k, v in signer("POST", inbox, "far.example", body).items()}
+        seen.update(headers=headers, body=body, inbox=inbox)
+
+    monkeypatch.setattr(fetch, "post_activity", fake_post)
+
+    async def run():
+        async with dbmod.get_sessionmaker()() as s:
+            await outbox.deliver_now(
+                s, "https://far.example/inbox", {"type": "Follow"}, ids["fed_open"]
+            )
+
+    anyio.run(run)
+    pem = web.get("/users/fed_open", headers={"Accept": "application/activity+json"}).json()
+    assert (
+        f'keyId="{get_settings().public_url}/users/fed_open#main-key"'
+        in seen["headers"]["signature"]
+    )
+    signing.check("POST", "/inbox", seen["headers"], seen["body"],
+                  pem["publicKey"]["publicKeyPem"], "far.example")  # fmt: skip
+    assert lookup  # imported for parity with the other tests

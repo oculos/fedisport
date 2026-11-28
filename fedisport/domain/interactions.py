@@ -29,17 +29,22 @@ async def notify(
     db: AsyncSession,
     recipient_id: int,
     kind: str,
-    by: User,
+    by: "User | Actor",
     activity_id: int | None = None,
     comment_id: int | None = None,
 ) -> None:
-    if recipient_id == by.id:
-        return  # nobody is told about their own doing
+    """by: a local user, or a remote actor (a follow from another server)."""
+    if isinstance(by, User):
+        if recipient_id == by.id:
+            return  # nobody is told about their own doing
+        actor_id = (await social.local_actor(db, by)).id
+    else:
+        actor_id = by.id
     db.add(
         Notification(
             user_id=recipient_id,
             kind=kind,
-            actor_id=(await social.local_actor(db, by)).id,
+            actor_id=actor_id,
             activity_id=activity_id,
             comment_id=comment_id,
         )
@@ -58,7 +63,7 @@ async def unread_count(db: AsyncSession, user_id: int) -> int:
 @dataclass
 class NotificationRow:
     kind: str
-    who: User
+    who: social.Person
     when: datetime
     unread: bool
     activity_id: int | None
@@ -69,9 +74,9 @@ class NotificationRow:
 async def recent_notifications(db: AsyncSession, user: User, limit: int = 60):
     """Newest first, then marks them read (seeing the list is reading it)."""
     rows = await db.execute(
-        select(Notification, User, Activity.title, Comment.body, Comment.deleted_at)
+        select(Notification, Actor, User, Activity.title, Comment.body, Comment.deleted_at)
         .join(Actor, Actor.id == Notification.actor_id)
-        .join(User, User.id == Actor.user_id)
+        .outerjoin(User, User.id == Actor.user_id)
         .outerjoin(Activity, Activity.id == Notification.activity_id)
         .outerjoin(Comment, Comment.id == Notification.comment_id)
         .where(Notification.user_id == user.id)
@@ -81,14 +86,14 @@ async def recent_notifications(db: AsyncSession, user: User, limit: int = 60):
     out = [
         NotificationRow(
             kind=n.kind,
-            who=who,
+            who=social.person_of(actor, who),
             when=n.created_at,
             unread=n.read_at is None,
             activity_id=n.activity_id,
             activity_title=title,
             comment=None if deleted else body,
         )
-        for n, who, title, body, deleted in rows.all()
+        for n, actor, who, title, body, deleted in rows.all()
     ]
     await db.execute(
         update(Notification)

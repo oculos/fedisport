@@ -116,4 +116,6 @@ async def search(request: Request, db: DB, q: str = "", uid: int = oidc.RequireU
             await db.commit()
         except FetchError as e:
             ctx["error"] = str(e)
+    if ctx["remote"] is not None:
+        ctx["remote_state"] = await social.remote_follow_state(db, me, ctx["remote"])
     return render(request, page, ctx, me)
