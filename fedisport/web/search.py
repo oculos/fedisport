@@ -9,7 +9,7 @@ from sqlalchemy import case, or_, select
 from fedisport.auth import oidc
 from fedisport.db.models import Actor, User
 from fedisport.domain import social
-from fedisport.federation import instance, lookup, remote
+from fedisport.federation import instance, lookup, outbox, publish, remote
 from fedisport.federation.fetch import FetchError
 from fedisport.web.common import DB, render
 
@@ -112,6 +112,8 @@ async def search(request: Request, db: DB, q: str = "", uid: int = oidc.RequireU
             if query.kind == "acct":
                 ctx["remote"] = await lookup.find_account(db, query.value, query.domain, sign)
             else:
+                if publish.published(me):  # as you: followers-only posts of whom you follow
+                    sign = outbox.user_signer(me)
                 ctx["remote"], ctx["obj"] = await lookup.find_url(db, query.value, sign)
                 obj, actor = ctx["obj"], ctx["remote"]
                 if obj and obj.doc and actor.is_fedisport:

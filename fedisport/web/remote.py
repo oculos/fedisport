@@ -28,8 +28,9 @@ AVATAR_TTL_S = 3600
 AVATAR_MAX = 300
 
 
-def _points(wkt: str | None) -> list[tuple[float, float, float]]:
-    """'LINESTRING(lon lat, ...)' -> [(lat, lon, 0)] (remote routes carry no times)."""
+def _points(wkt: str | None, times=None) -> list[tuple[float, float, float]]:
+    """'LINESTRING(lon lat, ...)' -> [(lat, lon, seconds)], with the times its server sent
+    (pace colours) or 0 when it sent none."""
     if not wkt or "(" not in wkt:
         return []
     body = wkt[wkt.index("(") + 1 : wkt.rindex(")")]
@@ -37,7 +38,32 @@ def _points(wkt: str | None) -> list[tuple[float, float, float]]:
     for part in body.split(","):
         lon, lat = (float(x) for x in part.split()[:2])
         out.append((lat, lon, 0.0))
+    if isinstance(times, list) and len(times) == len(out):
+        out = _fill([(lat, lon, float(t)) for (lat, lon, _), t in zip(out, times, strict=True)])
     return out
+
+
+FILL_M = 20.0  # the pace colours average over ±50 m, so no stretch may be longer
+
+
+def _fill(pts: list[tuple[float, float, float]]) -> list[tuple[float, float, float]]:
+    """Points every FILL_M along each stretch, times in proportion: a server may send its
+    route thinned out, and a stretch then shows its average pace."""
+    import math
+
+    out = pts[:1]
+    for (la1, lo1, t1), (la2, lo2, t2) in zip(pts, pts[1:], strict=False):
+        dx = (lo2 - lo1) * 111_320 * math.cos(math.radians((la1 + la2) / 2))
+        n = min(int(math.hypot(dx, (la2 - la1) * 110_540) // FILL_M), 200)
+        for k in range(1, n + 1):
+            f = k / (n + 1)
+            out.append((la1 + (la2 - la1) * f, lo1 + (lo2 - lo1) * f, t1 + (t2 - t1) * f))
+        out.append((la2, lo2, t2))
+    return out
+
+
+def _times(ra: RemoteActivity):
+    return (ra.data or {}).get("t")
 
 
 def author_of(actor: Actor) -> SimpleNamespace:
@@ -52,7 +78,7 @@ def author_of(actor: Actor) -> SimpleNamespace:
 
 def item(ra: RemoteActivity, actor: Actor, wkt: str | None, tz: str, size=(120, 90)) -> dict:
     when = local_start(ra.start_time, ra.utc_offset_min, tz)
-    pts = _points(wkt)
+    pts = _points(wkt, _times(ra))
     w, h = size
     return {
         "id": ra.id,
@@ -64,7 +90,14 @@ def item(ra: RemoteActivity, actor: Actor, wkt: str | None, tz: str, size=(120, 
         "month": when.strftime("%Y-%m"),
         "stats": stat_tiles(ra.sport, ra.distance_m, ra.moving_s, ra.elevation_gain_m, None)[:3],
         "route": routeviz.build(
-            pts, sport=ra.sport, width=w, height=h, pad=8, markers=False, max_points=90
+            pts,
+            sport=ra.sport,
+            width=w,
+            height=h,
+            pad=8,
+            markers=False,
+            max_points=90,
+            total_distance_m=ra.distance_m,
         )
         if len(pts) >= 2
         else None,
@@ -122,7 +155,8 @@ async def remote_activity(request: Request, db: DB, ra_id: int, uid: int = oidc.
     if not rows:
         raise HTTPException(404)
     ra, actor, wkt = rows[0]
-    if actor.is_fedisport and not conversation.interactive(ra):
+    stale = not conversation.interactive(ra) or (wkt and not _times(ra))
+    if actor.is_fedisport and stale:
         signer = outbox.user_signer(me) if publish.published(me) else await instance.signer(db)
         if await remote.refresh(db, ra, actor, signer):
             await db.commit()
@@ -131,12 +165,15 @@ async def remote_activity(request: Request, db: DB, ra_id: int, uid: int = oidc.
         else:
             await db.commit()
     big = item(ra, actor, wkt, me.timezone, size=(600, 420))
+    pts = _points(wkt, _times(ra))
     if big["route"] is not None:
-        pts = _points(wkt)
-        big["route"] = routeviz.build(pts, sport=ra.sport, width=600, height=420, markers=False)
+        big["route"] = routeviz.build(pts, sport=ra.sport, width=600, height=420,
+                                      markers=False, total_distance_m=ra.distance_m)  # fmt: skip
     tiles = stat_tiles(ra.sport, ra.distance_m, ra.moving_s, ra.elevation_gain_m, None)
+    from fedisport.web.views import split_rows
+
+    splits = split_rows((ra.data or {}).get("splits") or [])
     basemap = None
-    pts = _points(wkt)
     if big["route"] is not None and len(pts) >= 2:
         from fedisport.config import get_settings
         from fedisport.domain import maps
@@ -163,6 +200,7 @@ async def remote_activity(request: Request, db: DB, ra_id: int, uid: int = oidc.
             "handle": f"{actor.username}@{actor.domain}",
             "interactive": conversation.interactive(ra),
             "basemap": basemap,
+            "splits": splits,
         },
         me,
     )
@@ -212,7 +250,7 @@ async def remote_social(request: Request, db: DB, ra_id: int, uid: int = oidc.Re
         )
     )
     signer = outbox.user_signer(me) if publish.published(me) else await instance.signer(db)
-    t = await conversation.remote_thread(ra, social.actor_uri(me.username), signer)
+    t = await conversation.remote_thread(ra, social.actor_uri(me.username), signer, db)
     likes = {"mine": liked, "names": t["like_people"][:3],
              "count": max(t["like_total"], len(t["like_people"]) + liked)}  # fmt: skip
     return render(
@@ -261,7 +299,7 @@ async def remote_like(
 async def remote_comment(
     request: Request, db: DB, ra_id: int, csrf: Annotated[str, Form()],
     body: Annotated[str, Form()] = "", reply_to: Annotated[str | None, Form()] = None,
-    uid: int = oidc.RequireUser,
+    reply_to_author: Annotated[str | None, Form()] = None, uid: int = oidc.RequireUser,
 ):  # fmt: skip
     oidc.check_csrf(request, csrf)
     me = await db.get(User, uid)
@@ -275,9 +313,29 @@ async def remote_comment(
     if why:
         request.session["flash"] = [why]
         return RedirectResponse(f"/remote/{ra_id}#comments", status_code=303)
-    activity = conversation.remote_comment(me, ra, actor, body, reply_to)
+    mention = None
+    if reply_to and reply_to_author and reply_to_author != actor.uri:
+        # answering someone on a third server (a Mastodon reply in the thread): only
+        # someone we already know, so a form field can't send it anywhere else
+        mention = await db.scalar(
+            select(Actor).where(Actor.uri == reply_to_author, Actor.user_id.is_(None))
+        )
+    activity = conversation.remote_comment(me, ra, actor, body, reply_to, mention)
+    await conversation.keep_remote_comment(db, me, ra, activity)
     await db.commit()
-    ok = await conversation.send_now(actor.shared_inbox or actor.inbox, activity, me)
+    origin = actor.shared_inbox or actor.inbox
+    ok = await conversation.send_now(origin, activity, me)
+    done = {origin}
+    if mention is not None and (mention.shared_inbox or mention.inbox) not in done:
+        done.add(mention.shared_inbox or mention.inbox)
+        ok = await conversation.send_now(mention.shared_inbox or mention.inbox, activity, me) and ok
+    if ra.visibility == "public":  # addressed to our followers too
+        from fedisport import jobs
+        from fedisport.federation import notes
+
+        for inbox in await notes.follower_inboxes(db, me):
+            if inbox not in done:
+                await jobs.enqueue_delivery(inbox, activity, me.id)
     await _sent(request, ok, actor.domain)
     return RedirectResponse(f"/remote/{ra_id}#comments", status_code=303)
 
@@ -293,6 +351,7 @@ async def remote_uncomment(
     activity = conversation.remote_uncomment(me, actor, note)
     if activity is None:
         raise HTTPException(403, "You can only remove your own comments")
+    await conversation.forget_remote_comment(db, me, note)
     await db.commit()
     ok = await conversation.send_now(actor.shared_inbox or actor.inbox, activity, me)
     await _sent(request, ok, actor.domain)

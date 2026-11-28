@@ -86,8 +86,46 @@ async def known_actor(db: AsyncSession, uri: str) -> bool:
     return bool(await db.scalar(select(Actor.id).where(Actor.uri == uri, Actor.user_id.is_(None))))
 
 
+async def receive_forwarded(db: AsyncSession, forwarder: Actor, activity: dict) -> bool:
+    """A reply forwarded by another server in the conversation (signed by them, not its
+    author). We believe only what the author's own server says: the post is fetched from
+    there. Never forwarded again. False if it isn't something we take forwarded."""
+    kind, obj = activity.get("type"), activity.get("object")
+    author_uri, oid = activity.get("actor"), _first(obj)
+    if kind not in ("Create", "Update") or not isinstance(author_uri, str) or not oid:
+        return False
+    if isinstance(obj, dict) and obj.get("type") not in (None, "Note"):
+        return False
+    host = (urlsplit(oid).hostname or "").lower()
+    if host != (urlsplit(author_uri).hostname or "").lower() or lookup.is_ours(host):
+        return True
+    sign = await instance.signer(db)
+    try:
+        doc, came_from = await fetch.get_json(oid, signer=sign)
+        if (
+            doc.get("id") != oid
+            or doc.get("type") != "Note"
+            or _first(doc.get("attributedTo")) != author_uri
+            or (urlsplit(came_from).hostname or "").lower() != host
+        ):
+            return True
+        author = await db.scalar(
+            select(Actor).where(Actor.uri == author_uri, Actor.user_id.is_(None))
+        )
+        if author is None:
+            adoc, uri = await lookup._actor_doc(author_uri, signer=sign)
+            author = await lookup.remember(db, adoc, uri)
+    except FetchError as e:
+        log.info("forwarded %s from %s: %s", oid, forwarder.uri, e)
+        return True
+    await replies.receive_reply(db, author, doc, update=kind == "Update")
+    return True
+
+
 async def receive(db: AsyncSession, sender: Actor, activity: dict) -> None:
     if activity.get("actor") != sender.uri:
+        if await receive_forwarded(db, sender, activity):
+            return
         raise InboxError("activity actor isn't the signer")
     kind = activity.get("type")
     obj = activity.get("object")
@@ -112,13 +150,22 @@ async def receive(db: AsyncSession, sender: Actor, activity: dict) -> None:
         elif isinstance(obj, str) and not await replies.receive_undo_like(db, sender, obj):
             await social.receive_undo_follow(db, sender, {"id": obj})
     elif kind in ("Create", "Update") and isinstance(obj, dict) and obj.get("type") == "Note":
-        if not await replies.receive_reply(db, sender, obj, update=kind == "Update"):
+        handled, ours = await replies.receive_reply(db, sender, obj, update=kind == "Update")
+        if ours:
+            from fedisport.federation import conversation
+
+            await conversation.forward(db, ours, activity, sender)
+        elif not handled:
             await remote.receive_note(db, sender, obj)
     elif kind == "Delete" and is_self_delete(activity):
         await db.execute(delete(Actor).where(Actor.id == sender.id))
     elif kind == "Delete":
         await remote.remove(db, sender, _first(obj))
-        await replies.remove_comment(db, sender, _first(obj))
+        ours = await replies.remove_comment(db, sender, _first(obj))
+        if ours:
+            from fedisport.federation import conversation
+
+            await conversation.forward(db, ours, activity, sender)
     elif kind == "Update" and isinstance(obj, dict) and obj.get("id") == sender.uri:
         if obj.get("type") in lookup.ACTOR_TYPES:
             await lookup.remember(db, obj, sender.uri)

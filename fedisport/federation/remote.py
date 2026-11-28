@@ -52,11 +52,12 @@ def _time(v) -> datetime | None:
     return t if t.tzinfo else t.replace(tzinfo=UTC)
 
 
-def _route_wkt(detail: dict) -> str | None:
+def _route_wkt(detail: dict) -> tuple[str | None, list[int] | None]:
+    """The route as WKT, and seconds from the start per point when every point has one."""
     route = detail.get("route")
     if not isinstance(route, dict) or route.get("type") != "LineString":
-        return None
-    pts = []
+        return None, None
+    pts, times = [], []
     for c in _list(route.get("coordinates"))[:MAX_ROUTE_POINTS]:
         if (
             isinstance(c, list)
@@ -66,7 +67,20 @@ def _route_wkt(detail: dict) -> str | None:
             and -90 <= c[1] <= 90
         ):
             pts.append(f"{float(c[0])} {float(c[1])}")
-    return f"LINESTRING({', '.join(pts)})" if len(pts) >= 2 else None
+            t = c[2] if len(c) >= 3 else None
+            times.append(round(t) if isinstance(t, int | float) and t >= 0 else None)
+    if len(pts) < 2:
+        return None, None
+    timed = all(t is not None for t in times) and times == sorted(times) and times[-1] > 0
+    return f"LINESTRING({', '.join(pts)})", times if timed else None
+
+
+def _splits(detail: dict) -> list[dict] | None:
+    out = []
+    for sp in _list(detail.get("splits"))[:500]:
+        if isinstance(sp, dict) and _num(sp.get("m")) and _num(sp.get("s")):
+            out.append({"m": float(sp["m"]), "s": float(sp["s"])})
+    return out or None
 
 
 async def local_followers(db: AsyncSession, actor: Actor) -> list[User]:
@@ -130,17 +144,26 @@ async def store(
         url = lookup._first(obj.get(key))
         if url and _host(url) == _host(sender.uri):
             data[key] = url
+    for key in ("t", "splits"):  # from the detail: kept until a new detail replaces them
+        if (ra.data or {}).get(key):
+            data[key] = ra.data[key]
     ra.data = data or None
     ra.updated_at = datetime.now(UTC)
     await db.flush()
     if ra.detail_url and signer is not None:
         try:
             doc, _ = await fetch.get_json(ra.detail_url, signer=signer)
-            wkt = _route_wkt(doc)
+            wkt, times = _route_wkt(doc)
             if wkt:
                 from geoalchemy2.elements import WKTElement
 
                 ra.route = WKTElement(wkt, srid=4326)
+                data = {k: v for k, v in (ra.data or {}).items() if k not in ("t", "splits")}
+                if times:
+                    data["t"] = times
+                if splits := _splits(doc):
+                    data["splits"] = splits
+                ra.data = data or None
                 await db.flush()
                 from fedisport import jobs
 

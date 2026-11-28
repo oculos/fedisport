@@ -31,6 +31,7 @@ from fedisport.federation.workout_note import CONTEXT, WorkoutPublic, build_note
 ANNOUNCE_WINDOW = timedelta(days=7)
 BASEMAP_WAIT = timedelta(hours=1)  # then it goes out with whatever map there is
 DETAIL_SIMPLIFY_DEG = 0.00002  # ~2 m
+DETAIL_EVERY_S = 20  # and a point at least this often: pace needs times (gaps > 30 s = paused)
 OUTBOX_PAGE = 20
 
 
@@ -288,12 +289,23 @@ async def may_fetch(db: AsyncSession, a: Activity, owner: User, signer: Actor | 
 
 
 async def detail(db: AsyncSession, a: Activity) -> dict:
-    wkt = await db.scalar(
-        select(func.ST_AsText(func.ST_Simplify(Activity.route_public, DETAIL_SIMPLIFY_DEG))).where(
-            Activity.id == a.id
+    full_wkt, simple_wkt = (
+        await db.execute(
+            select(
+                func.ST_AsText(Activity.route_public),
+                func.ST_AsText(func.ST_Simplify(Activity.route_public, DETAIL_SIMPLIFY_DEG)),
+            ).where(Activity.id == a.id)
         )
-    )
-    coords = [[round(lon, 5), round(lat, 5)] for lat, lon, _ in parse_linestring_m(wkt)]
+    ).one()
+    # the simplified line's corners, plus a point at least every DETAIL_EVERY_S
+    corners = {t for _, _, t in parse_linestring_m(simple_wkt)}
+    pts = parse_linestring_m(full_wkt)
+    kept: list = []
+    for i, p in enumerate(pts):
+        if not kept or p[2] in corners or p[2] - kept[-1][2] >= DETAIL_EVERY_S or i == len(pts) - 1:
+            kept.append(p)
+    # [lon, lat, seconds from the start]: the page shows the same, as pace colours
+    coords = [[round(lon, 5), round(lat, 5), round(t)] for lat, lon, t in kept]
     doc = {
         "@context": CONTEXT,
         "id": f"{note_id(a)}/detail",
@@ -302,6 +314,13 @@ async def detail(db: AsyncSession, a: Activity) -> dict:
     }
     if len(coords) >= 2:
         doc["route"] = {"type": "LineString", "coordinates": coords}
+    splits = [
+        {"m": round(sp["m"], 1), "s": round(sp["s"], 1)}
+        for sp in (a.splits or [])
+        if isinstance(sp.get("m"), int | float) and isinstance(sp.get("s"), int | float)
+    ]  # distance and time only: heart rate stays here
+    if splits:
+        doc["splits"] = splits
     return doc
 
 

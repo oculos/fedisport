@@ -1,8 +1,9 @@
 {# Likes and comments on a workout from another Fedisport server, as its server has them. Loaded by htmx. #}
+{% from "_avatar.html" import avatar %}
 {% macro one(c, reply=false) %}
 <li class="comment{% if reply %} comment-reply{% endif %}">
   <div class="comment-head">
-    {% if c.author.href %}<a href="{{ c.author.href }}" class="comment-who">{% else %}<span class="comment-who">{% endif %}{{ c.author.name }} <small class="muted">{{ c.author.handle }}</small>{% if c.author.href %}</a>{% else %}</span>{% endif %}
+    {% if c.author.href %}<a href="{{ c.author.href }}" class="comment-who">{% else %}<span class="comment-who">{% endif %}{{ avatar(c.author, "xs", name=c.author.name) }}{{ c.author.name }} <small class="muted">{{ c.author.handle }}</small>{% if c.author.href %}</a>{% else %}</span>{% endif %}
     {% if c.replying_to %}<span class="comment-to">replying to {{ c.replying_to }}</span>{% endif %}
     {% if c.when %}<time datetime="{{ c.when.isoformat() }}">{{ fmt.ago(c.when) }}</time>{% endif %}
   </div>
@@ -15,6 +16,7 @@
       <form method="post" action="/remote/{{ ra_id }}/comments" class="comment-form">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="reply_to" value="{{ c.id }}">
+        <input type="hidden" name="reply_to_author" value="{{ c.author.uri }}">
         <textarea name="body" rows="2" maxlength="{{ max_comment }}" required aria-label="Your reply"></textarea>
         <button class="btn btn-small" type="submit">Reply</button>
       </form>

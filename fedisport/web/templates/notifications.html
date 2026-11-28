@@ -7,7 +7,8 @@
   {% if rows %}
   <ul class="notes card">
     {% for n in rows %}
-    {% set link = "/activities/" ~ n.activity_id ~ ("#comments" if n.kind in ("comment", "reply", "comment_like") else "") if n.activity_id else n.who.href %}
+    {% set anchor = "#comments" if n.kind in ("comment", "reply", "comment_like") else "" %}
+    {% set link = ("/activities/" ~ n.activity_id ~ anchor) if n.activity_id else ("/remote/" ~ n.remote_activity_id ~ anchor) if n.remote_activity_id else n.who.href %}
     <li class="note{% if n.unread %} unread{% endif %}">
       <a href="{{ link }}">
         {{ avatar(n.who.user or n.who, "sm", name=n.who.name) }}

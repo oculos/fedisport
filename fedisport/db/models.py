@@ -494,6 +494,9 @@ class Notification(Base):
     kind: Mapped[str] = mapped_column(Text)
     actor_id: Mapped[int] = mapped_column(ForeignKey("actors.id", ondelete="CASCADE"))  # by whom
     activity_id: Mapped[int | None] = mapped_column(ForeignKey("activities.id", ondelete="CASCADE"))
+    remote_activity_id: Mapped[int | None] = mapped_column(
+        ForeignKey("remote_activities.id", ondelete="CASCADE")
+    )  # for something on a workout elsewhere (a like of your comment there)
     comment_id: Mapped[int | None] = mapped_column(ForeignKey("comments.id", ondelete="CASCADE"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -579,6 +582,24 @@ class RemoteLike(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     ap_id: Mapped[str] = mapped_column(Text, unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class RemoteComment(Base):
+    """A comment from someone here on a workout from another server. Its thread lives
+    there; this is so its id resolves, and likes and replies to it reach its author."""
+
+    __tablename__ = "remote_comments"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    remote_activity_id: Mapped[int] = mapped_column(
+        ForeignKey("remote_activities.id", ondelete="CASCADE")
+    )
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    ap_id: Mapped[str] = mapped_column(Text, unique=True)
+    in_reply_to: Mapped[str] = mapped_column(Text)
+    body: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class RemoteActivity(Base):

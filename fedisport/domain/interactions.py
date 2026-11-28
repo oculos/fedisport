@@ -32,6 +32,7 @@ async def notify(
     by: "User | Actor",
     activity_id: int | None = None,
     comment_id: int | None = None,
+    remote_activity_id: int | None = None,
 ) -> None:
     """by: a local user, or a remote actor (a follow from another server)."""
     if isinstance(by, User):
@@ -47,6 +48,7 @@ async def notify(
             actor_id=actor_id,
             activity_id=activity_id,
             comment_id=comment_id,
+            remote_activity_id=remote_activity_id,
         )
     )
     await db.flush()
@@ -69,15 +71,26 @@ class NotificationRow:
     activity_id: int | None
     activity_title: str | None
     comment: str | None
+    remote_activity_id: int | None = None
 
 
 async def recent_notifications(db: AsyncSession, user: User, limit: int = 60):
     """Newest first, then marks them read (seeing the list is reading it)."""
+    from fedisport.db.models import RemoteActivity
+
     rows = await db.execute(
-        select(Notification, Actor, User, Activity.title, Comment.body, Comment.deleted_at)
+        select(
+            Notification,
+            Actor,
+            User,
+            func.coalesce(Activity.title, RemoteActivity.title),
+            Comment.body,
+            Comment.deleted_at,
+        )
         .join(Actor, Actor.id == Notification.actor_id)
         .outerjoin(User, User.id == Actor.user_id)
         .outerjoin(Activity, Activity.id == Notification.activity_id)
+        .outerjoin(RemoteActivity, RemoteActivity.id == Notification.remote_activity_id)
         .outerjoin(Comment, Comment.id == Notification.comment_id)
         .where(Notification.user_id == user.id)
         .order_by(Notification.created_at.desc(), Notification.id.desc())
@@ -92,6 +105,7 @@ async def recent_notifications(db: AsyncSession, user: User, limit: int = 60):
             activity_id=n.activity_id,
             activity_title=title,
             comment=None if deleted else body,
+            remote_activity_id=n.remote_activity_id,
         )
         for n, actor, who, title, body, deleted in rows.all()
     ]

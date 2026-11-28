@@ -2904,8 +2904,12 @@ class _FarServer:
                 "type": "fedisport:WorkoutDetail",
                 "route": {
                     "type": "LineString",
-                    "coordinates": [[10.70, 59.92], [10.71, 59.925], [10.72, 59.93]],
+                    "coordinates": [
+                        [10.70 + i * 0.002, 59.92 + i * 0.001, i * 20 + i % 3 * 3]
+                        for i in range(12)
+                    ],
                 },
+                "splits": [{"m": 1000.0, "s": 300.0, "hr": 150}, {"m": 500.0, "s": 160.0}],
             }, url
         raise FetchError("not found")
 
@@ -3285,7 +3289,7 @@ def test_activities_go_to_the_servers_of_followers(web, monkeypatch):
     assert far.get(web, f"/activities/{acts['fol']}").json()["id"].endswith(str(acts["fol"]))
     assert web.get(f"/activities/{acts['fol']}/detail", headers=AP).status_code == 401
     detail = far.get(web, f"/activities/{acts['fol']}/detail").json()
-    assert detail["route"]["coordinates"][0] == [10.7, 59.92]
+    assert detail["route"]["coordinates"][0] == [10.7, 59.92, 0]  # with seconds from the start
     stranger = far.masto["publicKey"]["id"]
     kek, _, other = _FarServer._keys
     from fedisport.crypto import load_private_key
@@ -3384,9 +3388,10 @@ def test_workouts_from_people_elsewhere_show_to_who_may_see_them(web, monkeypatc
     assert "Rita&#39;s tempo run" in everyone and " activities · " not in everyone
     import re
 
-    rid = re.search(r'href="/remote/(\d+)"', feed).group(1)
+    rid = re.search(r'href="/remote/(\d+)"(?:(?!href=).)*?Rita&#39;s tempo run', feed, re.S)[1]
     page = web.get(f"/remote/{rid}").text
     assert "Rita&#39;s tempo run" in page and '<svg class="remote-route' in page
+    assert "pace-" in page and '<h2 class="card-title">Splits</h2>' in page  # from the detail
     login_as(web, ids["fed_open"])  # doesn't follow rita
     assert web.get(f"/remote/{rid}").status_code == 404
     assert "Rita&#39;s tempo run" not in web.get("/following").text
@@ -3676,9 +3681,30 @@ def test_likes_and_comments_on_a_workout_elsewhere(web, monkeypatch):
 
     web.post(path + "/comments", data={"csrf": token, "body": "Again soon", "reply_to": rita_c})
     assert posted.pop()[1]["object"]["inReplyTo"] == rita_c
+    web.get("/search?q=@max@masto.example")  # someone this server knows, on Mastodon
+    max_c = "https://masto.example/users/max/statuses/1"
+    web.post(path + "/comments", data={"csrf": token, "body": "Hi Max", "reply_to": max_c,
+                                       "reply_to_author": far.masto["id"]})  # fmt: skip
+    (to_max, a2), (to_far, a1) = posted.pop(), posted.pop()
+    assert to_far == "https://far.example/inbox" and to_max == far.masto["inbox"] and a1 == a2
+    assert a1["object"]["tag"][0]["href"] == far.masto["id"] and "@<span>max</span>" in a1[
+        "object"]["content"]  # fmt: skip
+    web.post(path + "/comments", data={"csrf": token, "body": "x", "reply_to": max_c,
+                                       "reply_to_author": "https://evil.example/u"})  # fmt: skip
+    assert posted.pop()[0] == "https://far.example/inbox" and not posted  # unknown: origin only
+    # it's ours: served at its id, and a like of it from elsewhere reaches us
+    AP = {"Accept": "application/activity+json"}
+    note_path = c["id"].split("://", 1)[1].split("/", 1)[1]
+    assert web.get("/" + note_path, headers=AP).json()["content"] == c["content"]
+    assert "_body" not in c
+    mlike = {"id": "https://far.example/l/rc", "type": "Like", "actor": far.uri, "object": c["id"]}
+    assert far.post(web, "/inbox", mlike).status_code == 202
+    notes_page = web.get("/notifications").text
+    assert "liked your comment on <em>Hill reps</em>" in notes_page and path in notes_page
     web.post(path + "/comments/delete", data={"csrf": token, "note": c["id"]})
     _, d = posted.pop()
     assert d["type"] == "Delete" and d["object"]["id"] == c["id"]
+    assert web.get("/" + note_path, headers=AP).status_code == 410
     r = web.post(path + "/comments/delete", data={"csrf": token, "note": rita_c})
     assert r.status_code == 403 and not posted
 
@@ -3759,3 +3785,77 @@ def test_comments_can_be_liked_here_and_from_elsewhere(web, monkeypatch):
     web.post(f"/comments/{ritas}/like", data={"csrf": _token(web)})
     undo = sent.pop()[1]
     assert undo["type"] == "Undo" and undo["object"]["id"] == sent_like["id"]
+
+
+def test_replies_are_forwarded_to_the_rest_of_the_conversation(web, monkeypatch):
+    import anyio
+
+    from fedisport import jobs
+    from fedisport.config import get_settings
+    from fedisport.crypto import load_private_key
+    from fedisport.federation import fetch
+
+    ids = anyio.run(_seed_fed)
+    far = _FarServer()
+    monkeypatch.setattr(fetch, "get_json", far.get_json)
+    sent = []
+
+    async def capture(inbox, activity, sender_id):
+        sent.append((inbox, activity, sender_id))
+
+    async def nothing(*a, **kw):
+        return None
+
+    for name in ("enqueue_welcome", "enqueue_comment", "enqueue_uncomment"):
+        monkeypatch.setattr(jobs, name, nothing)
+    monkeypatch.setattr(jobs, "enqueue_delivery", capture)
+    base = get_settings().public_url
+    public = "https://www.w3.org/ns/activitystreams#Public"
+    acts = anyio.run(_activities_for, ids["fed_open"])
+    note = f"{base}/activities/{acts['pub']}"
+    kek, _, other = _FarServer._keys
+    mkey, mid = load_private_key(kek, other.encrypted_private), far.masto["publicKey"]["id"]
+    far.post(
+        web,
+        "/inbox",
+        {
+            "id": "https://masto.example/l/fw",
+            "type": "Like",
+            "actor": far.masto["id"],
+            "object": note,
+        },
+        key=mkey,
+        key_id=mid,
+    )  # fmt: skip  max is in the conversation now
+    sent.clear()
+
+    # rita replies in public: passed on to max's server, as she sent it
+    reply = {"id": "https://far.example/n/fw1", "type": "Note", "attributedTo": far.uri,
+             "inReplyTo": note, "to": [public], "content": "<p>Forward me</p>"}  # fmt: skip
+    create = {"id": "https://far.example/c/fw1", "type": "Create", "actor": far.uri,
+              "to": [public], "object": reply}  # fmt: skip
+    far.post(web, "/inbox", create)
+    assert [(i, a["id"], who) for i, a, who in sent] == [
+        (far.masto["inbox"], create["id"], ids["fed_open"])]  # fmt: skip
+    sent.clear()
+
+    # only to her followers: not ours to spread
+    quiet = {**reply, "id": "https://far.example/n/fw2", "to": [far.uri + "/followers"],
+             "content": "<p>Quietly</p>"}  # fmt: skip
+    far.post(web, "/inbox", {**create, "id": "https://far.example/c/fw2", "to": quiet["to"],
+                             "object": quiet})  # fmt: skip
+    assert sent == []
+
+    # max's server forwards a reply of rita's: we take it as her server has it
+    fwd = {**reply, "id": "https://far.example/n/fw3", "content": "<p>Via Max</p>"}
+    far.extra[fwd["id"]] = fwd
+    r = far.post(web, "/inbox", {**create, "id": "https://far.example/c/fw3", "object": fwd},
+                 key=mkey, key_id=mid)  # fmt: skip
+    assert r.status_code == 202
+    login_as(web, ids["fed_open"])
+    assert "Via Max" in web.get(f"/activities/{acts['pub']}").text
+    # ...and not something her server doesn't have
+    fake = {**reply, "id": "https://far.example/n/fw4", "content": "<p>Made up</p>"}
+    far.post(web, "/inbox", {**create, "id": "https://far.example/c/fw4", "object": fake},
+             key=mkey, key_id=mid)  # fmt: skip
+    assert "Made up" not in web.get(f"/activities/{acts['pub']}").text

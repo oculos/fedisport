@@ -6,9 +6,17 @@ import pytest
 # Tests talk plain http to a TestClient. A deployed instance's .env (https public URL,
 # hence secure cookies and https-only origin checks) must not leak into them.
 os.environ["FEDISPORT_PUBLIC_URL"] = "http://localhost:8000"
+os.environ["FEDISPORT_DOMAIN"] = "fedisport.test"  # a real-looking one, as handles need
 
-from fedisport.devdata import sample_run
-from fedisport.ingest.model import Sample
+# Nor anything else from it (basemaps, secrets): the suite runs on the defaults here
+# exactly as in CI, where there is no .env.
+from fedisport import config  # noqa: E402
+
+config.Settings.model_config["env_file"] = None
+config.get_settings.cache_clear()
+
+from fedisport.devdata import sample_run  # noqa: E402
+from fedisport.ingest.model import Sample  # noqa: E402
 
 
 @pytest.fixture

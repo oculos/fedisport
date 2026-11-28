@@ -74,8 +74,12 @@ async def _comment(db: AsyncSession, url) -> Comment | None:
 
 
 async def _receive_comment_like(db: AsyncSession, sender: Actor, activity: dict) -> None:
-    c = await _comment(db, lookup._first(activity.get("object")))
-    if c is None or c.deleted_at is not None or c.author_id == sender.id:
+    target = lookup._first(activity.get("object"))
+    c = await _comment(db, target)
+    if c is None:
+        await _about_remote_comment(db, sender, target, "comment_like")
+        return
+    if c.deleted_at is not None or c.author_id == sender.id:
         return
     a = await db.get(Activity, c.activity_id)
     owner = await db.get(User, a.user_id)
@@ -94,6 +98,28 @@ async def _receive_comment_like(db: AsyncSession, sender: Actor, activity: dict)
     author = await db.get(Actor, c.author_id)
     if author is not None and author.user_id:
         await notify(db, author.user_id, "comment_like", sender, activity_id=a.id, comment_id=c.id)
+
+
+async def _about_remote_comment(db: AsyncSession, sender: Actor, target, kind: str) -> bool:
+    """A like of (or reply to) a comment of ours on a workout elsewhere: we keep no
+    count (its thread is on that server), but its author hears of it."""
+    from fedisport.db.models import Notification
+    from fedisport.federation.conversation import remote_comment_for
+
+    rc = await remote_comment_for(db, target)
+    if rc is None:
+        return False
+    told = await db.scalar(
+        select(Notification.id).where(
+            Notification.user_id == rc.user_id,
+            Notification.actor_id == sender.id,
+            Notification.kind == kind,
+            Notification.remote_activity_id == rc.remote_activity_id,
+        )
+    )
+    if not told or kind == "reply":
+        await notify(db, rc.user_id, kind, sender, remote_activity_id=rc.remote_activity_id)
+    return True
 
 
 async def receive_undo_like(db: AsyncSession, sender: Actor, obj) -> bool:
@@ -136,21 +162,25 @@ def _body(obj: dict) -> str:
     return strip_mentions(lookup._text(obj.get("content"), MAX_COMMENT + 200))
 
 
-async def receive_reply(db: AsyncSession, sender: Actor, obj: dict, update: bool) -> bool:
-    """A Note answering one of our activities (or a comment on one). True if it was
-    such a reply, whether or not we kept it."""
+async def receive_reply(
+    db: AsyncSession, sender: Actor, obj: dict, update: bool
+) -> tuple[bool, int | None]:
+    """A Note answering one of our activities (or a comment on one). Returns (it was such
+    a reply, whether or not we kept it; the activity whose conversation should hear of it
+    when we kept or changed it)."""
     target = lookup._first(obj.get("inReplyTo"))
     if not target:
-        return False
+        return False, None
     oid = obj.get("id")
     if not isinstance(oid, str) or lookup._first(obj.get("attributedTo")) != sender.uri:
-        return False
+        return False, None
     existing = await db.scalar(select(Comment).where(Comment.ap_id == oid))
     if update:
         if existing is not None and existing.author_id == sender.id and existing.deleted_at is None:
             existing.body = _body(obj) or existing.body
             await db.flush()
-        return existing is not None or await _ours(db, target) is not None
+            return True, existing.activity_id
+        return existing is not None or await _ours(db, target) is not None, None
     parent = None
     found = await _ours(db, target)
     if found is None:
@@ -158,20 +188,22 @@ async def receive_reply(db: AsyncSession, sender: Actor, obj: dict, update: bool
         if parent is None and (local := notes.local_comment(target)):
             parent = await db.get(Comment, local)
         if parent is None:
-            return False  # a reply to something that isn't ours
+            if not update and await _about_remote_comment(db, sender, target, "reply"):
+                return True, None  # answers our comment on a workout elsewhere
+            return False, None  # a reply to something that isn't ours
         a = await db.get(Activity, parent.activity_id)
         found = (a, await db.get(User, a.user_id))
     a, owner = found
     if existing is not None:
-        return True
+        return True, None
     if not await notes.may_fetch(db, a, owner, sender):
-        return True
+        return True, None
     policy = a.comment_policy
     if policy == "nobody" or (policy == "followers" and not await _follows(db, sender, owner)):
-        return True
+        return True, None
     body = _body(obj)
     if not body:
-        return True
+        return True, None
     c = Comment(
         activity_id=a.id,
         author_id=sender.id,
@@ -188,13 +220,16 @@ async def receive_reply(db: AsyncSession, sender: Actor, obj: dict, update: bool
             await notify(
                 db, parent_author.user_id, "reply", sender, activity_id=a.id, comment_id=c.id
             )
-    return True
+    return True, a.id
 
 
-async def remove_comment(db: AsyncSession, sender: Actor, oid) -> None:
+async def remove_comment(db: AsyncSession, sender: Actor, oid) -> int | None:
+    """Their comment is gone: returns the activity it was on, for forwarding."""
     if not isinstance(oid, str):
-        return
+        return None
     c = await db.scalar(select(Comment).where(Comment.ap_id == oid, Comment.author_id == sender.id))
     if c is not None and c.deleted_at is None:
         c.deleted_at = datetime.now(UTC)
         await db.flush()
+        return c.activity_id
+    return None

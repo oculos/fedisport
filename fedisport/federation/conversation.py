@@ -23,7 +23,16 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fedisport.config import get_settings
-from fedisport.db.models import Activity, Actor, Comment, Like, RemoteActivity, RemoteLike, User
+from fedisport.db.models import (
+    Activity,
+    Actor,
+    Comment,
+    Like,
+    RemoteActivity,
+    RemoteComment,
+    RemoteLike,
+    User,
+)
 from fedisport.domain import social
 from fedisport.domain.interactions import MAX_COMMENT
 from fedisport.federation import fetch, lookup, notes, publish
@@ -130,6 +139,37 @@ async def inboxes(db: AsyncSession, a: Activity, owner: User) -> list[str]:
     return sorted(i for i in out if i)
 
 
+def _audience_of(activity: dict) -> set[str]:
+    out: set[str] = set()
+    for doc in (activity, activity.get("object")):
+        if isinstance(doc, dict):
+            for key in ("to", "cc"):
+                v = doc.get(key)
+                out |= {x for x in (v if isinstance(v, list) else [v]) if isinstance(x, str)}
+    return out
+
+
+async def forward(db: AsyncSession, activity_id: int, activity: dict, sender: Actor) -> int:
+    """Inbox forwarding (ActivityPub 7.1.2): a reply to one of our activities, as its
+    author's server sent it, passed on to the other servers in the conversation. Only
+    when it's public or addressed to the owner's followers: we never widen who sees it."""
+    from fedisport import jobs
+    from fedisport.federation.remote import PUBLIC
+
+    a = await db.get(Activity, activity_id)
+    owner = await db.get(User, a.user_id) if a else None
+    if owner is None or notes.shared_visibility(a, owner) is None:
+        return 0
+    audience = _audience_of(activity)
+    if not (audience & PUBLIC or f"{social.actor_uri(owner.username)}/followers" in audience):
+        return 0
+    theirs = {sender.inbox, sender.shared_inbox}
+    targets = [i for i in await inboxes(db, a, owner) if i not in theirs]
+    for inbox in targets:
+        await jobs.enqueue_delivery(inbox, activity, owner.id)
+    return len(targets)
+
+
 async def send_comment(db: AsyncSession, comment_id: int) -> int:
     from fedisport import jobs
 
@@ -138,8 +178,10 @@ async def send_comment(db: AsyncSession, comment_id: int) -> int:
     if built is None:
         return 0
     n, a, owner, user = built
-    targets = await inboxes(db, a, owner)
-    for inbox in targets:
+    targets = set(await inboxes(db, a, owner))
+    if AS_PUBLIC in n["to"] and user.id != owner.id:  # addressed to their followers too
+        targets |= set(await notes.follower_inboxes(db, user))
+    for inbox in sorted(targets):
         await jobs.enqueue_delivery(inbox, notes.create(n), user.id)
     return len(targets)
 
@@ -282,10 +324,30 @@ def _who(obj, mine: str) -> SimpleNamespace:
         handle, href = f"@{user}@{host}", f"/@{user}@{host}"
     else:
         handle, href = host, None
-    return SimpleNamespace(uri=uri, name=name, handle=handle, href=href, mine=uri == mine)
+    return SimpleNamespace(
+        uri=uri, name=name, handle=handle, href=href, mine=uri == mine, remote_avatar=None
+    )
 
 
-async def remote_thread(ra: RemoteActivity, me_uri: str, signer) -> dict:
+async def _pictures(db: AsyncSession, people: list) -> None:
+    """Pictures for the people in a thread that this server knows (people here, and
+    people elsewhere we've met), through the same proxy as everywhere else."""
+    from fedisport.domain.avatars import avatar_url
+
+    uris = {p.uri for p in people if p.uri}
+    if not uris:
+        return
+    rows = (
+        await db.execute(
+            select(Actor, User).outerjoin(User, User.id == Actor.user_id).where(Actor.uri.in_(uris))
+        )
+    ).all()
+    found = {a.uri: avatar_url(u) if u is not None else a.remote_avatar for a, u in rows}
+    for p in people:
+        p.remote_avatar = found.get(p.uri)
+
+
+async def remote_thread(ra: RemoteActivity, me_uri: str, signer, db=None) -> dict:
     """What ra's server says about its likes and comments, ready for the page."""
     from fedisport.federation.remote import _time
     from fedisport.federation.replies import strip_mentions
@@ -342,6 +404,8 @@ async def remote_thread(ra: RemoteActivity, me_uri: str, signer) -> dict:
                 r.replying_to = parent.author.name
             tops[top][1].append(r)
     people = [_who(p, me_uri) for p in _items(likes)] if likes else []
+    if db is not None:
+        await _pictures(db, [r.author for r in rows] + people)
     total = likes.get("totalItems") if isinstance(likes, dict) else None
     policy = (replies or {}).get("commentPolicy") if isinstance(replies, dict) else None
     return {
@@ -380,25 +444,47 @@ async def toggle_remote_like(db: AsyncSession, me: User, ra: RemoteActivity) -> 
     return {"@context": AS, "id": ap_id, "type": "Like", "actor": me_uri, "object": ra.ap_id}, True
 
 
-def remote_comment(me: User, ra: RemoteActivity, author: Actor, body: str, reply_to) -> dict:
-    """A Create of our comment on ra (or on a comment in its thread)."""
+def remote_comment(
+    me: User,
+    ra: RemoteActivity,
+    author: Actor,
+    body: str,
+    reply_to,
+    mention: Actor | None = None,
+    note_id: str | None = None,
+    published=None,
+) -> dict:
+    """A Create of our comment on ra (or on a comment in its thread). mention: whom a
+    reply answers, when they're on yet another server (their server gets it too)."""
     me_uri = social.actor_uri(me.username)
     if ra.visibility == "public":
         to, cc = [AS_PUBLIC], [f"{me_uri}/followers", author.uri]
     else:
         to, cc = [author.uri], []
+    if mention is not None and mention.uri not in to + cc:
+        cc.append(mention.uri)
     target = reply_to if isinstance(reply_to, str) and reply_to.startswith("https://") else None
     n = {
         "@context": AS,
-        "id": _note_id(me_uri),
+        "id": note_id or _note_id(me_uri),
         "type": "Note",
         "attributedTo": me_uri,
         "inReplyTo": target or ra.ap_id,
-        "published": _iso(datetime.now(UTC)),
+        "published": _iso(published or datetime.now(UTC)),
         "to": to,
         "cc": cc,
-        "content": html(body),
+        "content": html(body, mention),
+        "tag": [],
+        "_body": body,
     }
+    if mention is not None:
+        n["tag"].append(
+            {
+                "type": "Mention",
+                "href": mention.uri,
+                "name": f"@{mention.username}@{mention.domain}",
+            }
+        )
     return notes.create(n)
 
 
@@ -429,3 +515,42 @@ async def send_now(inbox: str, activity: dict, me: User) -> bool:
         log.info("to %s: %s (queued)", inbox, e)
         await jobs.enqueue_delivery(inbox, activity, me.id)
         return False
+
+
+async def keep_remote_comment(db: AsyncSession, me: User, ra: RemoteActivity, create: dict):
+    n = create["object"]
+    db.add(RemoteComment(remote_activity_id=ra.id, user_id=me.id, ap_id=n["id"],
+                         in_reply_to=n["inReplyTo"], body=n["_body"]))  # fmt: skip
+    del n["_body"]
+    await db.flush()
+
+
+async def forget_remote_comment(db: AsyncSession, me: User, note_id: str) -> None:
+    c = await db.scalar(
+        select(RemoteComment).where(RemoteComment.ap_id == note_id, RemoteComment.user_id == me.id)
+    )
+    if c is not None and c.deleted_at is None:
+        c.deleted_at = datetime.now(UTC)
+        c.body = ""
+        await db.flush()
+
+
+async def remote_comment_note(db: AsyncSession, c: RemoteComment) -> dict | None:
+    """Our comment on a workout elsewhere, as served at its id (public workouts only:
+    a followers-only thread is its server's to show)."""
+    ra = await db.get(RemoteActivity, c.remote_activity_id)
+    me = await db.get(User, c.user_id)
+    author = await db.get(Actor, ra.actor_id) if ra else None
+    if ra is None or me is None or author is None or ra.visibility != "public":
+        return None
+    n = remote_comment(me, ra, author, c.body, c.in_reply_to, None, c.ap_id, c.created_at)["object"]
+    n.pop("_body", None)
+    return {"@context": AS, **n}
+
+
+async def remote_comment_for(db: AsyncSession, url) -> RemoteComment | None:
+    if not isinstance(url, str):
+        return None
+    return await db.scalar(
+        select(RemoteComment).where(RemoteComment.ap_id == url, RemoteComment.deleted_at.is_(None))
+    )

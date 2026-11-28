@@ -35,6 +35,13 @@
     </div>
   </section>
   {% endif %}
+  {% if splits %}
+  {% set a = {"splits": splits} %}
+  <section class="card">
+    <h2 class="card-title">Splits</h2>
+    {% include "_splits_table.html" %}
+  </section>
+  {% endif %}
   {% if interactive %}
   <div hx-get="/remote/{{ ra.id }}/social" hx-trigger="load" hx-swap="outerHTML"><p class="muted">Loading likes and comments…</p></div>
   {% endif %}

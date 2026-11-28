@@ -252,6 +252,25 @@ async def _thread(request: Request, db, activity_id: int, collection: str):
     return ap(doc, "private, no-store")
 
 
+@router.get("/users/{username}/notes/{note}")
+async def remote_comment_object(request: Request, db: DB, username: str, note: str):
+    """A comment from here on a workout elsewhere, at its id."""
+    from fedisport.db.models import RemoteComment
+
+    ap_id = f"{get_settings().public_url}/users/{username}/notes/{note}"
+    c = await db.scalar(select(RemoteComment).where(RemoteComment.ap_id == ap_id))
+    if c is None:
+        raise HTTPException(404)
+    if not wants_activitypub(request):
+        return RedirectResponse(f"/remote/{c.remote_activity_id}#comments", status_code=303)
+    if c.deleted_at is not None:
+        return Response(status_code=410)
+    n = await conversation.remote_comment_note(db, c)
+    if n is None:
+        raise HTTPException(404)
+    return ap(n)
+
+
 @router.get("/comments/{comment_id:int}")
 async def comment_object(request: Request, db: DB, comment_id: int):
     """A comment made here: the Note for other servers, the activity page for people."""
