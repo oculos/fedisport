@@ -3286,6 +3286,29 @@ def test_activities_go_to_the_servers_of_followers(web, monkeypatch):
     assert web.get(f"/activities/{acts['pub']}/map/{'0' * 32}.png").status_code == 404
     assert web.get(f"/activities/{acts['priv']}/map/{'0' * 32}.png").status_code == 404
 
+    # photos travel with the Note, each behind its own link
+    async def add_photo():
+        from fedisport import storage
+        from fedisport.db.models import ActivityPhoto
+
+        async with dbmod.get_sessionmaker()() as s:
+            key = "test/fedphoto.webp"
+            storage.put(key, b"RIFF0000WEBPfake")
+            p = ActivityPhoto(activity_id=acts["pub"], user_id=ids["fed_open"], sha256="f" * 64,
+                              display_key=key, thumb_key=key, width=800, height=600,
+                              alt="At the finish")  # fmt: skip
+            s.add(p)
+            await s.commit()
+            return p.id
+
+    pid = anyio.run(add_photo)
+    n = web.get(f"/activities/{acts['pub']}", headers=AP).json()
+    photo = [x for x in n["attachment"] if x["mediaType"] == "image/webp"][0]
+    assert photo["name"] == "At the finish" and f"/photos/{pid}/" in photo["url"]
+    assert web.get(photo["url"].replace(base, "")).content == b"RIFF0000WEBPfake"
+    assert web.get(f"/activities/{acts['pub']}/photos/{pid}/{'0' * 32}.webp").status_code == 404
+    assert web.get(f"/activities/{acts['fol']}/photos/{pid}/{'0' * 32}.webp").status_code == 404
+
     # the outbox: public activities only
     first = web.get("/users/fed_open/outbox", headers=AP).json()["first"]
     items = web.get(first.replace(base, ""), headers=AP).json()["orderedItems"]
@@ -3395,3 +3418,68 @@ def test_workouts_from_people_elsewhere_show_to_who_may_see_them(web, monkeypatc
     assert "Rita Far" in prof and "@rita@far.example" in prof
     assert "Rita&#39;s public long run" in prof and ">Follow<" in prof
     assert "Max run" not in web.get("/search?q=max").text
+
+
+def test_likes_and_comments_from_people_elsewhere(web, monkeypatch):
+    import anyio
+
+    from fedisport import jobs
+    from fedisport.config import get_settings
+    from fedisport.crypto import load_private_key
+    from fedisport.federation import fetch
+
+    ids = anyio.run(_seed_fed)
+    far = _FarServer()
+    monkeypatch.setattr(fetch, "get_json", far.get_json)
+
+    async def nothing(*a, **kw):
+        return None
+
+    monkeypatch.setattr(jobs, "enqueue_delivery", nothing)
+    monkeypatch.setattr(jobs, "enqueue_welcome", nothing)
+    base = get_settings().public_url
+    follow = {"id": "https://far.example/f/lc", "type": "Follow", "actor": far.uri,
+              "object": f"{base}/users/fed_open"}  # fmt: skip
+    far.post(web, "/inbox", follow)  # rita follows fed_open (open: accepted)
+    acts = anyio.run(_activities_for, ids["fed_open"])
+    note = f"{base}/activities/{acts['fol']}"
+
+    like = {"id": "https://far.example/l/1", "type": "Like", "actor": far.uri, "object": note}
+    assert far.post(web, "/inbox", like).status_code == 202
+    login_as(web, ids["fed_open"])
+    page = web.get(f"/activities/{acts['fol']}").text
+    assert "Rita Far liked this" in page
+    assert "liked <em>Fedrun fol</em>" in web.get("/notifications").text
+
+    reply = {"id": "https://far.example/n/1", "type": "Note", "attributedTo": far.uri,
+             "inReplyTo": note, "to": [f"{base}/users/fed_open"],
+             "content": '<p><span class="h-card"><a href="x">@fed_open</a></span>'
+                        " Great run!</p>"}  # fmt: skip
+    create = {"id": "https://far.example/c/n1", "type": "Create", "actor": far.uri, "object": reply}
+    assert far.post(web, "/inbox", create).status_code == 202
+    page = web.get(f"/activities/{acts['fol']}").text
+    assert "Great run!" in page and "@fed_open Great" not in page and "@rita@far.example" in page
+    assert "commented on <em>Fedrun fol</em>" in web.get("/notifications").text
+
+    edited = {**reply, "content": "<p>Great run, well paced!</p>"}
+    far.post(web, "/inbox", {"id": "https://far.example/u/n1", "type": "Update", "actor": far.uri,
+                             "object": edited})  # fmt: skip
+    assert "well paced" in web.get(f"/activities/{acts['fol']}").text
+    far.post(web, "/inbox", {"id": "https://far.example/d/n1", "type": "Delete", "actor": far.uri,
+                             "object": {"id": reply["id"], "type": "Tombstone"}})  # fmt: skip
+    assert "well paced" not in web.get(f"/activities/{acts['fol']}").text
+    far.post(web, "/inbox", {"id": "https://far.example/u/l1", "type": "Undo", "actor": far.uri,
+                             "object": like})  # fmt: skip
+    assert "Rita Far liked this" not in web.get(f"/activities/{acts['fol']}").text
+
+    # max doesn't follow: no likes or comments on a followers-only activity
+    kek, _, other = _FarServer._keys
+    mkey, mid = load_private_key(kek, other.encrypted_private), far.masto["publicKey"]["id"]
+    mlike = {
+        "id": "https://masto.example/l/1",
+        "type": "Like",
+        "actor": far.masto["id"],
+        "object": note,
+    }
+    far.post(web, "/inbox", mlike, key=mkey, key_id=mid)
+    assert "Max liked this" not in web.get(f"/activities/{acts['fol']}").text

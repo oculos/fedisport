@@ -15,7 +15,7 @@ router = APIRouter()
 
 def like_line(likes: dict) -> str:
     """'You, Ana and 2 others liked this'."""
-    names = (["You"] if likes["mine"] else []) + [u.display_name for u in likes["names"]]
+    names = (["You"] if likes["mine"] else []) + [p.name for p in likes["names"]]
     if not names:
         return ""
     rest = likes["count"] - len(names)

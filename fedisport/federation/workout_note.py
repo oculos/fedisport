@@ -52,6 +52,8 @@ class WorkoutPublic:
     map_png_url: str | None = None
     map_alt: str | None = None
     title: str | None = None
+    # (url, alt, width, height) of the owner's photos, after the map
+    photos: tuple[tuple[str, str | None, int, int], ...] = ()
     start_time: datetime | None = None
     utc_offset_min: int | None = None
 
@@ -96,6 +98,17 @@ def build_note(w: WorkoutPublic, visibility: str) -> dict:
             "detail": w.detail_id,
         },
     }
+    for url, alt, width, height in w.photos:
+        note["attachment"].append(
+            {
+                "type": "Image",
+                "mediaType": "image/webp",
+                "url": url,
+                "name": alt or "",
+                "width": width,
+                "height": height,
+            }
+        )
     if w.title:
         note["workout"]["name"] = w.title
     if w.start_time:

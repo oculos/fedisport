@@ -35,6 +35,10 @@ def put(key: str, data: bytes) -> None:
     tmp.replace(p)
 
 
+def exists(key: str) -> bool:
+    return _path(key).exists()
+
+
 def get(key: str) -> bytes:
     return _fernet().decrypt(_path(key).read_bytes())
 

@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from fedisport.db.models import Actor
 from fedisport.domain import social
-from fedisport.federation import fetch, instance, lookup, remote, signing
+from fedisport.federation import fetch, instance, lookup, remote, replies, signing
 from fedisport.federation.fetch import FetchError
 from fedisport.federation.signing import SignatureError
 
@@ -48,7 +48,10 @@ async def _key_owner(db: AsyncSession, key_id: str, refresh: bool) -> Actor:
     keys = keys if isinstance(keys, list) else [keys]
     if not any(isinstance(k, dict) and k.get("id") == key_id for k in keys):
         raise SignatureError(f"{actor_id} doesn't list key {key_id}")
-    actor = await lookup.remember(db, doc, actor_id)
+    try:
+        actor = await lookup.remember(db, doc, actor_id)
+    except FetchError as e:
+        raise SignatureError(f"unusable actor {actor_id}: {e}") from None
     match = next(k for k in keys if isinstance(k, dict) and k.get("id") == key_id)
     actor.public_key_pem = match.get("publicKeyPem") or actor.public_key_pem
     await db.flush()
@@ -99,17 +102,23 @@ async def receive(db: AsyncSession, sender: Actor, activity: dict) -> None:
             from fedisport import jobs
 
             await jobs.enqueue_backfill(sender.id, follower_id)
+    elif kind == "Like":
+        await replies.receive_like(db, sender, activity)
     elif kind == "Undo":
         if isinstance(obj, dict) and obj.get("type") == "Follow":
             await social.receive_undo_follow(db, sender, obj)
-        elif isinstance(obj, str):
+        elif isinstance(obj, dict) and obj.get("type") == "Like":
+            await replies.receive_undo_like(db, sender, obj)
+        elif isinstance(obj, str) and not await replies.receive_undo_like(db, sender, obj):
             await social.receive_undo_follow(db, sender, {"id": obj})
     elif kind in ("Create", "Update") and isinstance(obj, dict) and obj.get("type") == "Note":
-        await remote.receive_note(db, sender, obj)
+        if not await replies.receive_reply(db, sender, obj, update=kind == "Update"):
+            await remote.receive_note(db, sender, obj)
     elif kind == "Delete" and is_self_delete(activity):
         await db.execute(delete(Actor).where(Actor.id == sender.id))
     elif kind == "Delete":
         await remote.remove(db, sender, _first(obj))
+        await replies.remove_comment(db, sender, _first(obj))
     elif kind == "Update" and isinstance(obj, dict) and obj.get("id") == sender.uri:
         if obj.get("type") in lookup.ACTOR_TYPES:
             await lookup.remember(db, obj, sender.uri)

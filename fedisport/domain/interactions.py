@@ -126,21 +126,24 @@ async def toggle_like(db: AsyncSession, user: User, activity: Activity, owner: U
 
 async def likes_summary(db: AsyncSession, activity_id: int, viewer: User | None) -> dict:
     """{'count', 'mine', 'names'}: the first few who liked it, the viewer's own first."""
-    rows = (
-        (
+    rows = [
+        social.person_of(actor, user)
+        for actor, user in (
             await db.execute(
-                select(User)
-                .join(Actor, Actor.user_id == User.id)
+                select(Actor, User)
                 .join(Like, Like.actor_id == Actor.id)
+                .outerjoin(User, User.id == Actor.user_id)
                 .where(Like.activity_id == activity_id)
                 .order_by(Like.created_at)
             )
-        )
-        .scalars()
-        .all()
-    )
-    mine = viewer is not None and any(u.id == viewer.id for u in rows)
-    others = [u for u in rows if viewer is None or u.id != viewer.id]
+        ).all()
+    ]  # people here and elsewhere
+
+    def is_viewer(p) -> bool:
+        return viewer is not None and p.user is not None and p.user.id == viewer.id
+
+    mine = any(is_viewer(p) for p in rows)
+    others = [p for p in rows if not is_viewer(p)]
     return {"count": len(rows), "mine": mine, "names": others[:NAMES_SHOWN], "people": rows}
 
 
@@ -239,7 +242,7 @@ async def remove_comment(db: AsyncSession, user: User, comment: Comment, owner: 
 @dataclass
 class ThreadItem:
     id: int
-    author: User | None
+    author: "social.Person | None"
     body: str
     when: datetime
     removed: bool
@@ -252,13 +255,15 @@ async def thread(db: AsyncSession, activity_id: int, viewer: User | None, owner:
     their top-level comment's list, with "replying to" naming whom they answer."""
     rows = (
         await db.execute(
-            select(Comment, User)
+            select(Comment, User, Actor)
             .join(Actor, Actor.id == Comment.author_id)
             .outerjoin(User, User.id == Actor.user_id)
             .where(Comment.activity_id == activity_id)
             .order_by(Comment.created_at, Comment.id)
         )
     ).all()
+    who = {c.id: social.person_of(actor, u) for c, u, actor in rows}
+    rows = [(c, u) for c, u, _ in rows]
     by_id = {c.id: (c, u) for c, u in rows}
 
     def root(c: Comment) -> int:
@@ -273,15 +278,11 @@ async def thread(db: AsyncSession, activity_id: int, viewer: User | None, owner:
         mine = viewer is not None and u is not None and u.id == viewer.id
         return ThreadItem(
             id=c.id,
-            author=u,
+            author=who[c.id],
             body=c.body,
             when=c.created_at,
             removed=c.deleted_at is not None,
-            replying_to=(
-                parent[1].display_name
-                if parent and parent[0].in_reply_to_id and parent[1] is not None
-                else None
-            ),
+            replying_to=(who[parent[0].id].name if parent and parent[0].in_reply_to_id else None),
             can_remove=c.deleted_at is None
             and viewer is not None
             and (mine or viewer.id == owner.id),

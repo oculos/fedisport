@@ -47,6 +47,27 @@ def map_url(a: Activity) -> str:
     return f"{note_id(a)}/map/{map_token(a)}.png"
 
 
+MAX_PHOTOS = 3  # Mastodon shows four images: the map and three photos
+
+
+def photo_token(a: Activity, photo_id: int) -> str:
+    key = get_settings().session_secret.get_secret_value().encode() or b"dev"
+    msg = f"photo:{a.id}:{photo_id}:{a.visibility}".encode()
+    return hmac.new(key, msg, hashlib.sha256).hexdigest()[:32]
+
+
+def photo_url(a: Activity, photo_id: int) -> str:
+    return f"{note_id(a)}/photos/{photo_id}/{photo_token(a, photo_id)}.webp"
+
+
+async def note_for(db: AsyncSession, a: Activity, owner: User) -> dict:
+    """The Note, with the owner's photos attached (behind links like the map's)."""
+    from fedisport.domain.photos import photos_for
+
+    photos = (await photos_for(db, a.id))[:MAX_PHOTOS]
+    return note(a, owner, tuple((photo_url(a, p.id), p.alt, p.width, p.height) for p in photos))
+
+
 def shared_visibility(a: Activity, owner: User) -> str | None:
     """What other servers may hold of this activity: 'public', 'followers' or None."""
     if not publish.published(owner) or a.visibility not in social.SEEN_BY_FOLLOWERS:
@@ -59,7 +80,7 @@ def announceable(a: Activity) -> bool:
     return not imported and a.start_time >= datetime.now(UTC) - ANNOUNCE_WINDOW
 
 
-def note(a: Activity, owner: User) -> dict:
+def note(a: Activity, owner: User, photos: tuple = ()) -> dict:
     vis = shared_visibility(a, owner)
     if vis is None:
         raise ValueError("not shared")
@@ -79,6 +100,7 @@ def note(a: Activity, owner: User) -> dict:
         caption=a.notes,
         map_png_url=map_url(a) if a.route_public is not None else None,
         title=a.title,
+        photos=photos,
         start_time=a.start_time,
         utc_offset_min=a.utc_offset_min,
     )
@@ -155,10 +177,10 @@ async def sync(db: AsyncSession, activity_id: int) -> str | None:
     if want and not had:
         if not announceable(a):
             return None
-        await _deliver(db, owner, create(note(a, owner)))
+        await _deliver(db, owner, create(await note_for(db, a, owner)))
         sent = "Create"
     elif want and had:
-        await _deliver(db, owner, update(note(a, owner)))
+        await _deliver(db, owner, update(await note_for(db, a, owner)))
         sent = "Update"
     elif had and not want:
         await _deliver(db, owner, delete(owner, a.id, had))
@@ -239,7 +261,7 @@ async def outbox(db: AsyncSession, owner: User, page: bool) -> dict:
         "id": f"{uri}?page=true",
         "type": "OrderedCollectionPage",
         "partOf": uri,
-        "orderedItems": [create(note(a, owner)) for a in rows],
+        "orderedItems": [create(await note_for(db, a, owner)) for a in rows],
     }
 
 
@@ -270,8 +292,11 @@ async def welcome(db: AsyncSession, owner_id: int, follower_actor_id: int) -> in
     )
     n = 0
     for a in rows:
+        if a.federated_visibility is None:
+            a.federated_visibility, a.federated_at = a.visibility, datetime.now(UTC)
         await jobs.enqueue_delivery(
-            follower.shared_inbox or follower.inbox, create(note(a, owner)), owner.id
+            follower.shared_inbox or follower.inbox, create(await note_for(db, a, owner)), owner.id
         )
         n += 1
+    await db.commit()
     return n

@@ -4,6 +4,7 @@ The rules about who exists for other servers live in federation/publish.py; what
 inbox does with a signed activity lives in federation/inbox.py.
 """
 
+import asyncio
 import json
 import logging
 
@@ -214,7 +215,7 @@ async def activity_object(request: Request, db, activity_id: int):
     if not await notes.may_fetch(db, a, owner, signer):
         raise HTTPException(404)
     cache = "public, max-age=300" if a.visibility == "public" else "private, no-store"
-    return ap(notes.note(a, owner), cache)
+    return ap(await notes.note_for(db, a, owner), cache)
 
 
 @router.get("/activities/{activity_id:int}/detail")
@@ -229,12 +230,41 @@ async def activity_detail(request: Request, db: DB, activity_id: int):
     return ap(await notes.detail(db, a), "private, no-store")
 
 
-@router.get("/activities/{activity_id:int}/map/{token}.png")
-async def activity_map(db: DB, activity_id: int, token: str):
+_render_locks: dict[str, asyncio.Lock] = {}
+
+
+async def _map_fingerprint(db, a: Activity, owner: User) -> str:
+    """Everything the picture shows: a change to any of it makes a new picture."""
+    import hashlib
+
+    route = await db.scalar(
+        select(func.md5(func.ST_AsBinary(Activity.route_public))).where(Activity.id == a.id)
+    )
+    parts = (
+        a.title,
+        a.distance_m,
+        a.moving_s,
+        a.elevation_gain_m,
+        a.location_name,
+        a.start_time.isoformat(),
+        a.utc_offset_min,
+        owner.username,
+        owner.timezone,
+        route,
+    )
+    return hashlib.sha256(repr(parts).encode()).hexdigest()[:24]
+
+
+@router.api_route("/activities/{activity_id:int}/map/{token}.png", methods=["GET", "HEAD"])
+async def activity_map(request: Request, db: DB, activity_id: int, token: str):
     """The map picture attached to the Note. Other servers fetch it without signing, so
-    the link itself is the key, and it changes with the visibility."""
+    the link itself is the key, and it changes with the visibility.
+
+    Rendering takes seconds of CPU, and a public post gets fetched by every server that
+    sees it: render once per version, keep it, and let go of the database first."""
     import hmac
 
+    from fedisport import storage
     from fedisport.cpu import TooSlow, run_cpu
     from fedisport.domain.card import render as render_card
     from fedisport.web.picture import card_spec
@@ -244,8 +274,56 @@ async def activity_map(db: DB, activity_id: int, token: str):
         token, notes.map_token(a)
     ):
         raise HTTPException(404)
-    try:
-        png = await run_cpu(render_card, await card_spec(db, a, owner), timeout=30)
-    except TooSlow:
-        raise HTTPException(503, "Busy, try again") from None
-    return Response(png, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+    key = f"federated-maps/{a.id}-{token}-{await _map_fingerprint(db, a, owner)}.png"
+    headers = {"Cache-Control": "public, max-age=86400"}
+    if storage.exists(key):
+        await db.rollback()
+        return Response(
+            b"" if request.method == "HEAD" else storage.get(key),
+            media_type="image/png",
+            headers=headers,
+        )
+    lock = _render_locks.setdefault(key, asyncio.Lock())
+    async with lock:  # simultaneous requests wait for one render
+        if not storage.exists(key):
+            spec = await card_spec(db, a, owner)
+            await db.rollback()  # the connection goes back to the pool during the render
+            try:
+                png = await run_cpu(render_card, spec, timeout=30)
+            except TooSlow:
+                raise HTTPException(503, "Busy, try again") from None
+            storage.put(key, png)
+    _render_locks.pop(key, None)
+    return Response(
+        b"" if request.method == "HEAD" else storage.get(key),
+        media_type="image/png",
+        headers=headers,
+    )
+
+
+@router.api_route(
+    "/activities/{activity_id:int}/photos/{photo_id:int}/{token}.webp", methods=["GET", "HEAD"]
+)
+async def activity_photo(request: Request, db: DB, activity_id: int, photo_id: int, token: str):
+    """A photo attached to the Note: like the map, the link is the key."""
+    import hmac
+
+    from fedisport import storage
+    from fedisport.db.models import ActivityPhoto
+
+    a, owner = await _shared(db, activity_id)
+    photo = await db.get(ActivityPhoto, photo_id)
+    if (
+        photo is None
+        or photo.activity_id != a.id
+        or notes.shared_visibility(a, owner) is None
+        or not hmac.compare_digest(token, notes.photo_token(a, photo_id))
+    ):
+        raise HTTPException(404)
+    key = photo.display_key
+    await db.rollback()  # before reading the file: nothing else needs the connection
+    return Response(
+        b"" if request.method == "HEAD" else storage.get(key),
+        media_type="image/webp",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )

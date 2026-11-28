@@ -6,7 +6,7 @@
   <p class="comment-removed">Comment removed</p>
   {% else %}
   <div class="comment-head">
-    {% if c.author %}<a href="/@{{ c.author.username }}" class="comment-who">{{ avatar(c.author, "xs") }}{{ c.author.display_name }}</a>{% endif %}
+    {% if c.author %}<a href="{{ c.author.href }}" class="comment-who"{% if c.author.href.startswith("http") %} rel="noopener nofollow" target="_blank"{% endif %}>{{ avatar(c.author.user, "xs", name=c.author.name) }}{{ c.author.name }}{% if c.author.remote %} <small class="muted">{{ c.author.handle }}</small>{% endif %}</a>{% endif %}
     {% if c.replying_to %}<span class="comment-to">replying to {{ c.replying_to }}</span>{% endif %}
     <time datetime="{{ c.when.isoformat() }}">{{ fmt.ago(c.when) }}</time>
   </div>
