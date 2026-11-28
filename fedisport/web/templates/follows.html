@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% from "_avatar.html" import avatar %}
+{% block title %}People · Fedisport{% endblock %}
+{% block content %}
+<section class="narrow">
+  <div class="feed-head"><h1 class="page-title">People</h1><a class="btn btn-quiet btn-small" href="/invites">Invite a friend</a></div>
+  <nav class="tabs" aria-label="People">
+    {% for key, label, n in tabs %}
+    <a href="/follows?tab={{ key }}" class="tab{% if key == tab %} current{% endif %}"{% if key == tab %} aria-current="page"{% endif %}>{{ label }}{% if n %} <span class="count">{{ n }}</span>{% endif %}</a>
+    {% endfor %}
+  </nav>
+  {% if rows %}
+  <ul class="people card">
+    {% for person, f in rows %}
+    <li class="person">
+      <a href="/@{{ person.username }}" class="person-id">
+        {{ avatar(person, "sm") }}
+        <span><strong>{{ person.display_name }}</strong><small>@{{ person.username }}</small></span>
+      </a>
+      <div class="person-actions">
+        {% if tab == "requests" %}
+        <form method="post" action="/follows/{{ person.id }}/accept"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-small" type="submit">Accept</button></form>
+        <form method="post" action="/follows/{{ person.id }}/decline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-quiet btn-small" type="submit">Decline</button></form>
+        {% elif tab == "followers" %}
+        <form method="post" action="/follows/{{ person.id }}/remove"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="linkish" type="submit" title="They stop seeing your followers-only activities">Remove</button></form>
+        {% else %}
+        {% if f.state == "pending" %}<small class="muted">Requested</small>{% endif %}
+        <form method="post" action="/@{{ person.username }}/unfollow"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="linkish" type="submit">{{ "Cancel request" if f.state == "pending" else "Unfollow" }}</button></form>
+        {% endif %}
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">
+    {% if tab == "requests" %}No one is waiting.{% if not approval %} Your profile is open, so people who follow you are in straight away.{% endif %}
+    {% elif tab == "followers" %}No followers yet.
+    {% else %}You don't follow anyone yet. Find people on their profile and press Follow.{% endif %}
+  </p>
+  {% endif %}
+  <p class="hint">Followers see your public and followers-only activities. Only you see these lists.</p>
+</section>
+{% endblock %}

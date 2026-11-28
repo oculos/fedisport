@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}Invites · Fedisport{% endblock %}
+{% block content %}
+<section class="narrow">
+  <h1 class="page-title">Invite a friend</h1>
+  <p class="lede">{{ site.name }} is invite-only. An invite is a link for one person.</p>
+
+  {% if made %}
+  <div class="card invite-made" role="status">
+    <h2 class="card-title">Send this to {{ made.invite.handle and ("@" ~ made.invite.handle) or "your friend" }}</h2>
+    <p class="hint">Shown only now. Copy it before leaving the page.</p>
+    <label>Invite link <input readonly value="{{ link }}" class="copy-field"></label>
+    {% if made.temporary_password %}
+    <label>Sign-in name <input readonly value="{{ made.invite.handle }}" class="copy-field"></label>
+    <label>One-time password <input readonly value="{{ made.temporary_password }}" class="copy-field"></label>
+    <p class="hint">They open the link, sign in with these, and choose their own password straight away.</p>
+    {% elif made.emailed %}
+    <p class="hint">An email went to {{ made.invite.email }} to set a password. The link above works too.</p>
+    {% else %}
+    <p class="hint">They also need a sign-in account: whoever runs the sign-in server makes one, with the handle they'll use.</p>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+  {% if left is none or left > 0 %}
+  <form method="post" action="/invites" class="form card">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% if with_accounts %}
+    <label>Their handle
+      <span class="handle-input"><span>@</span><input name="handle" required pattern="[a-z0-9_]{3,30}" value="{{ form.handle if form else '' }}" autocomplete="off" spellcheck="false"></span>
+      <small>Also what they sign in with. 3–30 lowercase letters, digits or _. It can't change later, so ask them.</small>
+    </label>
+    <label>Their email <small>optional</small>
+      <input name="email" type="email" value="{{ form.email if form else '' }}" maxlength="200">
+      <small>Only used to send a set-your-password link, when this server can send email.</small>
+    </label>
+    {% endif %}
+    <label>Note <small>for you: who it's for</small>
+      <input name="note" maxlength="200" value="{{ form.note if form else '' }}">
+    </label>
+    <button class="btn" type="submit">Create invite</button>
+    {% if left is not none %}<p class="hint">You have {{ left }} {{ "invite" if left == 1 else "invites" }} left.</p>{% endif %}
+  </form>
+  {% else %}
+  <p class="muted">{% if site.signups == "closed" %}Invites are paused on this server.{% else %}You've used all your invites.{% endif %}</p>
+  {% endif %}
+
+  {% if rows %}
+  <h2 class="card-title">Your invites</h2>
+  <ul class="people card">
+    {% for inv, state, used_by in rows %}
+    <li class="person">
+      <span class="person-id"><span><strong>{{ "@" ~ inv.handle if inv.handle else (inv.note or "Invite") }}</strong>
+        <small>{% if state == "used" %}Joined as <a href="/@{{ used_by }}">@{{ used_by }}</a>{% elif state == "open" %}Waiting · expires {{ inv.expires_at.strftime("%-d %b") }}{% else %}{{ state|capitalize }}{% endif %}{% if inv.handle and inv.note %} · {{ inv.note }}{% endif %}</small></span></span>
+      {% if state == "open" %}
+      <form method="post" action="/invites/{{ inv.id }}/revoke"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="linkish" type="submit">Revoke</button></form>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</section>
+{% endblock %}

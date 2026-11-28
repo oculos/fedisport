@@ -1,0 +1,157 @@
+/* Fedisport on Keycloak's sign-in pages: the site's design tokens (fedisport/web/static/
+   css/app.css) poured into PatternFly 5's variables. Keep the two palettes in step. */
+
+:root {
+  --fs-paper: #f6f4ef;
+  --fs-surface: #fffdf9;
+  --fs-ink: #1d2321;
+  --fs-ink-2: #4c5652;
+  --fs-ink-3: #7d8783;
+  --fs-line: #e3dfd6;
+  --fs-accent: #0f6e63;
+  --fs-accent-soft: #d9ece8;
+  --fs-warm: #d4572e;
+  --fs-font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --fs-shadow: 0 1px 2px rgb(29 35 33 / .04), 0 4px 16px rgb(29 35 33 / .05);
+  --fs-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 17c3-6 6-9 9-9s4 4 9-4'/%3E%3C/svg%3E");
+}
+/* Keycloak sets this class from the device setting, like the site's "auto" theme */
+html.pf-v5-theme-dark {
+  --fs-paper: #121614;
+  --fs-surface: #1a1f1d;
+  --fs-ink: #ecefec;
+  --fs-ink-2: #b4bcb8;
+  --fs-ink-3: #87908c;
+  --fs-line: #2b3330;
+  --fs-accent: #4fc1b0;
+  --fs-accent-soft: #1d3a35;
+  --fs-warm: #f08a63;
+  --fs-shadow: none;
+}
+
+:root, html.pf-v5-theme-dark {
+  --pf-v5-global--FontFamily--text: var(--fs-font);
+  --pf-v5-global--FontFamily--heading: var(--fs-font);
+  --pf-v5-global--FontFamily--text--vf: var(--fs-font);
+  --pf-v5-global--FontFamily--heading--vf: var(--fs-font);
+  --pf-v5-global--primary-color--100: var(--fs-accent);
+  --pf-v5-global--primary-color--200: var(--fs-accent);
+  --pf-v5-global--link--Color: var(--fs-accent);
+  --pf-v5-global--link--Color--hover: var(--fs-accent);
+  --pf-v5-global--link--Color--visited: var(--fs-accent);
+  --pf-v5-global--BackgroundColor--100: var(--fs-surface);
+  --pf-v5-global--Color--100: var(--fs-ink);
+  --pf-v5-global--Color--200: var(--fs-ink-2);
+  --pf-v5-global--BorderColor--100: var(--fs-line);
+  --pf-v5-c-button--BorderRadius: 999px;
+  --keycloak-card-top-color: transparent;
+}
+
+html, body#keycloak-bg, .login-pf body {
+  background: var(--fs-paper) !important;
+  color: var(--fs-ink);
+  font-family: var(--fs-font);
+  -webkit-font-smoothing: antialiased;
+}
+
+.pf-v5-c-login {
+  --pf-v5-c-login__main--BackgroundColor: var(--fs-surface);
+  --pf-v5-c-login__main--BoxShadow: var(--fs-shadow);
+  --pf-v5-c-login__container--MaxWidth: 28rem;
+  --pf-v5-c-login__container--PaddingLeft: 1rem;
+  --pf-v5-c-login__container--PaddingRight: 1rem;
+  min-height: 100vh;
+}
+.pf-v5-c-login__container { grid-template-columns: minmax(0, 28rem); }
+
+/* the brand, as in the site's top bar: the mark and a lowercase word */
+#kc-header-wrapper {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .55rem;
+  font-size: 1.5rem;
+  font-weight: 650;
+  letter-spacing: -.01em;
+  text-transform: lowercase;
+  color: var(--fs-ink) !important;
+}
+#kc-header-wrapper::before {
+  content: "";
+  width: 1.6rem;
+  height: 1.6rem;
+  background: var(--fs-accent);
+  -webkit-mask: var(--fs-mark) center / contain no-repeat;
+  mask: var(--fs-mark) center / contain no-repeat;
+}
+
+.pf-v5-c-login__main {
+  border: 1px solid var(--fs-line);
+  border-radius: 14px;
+  overflow: hidden;
+}
+.pf-v5-c-login__main-header { border-top: none; }
+#kc-page-title {
+  font-size: 1.7rem;
+  font-weight: 650;
+  letter-spacing: -.025em;
+  line-height: 1.15;
+  color: var(--fs-ink);
+}
+.pf-v5-c-form__label-text { font-weight: 600; color: var(--fs-ink); }
+
+/* inputs: the site's rounded fields */
+.pf-v5-c-form-control {
+  --pf-v5-c-form-control--BackgroundColor: var(--fs-paper);
+  --pf-v5-c-form-control--Color: var(--fs-ink);
+  --pf-v5-c-form-control--before--BorderTopColor: var(--fs-line);
+  --pf-v5-c-form-control--before--BorderRightColor: var(--fs-line);
+  --pf-v5-c-form-control--before--BorderBottomColor: var(--fs-line);
+  --pf-v5-c-form-control--before--BorderLeftColor: var(--fs-line);
+  --pf-v5-c-form-control--after--BorderBottomColor: transparent;
+  --pf-v5-c-form-control--hover--after--BorderBottomColor: var(--fs-accent);
+  --pf-v5-c-form-control--focus--after--BorderBottomColor: var(--fs-accent);
+  border-radius: 8px;
+}
+.pf-v5-c-form-control::before, .pf-v5-c-form-control::after { border-radius: 8px; }
+.pf-v5-c-form-control:focus-within { outline: 2px solid color-mix(in srgb, var(--fs-accent) 35%, transparent); outline-offset: 1px; }
+.pf-v5-c-input-group .pf-v5-c-form-control { border-radius: 8px 0 0 8px; }
+.pf-v5-c-input-group .pf-v5-c-form-control::before, .pf-v5-c-input-group .pf-v5-c-form-control::after { border-radius: 8px 0 0 8px; }
+
+/* buttons: pills, fjord green */
+.pf-v5-c-button.pf-m-primary {
+  --pf-v5-c-button--m-primary--BackgroundColor: var(--fs-accent);
+  --pf-v5-c-button--m-primary--hover--BackgroundColor: var(--fs-accent);
+  --pf-v5-c-button--m-primary--focus--BackgroundColor: var(--fs-accent);
+  --pf-v5-c-button--m-primary--active--BackgroundColor: var(--fs-accent);
+  --pf-v5-c-button--m-primary--Color: var(--fs-surface);
+  --pf-v5-c-button--m-primary--hover--Color: var(--fs-surface);
+  --pf-v5-c-button--m-primary--focus--Color: var(--fs-surface);
+  --pf-v5-c-button--m-primary--active--Color: var(--fs-surface);
+  font-weight: 600;
+}
+.pf-v5-c-button.pf-m-primary:hover { filter: brightness(1.06); }
+.pf-v5-c-button.pf-m-secondary {
+  --pf-v5-c-button--m-secondary--BackgroundColor: var(--fs-accent-soft);
+  --pf-v5-c-button--m-secondary--Color: var(--fs-accent);
+  --pf-v5-c-button--m-secondary--hover--Color: var(--fs-accent);
+  --pf-v5-c-button--after--BorderColor: transparent;
+  font-weight: 600;
+}
+.pf-v5-c-button.pf-m-control { border-radius: 0 8px 8px 0; }
+
+a { color: var(--fs-accent); }
+.pf-v5-c-login__main-footer-band { color: var(--fs-ink-2); border-color: var(--fs-line); }
+.pf-v5-c-check__input { accent-color: var(--fs-accent); }
+.kc-login-tooltip .kc-tooltip-text { background: var(--fs-ink); color: var(--fs-paper); }
+
+/* PatternFly sets these on the elements themselves, so :root isn't enough */
+.pf-v5-c-button { --pf-v5-c-button--BorderRadius: 999px; }
+.pf-v5-c-button.pf-m-control {
+  --pf-v5-c-button--BorderRadius: 0 8px 8px 0;
+  --pf-v5-c-button--after--BorderColor: var(--fs-line);
+  --pf-v5-c-button--m-control--BackgroundColor: var(--fs-paper);
+  --pf-v5-c-button--m-control--Color: var(--fs-ink-2);
+}
+/* one focus ring, the site's green, around the field (not the browser's blue inside) */
+.pf-v5-c-form-control > input:focus, .pf-v5-c-form-control > input:focus-visible { outline: none; }

@@ -13,9 +13,19 @@
       {% if owner.profile_mode == "approval" %} · <span class="lock">Approves followers</span>{% endif %}
       {% if owner.profile_mode == "private" %} · <span class="lock">Private profile</span>{% endif %}
     </div>
+    <div class="profile-follows">
+      {% if is_owner %}<a href="/follows?tab=followers"><strong>{{ followers }}</strong> {{ "follower" if followers == 1 else "followers" }}</a> · <a href="/follows?tab=following"><strong>{{ following }}</strong> following</a>
+      {% else %}<span><strong>{{ followers }}</strong> {{ "follower" if followers == 1 else "followers" }}</span> · <span><strong>{{ following }}</strong> following</span>{% endif %}
+      {% if follow_state == "accepted" and owner.profile_mode != "open" %} · <span class="lock">You follow them</span>{% endif %}
+    </div>
   </div>
   {% if is_owner %}<a href="/settings#profile" class="btn btn-quiet profile-edit">Edit profile</a>{% endif %}
+  {% include "_follow_button.html" %}
 </section>
+{% for msg in flash %}<p class="alert" role="status">{{ msg }}</p>{% endfor %}
+{% if not show_activities %}
+<p class="muted profile-gated">{{ owner.display_name }} approves followers. {% if follow_state == "pending" %}Your request is waiting.{% else %}Follow to ask to see their activities.{% endif %}</p>
+{% endif %}
 
 {% if show_activities %}
   {% if all_time and all_time[0] %}

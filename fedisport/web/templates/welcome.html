@@ -3,22 +3,33 @@
 {% block content %}
 <section class="narrow">
   <p class="eyebrow">Almost there</p>
+  {% if pending.handle %}
+  <h1 class="page-title">Welcome, @{{ pending.handle }}</h1>
+  <p class="lede">You'll be <strong>@{{ pending.handle }}@{{ domain }}</strong>: the name you sign in with is also how people across the fediverse find you.</p>
+  {% else %}
   <h1 class="page-title">Pick your handle</h1>
   <p class="lede">This is how people across the fediverse will find you. It can't be changed later.</p>
+  {% endif %}
 
   {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
 
   <form method="post" action="/welcome" class="form card">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="timezone" value="UTC" data-autotz>
+    {% if invite_code %}
+    <input type="hidden" name="invite" value="{{ invite_code }}">
+    {% else %}
     <label>Invite code
       <input name="invite" required autocomplete="off" spellcheck="false" placeholder="3f9a1c-77b2e0-0c4d91">
     </label>
+    {% endif %}
+    {% if not pending.handle %}
     <label>Handle
       <span class="handle-input"><span>@</span><input name="username" required pattern="[a-z0-9_]{1,30}"
         value="{{ pending.suggested }}" autocomplete="off" spellcheck="false"></span>
-      <small>Lowercase letters, digits and _ · up to 30</small>
+      <small>Lowercase letters, digits and _ · up to 30. Your sign-in name couldn't be used as is.</small>
     </label>
+    {% endif %}
     <label>Display name
       <input name="display_name" value="{{ pending.name }}" maxlength="80">
     </label>
@@ -36,6 +47,13 @@
       {% endfor %}
     </fieldset>
 
+    {% if site.rules %}
+    <fieldset class="choice">
+      <legend>{{ site.name }}'s rules</legend>
+      <ol class="rules">{% for r in site.rules %}<li>{{ r }}</li>{% endfor %}</ol>
+      <label class="choice-row"><input type="checkbox" name="accept_rules" value="1" required><span>I'll follow these rules</span></label>
+    </fieldset>
+    {% endif %}
     <button class="btn" type="submit">Create my profile</button>
   </form>
 </section>

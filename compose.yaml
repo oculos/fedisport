@@ -75,6 +75,8 @@ services:
       # without this volume they vanish whenever the container is recreated
       - keycloak-data:/opt/keycloak/data
       - ./deploy/keycloak/fedisport-realm.json:/opt/keycloak/data/import/fedisport-realm.json:ro
+      # Fedisport look for the sign-in pages (start-dev: edits show without a restart)
+      - ./deploy/keycloak/themes/fedisport:/opt/keycloak/themes/fedisport:ro
     ports: ["${FEDISPORT_BIND_ADDR:-127.0.0.1}:8080:8080"]
     restart: unless-stopped
 

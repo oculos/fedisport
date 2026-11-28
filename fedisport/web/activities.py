@@ -145,12 +145,22 @@ async def save_activity(
     effort: Annotated[str, Form()] = "",
     location: Annotated[str | None, Form()] = None,
     no_records: Annotated[str, Form()] = "",  # a checkbox: absent = counts
+    comment_policy: Annotated[str | None, Form()] = None,
     uid: int = oidc.RequireUser,
 ):
     oidc.check_csrf(request, csrf)
     a = await _owned(db, activity_id, uid)
     try:
-        update_details(a, title, notes, visibility, _int_or_none(effort), location, not no_records)
+        update_details(
+            a,
+            title,
+            notes,
+            visibility,
+            _int_or_none(effort),
+            location,
+            not no_records,
+            comment_policy,
+        )
     except ActivityError as exc:
         user = await db.get(User, uid)
         ctx = {"a": a, "error": str(exc), "photos": await photos_for(db, a.id), "flash": []}
@@ -171,7 +181,7 @@ async def remove_activity(
     a = await _owned(db, activity_id, uid)
     await delete_activity(db, a)
     await db.commit()
-    return RedirectResponse("/", status_code=303)
+    return RedirectResponse("/you", status_code=303)
 
 
 # --- gear picker ---------------------------------------------------------------------------

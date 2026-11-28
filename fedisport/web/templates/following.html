@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Following · Fedisport{% endblock %}
+{% block content %}
+<div class="feed-head">
+  <nav class="tabs feed-tabs" aria-label="Feeds">
+    <a href="/following" class="tab current" aria-current="page">Following</a>
+    <a href="/you" class="tab">You</a>
+  </nav>
+</div>
+{% if page.items %}
+<ul class="feed feed-cards" aria-label="Activities from people you follow">
+  {% include "_feed_page.html" %}
+</ul>
+{% else %}
+<section class="empty-feed card">
+  <p class="lede">{% if following %}Nothing from the people you follow yet.{% else %}You don't follow anyone yet.{% endif %}</p>
+  <p class="muted">Open someone's profile and press Follow. <a href="/follows?tab=following">People you follow</a></p>
+</section>
+{% endif %}
+{% endblock %}

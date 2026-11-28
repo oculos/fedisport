@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% from "_avatar.html" import avatar %}
+{% block title %}Notifications · Fedisport{% endblock %}
+{% block content %}
+<section class="narrow">
+  <h1 class="page-title">Notifications</h1>
+  {% if rows %}
+  <ul class="notes card">
+    {% for n in rows %}
+    {% set link = "/activities/" ~ n.activity_id ~ ("#comments" if n.kind in ("comment", "reply") else "") if n.activity_id else "/@" ~ n.who.username %}
+    <li class="note{% if n.unread %} unread{% endif %}">
+      <a href="{{ link }}">
+        {{ avatar(n.who, "sm") }}
+        <span class="note-text">
+          <strong>{{ n.who.display_name }}</strong>
+          {% if n.kind == "follow" %}started following you
+          {% elif n.kind == "follow_accepted" %}accepted your follow request
+          {% elif n.kind == "like" %}liked <em>{{ n.activity_title }}</em>
+          {% elif n.kind == "comment" %}commented on <em>{{ n.activity_title }}</em>
+          {% elif n.kind == "reply" %}replied to your comment on <em>{{ n.activity_title }}</em>
+          {% endif %}
+          {% if n.comment %}<span class="note-quote">“{{ n.comment|truncate(140) }}”</span>{% endif %}
+          <time datetime="{{ n.when.isoformat() }}">{{ fmt.ago(n.when) }}</time>
+        </span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">Nothing yet. Likes, comments and new followers show up here.</p>
+  {% endif %}
+</section>
+{% endblock %}

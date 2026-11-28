@@ -1,0 +1,20 @@
+{% extends "admin_base.html" %}
+{% block admin %}
+<p><a class="btn btn-small" href="/invites">Create an invite</a></p>
+{% if rows %}
+<table class="splits admin-table">
+  <thead><tr><th>For</th><th>From</th><th>State</th><th>Created</th><th></th></tr></thead>
+  <tbody>
+  {% for inv, state, by, used in rows %}
+  <tr>
+    <td>{{ "@" ~ inv.handle if inv.handle else "–" }}{% if inv.note %}<br><small class="muted">{{ inv.note }}</small>{% endif %}</td>
+    <td>{{ "@" ~ by if by else "command line" }}</td>
+    <td>{% if state == "used" %}joined as <a href="/@{{ used }}">@{{ used }}</a>{% else %}{{ state }}{% endif %}</td>
+    <td>{{ inv.created_at.strftime("%-d %b %Y") }}</td>
+    <td>{% if state == "open" %}<form method="post" action="/invites/{{ inv.id }}/revoke?from=admin"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="linkish" type="submit">Revoke</button></form>{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}<p class="muted">No invites yet.</p>{% endif %}
+{% endblock %}

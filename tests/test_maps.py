@@ -104,6 +104,8 @@ async def _commit_route(username, lat, lon, trim_m=0, visibility=None):
     async with async_sessionmaker(engine, expire_on_commit=False)() as s:
         u = await make_user(s, username)
         u.privacy_trim_m = trim_m
+        if visibility == "public":
+            u.profile_mode = "open"  # strangers see public activities on open profiles only
         pts = straight_line(200)
         for i, p in enumerate(pts):
             p.lat, p.lon = lat + i * 0.0001, lon

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 <section class="hero">
-  <p class="eyebrow">Fedisport</p>
+  <p class="eyebrow">{{ site.name if site else "Fedisport" }}</p>
   <h1>Your training log, on your own server.</h1>
   <p class="lede">Upload what your watch records. See your year at a glance without a subscription.
     Share with friends anywhere on the fediverse, while your GPS tracks never leave home.</p>

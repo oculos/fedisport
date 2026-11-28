@@ -57,3 +57,21 @@ def roughly(seconds: float | None) -> str:
         return f"about {m} min"
     h, m = divmod(m, 60)
     return f"about {h} h {m} min" if m else f"about {h} h"
+
+
+def ago(when) -> str:
+    """'just now', '5 min ago', '3 h ago', 'yesterday', '4 days ago', '12 Mar 2025'."""
+    from datetime import UTC, datetime
+
+    s = (datetime.now(UTC) - when).total_seconds()
+    if s < 60:
+        return "just now"
+    if s < 3600:
+        return f"{int(s // 60)} min ago"
+    if s < 86400:
+        return f"{int(s // 3600)} h ago"
+    if s < 2 * 86400:
+        return "yesterday"
+    if s < 7 * 86400:
+        return f"{int(s // 86400)} days ago"
+    return when.strftime("%-d %b %Y")

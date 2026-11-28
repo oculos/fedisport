@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 from fastapi import Depends, Request
 from fastapi.templating import Jinja2Templates
+from markupsafe import Markup, escape
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fedisport.auth import oidc
@@ -41,6 +42,12 @@ def local_time(activity, user_tz: str):
     return local_start(activity.start_time, activity.utc_offset_min, user_tz)
 
 
+def lines(text: str | None) -> Markup:
+    """Plain text with its line breaks, escaped (comments)."""
+    return Markup("<br>").join(escape(part) for part in (text or "").split("\n"))
+
+
+templates.env.filters["lines"] = lines
 templates.env.globals.update(
     fmt=fmt, sport_names=SPORT_NAMES, local_time=local_time, avatar_url=avatar_url, asset=asset
 )
@@ -67,6 +74,8 @@ def render(request: Request, name: str, ctx: dict, user: User | None = None, sta
         "csrf": oidc.csrf_token(request),
         "theme": theme_for(request, user),
         "path": request.url.path,
+        "follow_requests": getattr(request.state, "follow_requests", 0),
+        "notifications": getattr(request.state, "notifications", 0),
         **ctx,
     }
     return templates.TemplateResponse(request, name, ctx, status_code=status)

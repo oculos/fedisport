@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from sqlalchemy import func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fedisport.db.models import Activity, ActivityPhoto
+from fedisport.db.models import Activity, ActivityPhoto, User
 from fedisport.domain import sports
 from fedisport.domain.localtime import local_start
 from fedisport.domain.privacy import parse_linestring_m
@@ -48,6 +48,7 @@ async def feed_page(
     viewer_tz: str,
     before: str | None = None,
     limit: int = PAGE_SIZE,
+    authors: bool = False,
 ) -> FeedPage:
     """`condition` decides what the viewer may see (see profile.visible_to)."""
     q = (
@@ -83,6 +84,15 @@ async def feed_page(
         ).all():
             first_photo[activity_id] = (photo_id, n)
 
+    people: dict[int, User] = {}
+    if authors and ids:  # the Following feed: whose activity each card is
+        uids = {a.user_id for a, _ in rows}
+        people = {u.id: u for u in await db.scalars(select(User).where(User.id.in_(uids)))}
+
+    from fedisport.domain.interactions import counts_for
+
+    social_counts = await counts_for(db, ids)
+
     items = []
     for a, wkt in rows:
         public = parse_linestring_m(wkt)
@@ -106,6 +116,8 @@ async def feed_page(
                 "visibility": a.visibility,
                 "location": a.location_name,
                 "photo": first_photo.get(a.id),
+                "author": people.get(a.user_id),
+                "social": social_counts.get(a.id, (0, 0)),
             }
         )
 

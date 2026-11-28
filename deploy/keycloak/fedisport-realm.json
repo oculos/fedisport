@@ -23,12 +23,18 @@
       "directAccessGrantsEnabled": false,
       "implicitFlowEnabled": false,
       "serviceAccountsEnabled": false,
-      "redirectUris": ["${FEDISPORT_PUBLIC_URL}/auth/callback"],
-      "webOrigins": ["${FEDISPORT_PUBLIC_URL}"],
+      "redirectUris": [
+        "${FEDISPORT_PUBLIC_URL}/auth/callback"
+      ],
+      "webOrigins": [
+        "${FEDISPORT_PUBLIC_URL}"
+      ],
       "attributes": {
         "pkce.code.challenge.method": "S256",
         "post.logout.redirect.uris": "${FEDISPORT_PUBLIC_URL}/"
       }
     }
-  ]
+  ],
+  "loginTheme": "fedisport",
+  "editUsernameAllowed": false
 }

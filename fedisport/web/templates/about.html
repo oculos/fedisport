@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% from "_avatar.html" import avatar %}
+{% block title %}About · {{ site.name }}{% endblock %}
+{% block content %}
+<section class="narrow">
+  <p class="eyebrow">About</p>
+  <h1 class="page-title">{{ site.name }}</h1>
+  {% if site.description %}<p class="lede">{{ site.description }}</p>{% endif %}
+  {% if site.about %}<div class="card about-text">{{ site.about|lines }}</div>{% endif %}
+  {% if site.rules %}
+  <section class="card">
+    <h2 class="card-title">Rules</h2>
+    <ol class="rules">{% for r in site.rules %}<li>{{ r }}</li>{% endfor %}</ol>
+  </section>
+  {% endif %}
+  <section class="card">
+    <h2 class="card-title">Run by</h2>
+    <ul class="people">{% for a in admins %}<li class="person"><a class="person-id" href="/@{{ a.username }}">{{ avatar(a, "sm") }}<span><strong>{{ a.display_name }}</strong><small>@{{ a.username }}</small></span></a></li>{% endfor %}</ul>
+    {% if site.contact_email %}<p class="hint">Contact: <a href="mailto:{{ site.contact_email }}">{{ site.contact_email }}</a></p>{% endif %}
+  </section>
+  <p class="hint">Joining is by invitation. Fedisport is free software; your activities stay on this server.</p>
+</section>
+{% endblock %}

@@ -9,7 +9,7 @@ from fedisport.auth import oidc
 from fedisport.config import get_settings
 from fedisport.cpu import TooSlow, run_cpu
 from fedisport.db.models import Activity, User
-from fedisport.domain import maps
+from fedisport.domain import maps, social
 from fedisport.domain.card import CardSpec, render
 from fedisport.domain.localtime import local_start
 from fedisport.domain.privacy import parse_linestring_m
@@ -88,9 +88,10 @@ async def picture(request: Request, db: DB, activity_id: int):
     if row is None:
         raise HTTPException(404)
     a, owner = row
-    is_owner = viewer is not None and viewer.id == owner.id
-    if a.visibility != "public" and not is_owner:  # same rule as the activity page
-        raise HTTPException(404)
+    acc = await social.access(db, viewer, owner)
+    is_owner = acc.is_owner
+    if not social.can_see(a, owner, acc):
+        raise HTTPException(404)  # same rule as the activity page
     try:
         png = await run_cpu(render, await card_spec(db, a, owner), timeout=30)
     except TooSlow:

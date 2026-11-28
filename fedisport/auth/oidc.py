@@ -60,7 +60,17 @@ def check_csrf(request: Request, submitted: str | None) -> None:
 
 async def current_user(request: Request, db: AsyncSession) -> User | None:
     uid = request.session.get("uid")
-    return await db.get(User, uid) if uid else None
+    user = await db.get(User, uid) if uid else None
+    if user is not None and user.suspended_at is not None:
+        request.session.pop("uid", None)  # suspended: signed out, everywhere, at once
+        return None
+    if user is not None:  # for the People link in the nav
+        from fedisport.domain.interactions import unread_count
+        from fedisport.domain.social import pending_count
+
+        request.state.follow_requests = await pending_count(db, user.id)
+        request.state.notifications = await unread_count(db, user.id)
+    return user
 
 
 # --- invites -----------------------------------------------------------------------
@@ -70,11 +80,15 @@ def hash_code(code: str) -> str:
     return hashlib.sha256(code.strip().encode()).hexdigest()
 
 
+def new_invite_code() -> str:
+    return "-".join(secrets.token_hex(3) for _ in range(3))  # e.g. 3f9a1c-77b2e0-0c4d91
+
+
 async def create_invite(
     db: AsyncSession, created_by: int | None, note: str | None = None, days: int = 14
 ) -> str:
     """Returns the code once; only its hash is stored."""
-    code = "-".join(secrets.token_hex(3) for _ in range(3))  # e.g. 3f9a1c-77b2e0-0c4d91
+    code = new_invite_code()
     db.add(
         Invite(
             code_hash=hash_code(code),
@@ -98,6 +112,18 @@ def suggest_username(claims: dict) -> str:
     return re.sub(r"[^a-z0-9_]", "", raw)[:30]
 
 
+async def handle_from_idp(db: AsyncSession, claims: dict) -> str | None:
+    """The login name from the identity provider, when it can be the handle as is: one
+    name for signing in and for being found, with nothing to pick. None when it can't
+    (other characters, reserved, or taken), and then the welcome page asks instead."""
+    name = (claims.get("preferred_username") or "").strip().lower()
+    if not USERNAME_RE.match(name) or name in RESERVED:
+        return None
+    if await db.scalar(select(User.id).where(User.username == name)):
+        return None
+    return name
+
+
 class OnboardingError(ValueError):
     pass
 
@@ -110,6 +136,7 @@ async def complete_onboarding(
     display_name: str,
     privacy_trim_m: float = 500.0,
     tz: str = "UTC",
+    accepted_rules: bool = False,
 ) -> User:
     username = username.strip().lower()
     if not USERNAME_RE.match(username) or username in RESERVED:
@@ -119,11 +146,22 @@ async def complete_onboarding(
 
     invite = await db.scalar(
         select(Invite)
-        .where(Invite.code_hash == hash_code(invite_code), Invite.used_at.is_(None))
+        .where(
+            Invite.code_hash == hash_code(invite_code),
+            Invite.used_at.is_(None),
+            Invite.revoked_at.is_(None),
+        )
         .with_for_update()
     )
     if invite is None or invite.expires_at < datetime.now(UTC):
         raise OnboardingError("That invite code is not valid (or was already used)")
+    if invite.handle and invite.handle != username:
+        raise OnboardingError(f"This invite is for @{invite.handle}")
+    from fedisport.domain.admin import site as site_settings
+
+    site = await site_settings(db)
+    if site.rules and not accepted_rules:
+        raise OnboardingError("Please read and accept the rules")
 
     first_user = not await db.scalar(select(func.count(User.id)))
     keys = generate_actor_keypair(get_settings().key_encryption_key.get_secret_value())
@@ -137,6 +175,8 @@ async def complete_onboarding(
         is_admin=first_user,  # the person who sets up the instance
         privacy_trim_m=privacy_trim_m if privacy_trim_m in TRIM_CHOICES else 500.0,
         timezone=tz if valid_timezone(tz) else "UTC",
+        profile_mode=site.default_profile_mode,
+        rules_accepted_at=datetime.now(UTC) if site.rules else None,
     )
     db.add(user)
     await db.flush()
@@ -145,10 +185,18 @@ async def complete_onboarding(
 
 
 async def require_user(request: Request) -> int:
+    """The signed-in user's id. Checked against the database, not only the session
+    cookie: a suspended (or deleted) account is signed out on its next request."""
     uid = request.session.get("uid")
-    if not uid:
-        raise HTTPException(status_code=303, headers={"Location": "/auth/login"})
-    return uid
+    if uid:
+        from fedisport.db import get_sessionmaker
+
+        async with get_sessionmaker()() as db:
+            row = (await db.execute(select(User.suspended_at).where(User.id == uid))).first()
+        if row is not None and row[0] is None:
+            return uid
+        request.session.pop("uid", None)
+    raise HTTPException(status_code=303, headers={"Location": "/auth/login"})
 
 
 RequireUser = Depends(require_user)

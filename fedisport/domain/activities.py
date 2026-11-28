@@ -19,6 +19,7 @@ def update_details(
     effort: int | None,
     location: str | None = None,
     counts_for_records: bool = True,
+    comment_policy: str | None = None,
 ) -> None:
     if visibility not in ("public", "followers", "private"):
         raise ActivityError("Pick who can see it")
@@ -26,6 +27,10 @@ def update_details(
         raise ActivityError("Effort goes from 1 to 10")
     activity.title = title.strip()[:120] or activity.title
     activity.counts_for_records = counts_for_records
+    if comment_policy is not None:
+        if comment_policy not in ("everyone", "followers", "nobody"):
+            raise ActivityError("Pick who can comment")
+        activity.comment_policy = comment_policy
     activity.notes = notes.strip()[:5000] or None
     activity.visibility = visibility
     activity.effort = effort

@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Admin · Fedisport{% endblock %}
+{% block content %}
+<section class="admin">
+  <h1 class="page-title">Admin</h1>
+  <nav class="tabs" aria-label="Admin">
+    {% for key, label in tabs %}<a href="/admin/{{ key }}" class="tab{% if key == tab %} current{% endif %}"{% if key == tab %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
+  </nav>
+  {% for msg in flash %}<p class="alert" role="status">{{ msg }}</p>{% endfor %}
+  {% block admin %}{% endblock %}
+</section>
+{% endblock %}

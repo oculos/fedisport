@@ -1277,7 +1277,7 @@ def test_dont_hide_saves_a_visible_place_that_can_be_renamed_and_hidden_later(we
             "hidden": "0",
         },
     )
-    assert r.status_code == 303 and r.headers["location"] == "/"  # back on the feed
+    assert r.status_code == 303 and r.headers["location"] == "/you"  # back on the feed
     page = web.get("/settings").text
     assert "60" not in suggested_lats(page)  # the old job (start and end points) isn't offered
     assert "61" in suggested_lats(page)  # home still is
@@ -1593,9 +1593,9 @@ def test_feed_jumps_to_a_month_and_keeps_going_into_older(web):
     shown = re.findall(titles, october)
     assert shown[0] == "run 020" and shown[-1] == "swim 029" and len(shown) == 10
     assert "November 2026" not in october.split('class="feed-filters"', 1)[1]
-    assert 'href="/">Back to latest' in october
+    assert 'href="/you">Back to latest' in october
     # the sport chips keep the month, and the month keeps the sport
-    assert 'href="/?sport=ride&amp;year=2026&amp;mon=10"' in october
+    assert 'href="/you?sport=ride&amp;year=2026&amp;mon=10"' in october
     rides = re.findall(titles, web.get("/?sport=ride&year=2026&mon=10").text)
     assert rides == ["ride 025", "ride 026", "ride 027"]
 
@@ -1705,6 +1705,545 @@ def test_search_and_the_spot_filter_and_the_spot_respects_privacy_zones(web):
     assert shown("/@placefinder?q=bislett") == ["Interval at Bislett"]
 
 
+async def _seed_circle():
+    """Three people. ana approves followers and has one activity of each visibility;
+    bo is open; cy watches from outside."""
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from fedisport.config import get_settings
+    from fedisport.db.models import Activity
+
+    engine = create_async_engine(get_settings().database_url)
+    ids = {}
+    async with async_sessionmaker(engine, expire_on_commit=False)() as s:
+        for name, mode in (("ana", "approval"), ("bo", "open"), ("cy", "open")):
+            u = await make_user(s, f"circle_{name}")
+            u.profile_mode = mode
+            ids[name] = u
+        await s.flush()
+        for i, vis in enumerate(("public", "followers", "private")):
+            a = Activity(
+                user_id=ids["ana"].id,
+                source="manual",
+                sport="run",
+                title=f"Ana {vis}",
+                start_time=datetime(2026, 11, 20, 7, tzinfo=UTC) - timedelta(days=i),
+                elapsed_s=1800,
+                moving_s=1800,
+                distance_m=5000,
+                visibility=vis,
+            )
+            s.add(a)
+            await s.flush()
+            ids[f"ana_{vis}"] = a.id
+        s.add(
+            Activity(
+                user_id=ids["bo"].id,
+                source="manual",
+                sport="ride",
+                title="Bo public",
+                start_time=datetime(2026, 11, 21, 7, tzinfo=UTC),
+                elapsed_s=3600,
+                moving_s=3600,
+                distance_m=20000,
+                visibility="public",
+            )
+        )
+        await s.commit()
+        out = {k: (v.id if hasattr(v, "id") else v) for k, v in ids.items()}
+    await engine.dispose()
+    return out
+
+
+def test_follows_requests_and_what_followers_see(web):
+    import re
+
+    import anyio
+
+    ids = anyio.run(_seed_circle)
+    titles = r'feed-card-title">([^<]+)<'
+
+    def csrf(url="/follows"):
+        return web.get(url).text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+
+    def post(url, **data):
+        return web.post(url, data={"csrf": csrf(), **data}, follow_redirects=False)
+
+    def sees(activity):
+        return web.get(f"/activities/{ids[activity]}").status_code == 200
+
+    # cy, a stranger: ana approves followers, so nothing of hers shows, not even public
+    login_as(web, ids["cy"])
+    profile = web.get("/@circle_ana").text
+    assert "Request to follow" in profile and "approves followers" in profile
+    assert not re.findall(titles, profile)
+    assert not any(sees(f"ana_{v}") for v in ("public", "followers", "private"))
+
+    # cy asks; it waits for ana
+    assert post("/@circle_ana/follow").status_code == 303
+    assert "Requested" in web.get("/@circle_ana").text and not sees("ana_public")
+    assert web.post("/@circle_ana/follow", data={"csrf": "wrong"}).status_code in (400, 403)
+    assert post("/@circle_cy/follow").status_code == 400  # not yourself
+
+    # ana sees the request in the nav and on People, and accepts
+    login_as(web, ids["ana"])
+    home = web.get("/").text
+    assert 'class="nav-badge">1' in home
+    people = web.get("/follows").text
+    assert "Circle_Cy" in people and "Accept" in people
+    assert post(f"/follows/{ids['cy']}/accept").status_code == 303
+    assert 'class="nav-badge"' not in web.get("/").text
+
+    # now cy sees public and followers-only, never private, in the feed and on the page
+    login_as(web, ids["cy"])
+    assert sees("ana_public") and sees("ana_followers") and not sees("ana_private")
+    assert re.findall(titles, web.get("/@circle_ana").text) == ["Ana public", "Ana followers"]
+    feed = web.get("/following").text
+    assert re.findall(titles, feed) == ["Ana public", "Ana followers"]
+    assert 'class="feed-author"' in feed and "Circle_Ana" in feed
+
+    # following an open profile is instant
+    assert post("/@circle_bo/follow").status_code == 303
+    assert re.findall(titles, web.get("/following").text)[0] == "Bo public"
+    assert "<strong>2</strong> following</a>" in web.get("/@circle_cy").text  # own: links
+    assert "Following" in web.get("/follows?tab=following").text
+
+    # ana removes cy: back to a stranger
+    login_as(web, ids["ana"])
+    assert post(f"/follows/{ids['cy']}/remove").status_code == 303
+    login_as(web, ids["cy"])
+    assert not sees("ana_followers") and not sees("ana_public")
+    assert re.findall(titles, web.get("/following").text) == ["Bo public"]
+
+    # cy unfollows bo; requests to ana again, and ana opening her profile lets cy in
+    assert post("/@circle_bo/unfollow").status_code == 303
+    assert re.findall(titles, web.get("/following").text) == []
+    post("/@circle_ana/follow")
+    login_as(web, ids["ana"])
+    settings = web.get("/settings").text
+    token = settings.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+    r = web.post(
+        "/settings/profile",
+        data={"csrf": token, "display_name": "Ana", "profile_mode": "open", "timezone": "UTC"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    login_as(web, ids["cy"])
+    assert sees("ana_followers")  # the waiting request was accepted with the switch
+
+    # a private profile can't be followed, and doesn't exist for others
+    login_as(web, ids["bo"])
+    r = web.post(
+        "/settings/profile",
+        data={
+            "csrf": csrf("/settings"),
+            "display_name": "Bo",
+            "profile_mode": "private",
+            "timezone": "UTC",
+        },
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    login_as(web, ids["cy"])
+    assert web.get("/@circle_bo").status_code == 404
+    assert post("/@circle_bo/follow").status_code == 404
+
+    # logged out: the photo/picture/activity rules are the same one
+    web.cookies.clear()
+    assert web.get(f"/activities/{ids['ana_public']}").status_code == 200  # ana is open now
+    assert web.get(f"/activities/{ids['ana_followers']}").status_code == 404
+    assert web.get(f"/activities/{ids['ana_followers']}/picture.png").status_code == 404
+    assert web.get("/following", follow_redirects=False).status_code in (302, 303, 401)
+
+
+def _session_with(data: dict) -> str:
+    import base64
+    import json
+
+    import itsdangerous
+
+    from fedisport.config import get_settings
+
+    secret = get_settings().session_secret.get_secret_value() or "dev-only-not-secret"
+    return (
+        itsdangerous.TimestampSigner(secret)
+        .sign(base64.b64encode(json.dumps(data).encode()))
+        .decode()
+    )
+
+
+async def _invite_code() -> str:
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from fedisport.auth.oidc import create_invite
+    from fedisport.config import get_settings
+
+    engine = create_async_engine(get_settings().database_url)
+    async with async_sessionmaker(engine, expire_on_commit=False)() as s:
+        code = await create_invite(s, created_by=None)
+        await s.commit()
+    await engine.dispose()
+    return code
+
+
+def test_the_sign_in_name_is_the_handle_and_the_form_cant_change_it(web):
+    import re
+
+    import anyio
+
+    def arrive(pending):
+        web.cookies.clear()
+        web.cookies.set("fedisport_session", _session_with({"pending": pending}))
+        page = web.get("/welcome").text
+        return page, page.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+
+    ident = {"iss": "https://idp.test", "name": "Kim", "suggested": "kimlogin"}
+    page, token = arrive({**ident, "sub": "kc-kim", "handle": "kimlogin"})
+    assert "Welcome, @kimlogin" in page and 'name="username"' not in page
+    r = web.post(
+        "/welcome",
+        data={"csrf": token, "invite": anyio.run(_invite_code), "username": "sneaky"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    assert "@kimlogin" in web.get("/settings").text and web.get("/@sneaky").status_code == 404
+
+    # a sign-in name that can't be a handle: the welcome page asks, as before
+    page, token = arrive({**ident, "sub": "kc-dot", "handle": None, "suggested": "kimdot"})
+    assert "Pick your handle" in page and re.search(r'name="username"[^>]*', page)
+    r = web.post(
+        "/welcome",
+        data={"csrf": token, "invite": anyio.run(_invite_code), "username": "kim_dot"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303 and web.get("/@kim_dot").status_code == 200
+    web.cookies.clear()
+
+
+async def test_handle_from_idp_takes_only_usable_free_names(db):
+    from fedisport.auth.oidc import handle_from_idp
+
+    await make_user(db, "taken_one")
+    assert await handle_from_idp(db, {"preferred_username": "Fresh_Name"}) == "fresh_name"
+    assert await handle_from_idp(db, {"preferred_username": "taken_one"}) is None
+    assert await handle_from_idp(db, {"preferred_username": "kim.dot"}) is None
+    assert await handle_from_idp(db, {"preferred_username": "x" * 31}) is None
+    assert await handle_from_idp(db, {}) is None
+
+
+async def _seed_chat():
+    """dee is open, with three public activities, one per comment policy; and one only
+    for followers. eli will follow her; fay is a signed-in stranger."""
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from fedisport.config import get_settings
+    from fedisport.db.models import Activity
+
+    engine = create_async_engine(get_settings().database_url)
+    ids = {}
+    async with async_sessionmaker(engine, expire_on_commit=False)() as s:
+        for name in ("dee", "eli", "fay"):
+            u = await make_user(s, f"chat_{name}")
+            u.profile_mode = "open"
+            ids[name] = u
+        await s.flush()
+        plan = [
+            ("followers", "public", "followers"),
+            ("everyone", "public", "everyone"),
+            ("nobody", "public", "nobody"),
+            ("secret", "followers", "followers"),
+        ]
+        for i, (key, vis, policy) in enumerate(plan):
+            a = Activity(
+                user_id=ids["dee"].id,
+                source="manual",
+                sport="run",
+                title=f"Dee {key}",
+                start_time=datetime(2026, 11, 20, 7, tzinfo=UTC) - timedelta(days=i),
+                elapsed_s=1800,
+                moving_s=1800,
+                distance_m=5000,
+                visibility=vis,
+                comment_policy=policy,
+            )
+            s.add(a)
+            await s.flush()
+            ids[key] = a.id
+        await s.commit()
+        out = {k: (v.id if hasattr(v, "id") else v) for k, v in ids.items()}
+    await engine.dispose()
+    return out
+
+
+def test_likes_comments_replies_and_notifications(web):
+    import re
+
+    import anyio
+
+    ids = anyio.run(_seed_chat)
+
+    def csrf():
+        return web.get("/follows").text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+
+    def post(url, **data):
+        return web.post(url, data={"csrf": csrf(), **data}, follow_redirects=False)
+
+    def page(key):
+        return web.get(f"/activities/{ids[key]}").text
+
+    def comment(key, body, reply_to=None):
+        data = {"body": body} | ({"reply_to": reply_to} if reply_to else {})
+        r = post(f"/activities/{ids[key]}/comments", **data)
+        m = re.search(r"#comment-(\d+)", r.headers.get("location", ""))
+        return int(m.group(1)) if m else None
+
+    # eli follows dee (open: at once, and dee hears about it)
+    login_as(web, ids["eli"])
+    post("/@chat_dee/follow")
+
+    # fay, a stranger, may like what she can see, but "followers" means followers
+    login_as(web, ids["fay"])
+    assert post(f"/activities/{ids['followers']}/like").status_code == 303
+    assert "You liked this" in page("followers")
+    assert comment("followers", "hello") is None
+    assert "Only people Chat_Dee has accepted as followers can comment" in page("followers")
+    assert comment("everyone", "Lovely loop") is not None  # "everyone" lets her
+    assert post(f"/activities/{ids['secret']}/like").status_code == 404  # can't see it
+    assert post(f"/activities/{ids['secret']}/comments", body="hi").status_code == 404
+
+    # eli, a follower, comments; the text stays text
+    login_as(web, ids["eli"])
+    first = comment("followers", "Nice <b>run</b>\nsecond line")
+    shown = page("followers")
+    assert "Nice &lt;b&gt;run&lt;/b&gt;<br>second line" in shown and "<b>run</b>" not in shown
+    r = web.post(
+        f"/activities/{ids['followers']}/like",
+        data={"csrf": csrf()},
+        headers={"HX-Request": "true"},
+    )
+    assert (
+        r.status_code == 200 and 'id="likes"' in r.text and "You and Chat_Fay liked this" in r.text
+    )
+
+    # dee answers eli; fay answers dee's answer, which names whom she replies to
+    login_as(web, ids["dee"])
+    assert post(f"/activities/{ids['followers']}/like").status_code == 400  # not her own
+    answer = comment("followers", "Thanks!", reply_to=first)
+    login_as(web, ids["fay"])
+    assert comment("followers", "me too", reply_to=answer) is None  # still not a follower
+    login_as(web, ids["eli"])
+    nested = comment("followers", "See you Sunday", reply_to=answer)
+    assert "replying to Chat_Dee" in page("followers")
+
+    # notifications: eli hears dee replied; dee hears of the follow, likes and comments
+    assert 'class="nav-badge">1' in web.get("/you").text
+    notes = web.get("/notifications").text
+    assert "replied to your comment on" in notes and "Thanks!" in notes
+    assert 'class="nav-badge"' not in web.get("/you").text  # seen is read
+    login_as(web, ids["dee"])
+    notes = web.get("/notifications").text
+    for line in ("started following you", "liked <em>Dee followers</em>",
+                 "commented on <em>Dee everyone</em>", "Lovely loop"):  # fmt: skip
+        assert line in notes, line
+    assert notes.count("commented on <em>Dee followers</em>") == 2  # eli twice, not her own
+
+    # "nobody": no form, not even for dee
+    assert "Comments are off" in page("nobody") and comment("nobody", "x") is None
+
+    # removing: eli can't remove fay's comment; dee can (her activity); eli his own
+    login_as(web, ids["eli"])
+    fays = re.search(r'id="comment-(\d+)"', page("everyone")).group(1)
+    assert post(f"/comments/{fays}/delete").status_code == 403
+    assert post(f"/comments/{nested}/delete").status_code == 303
+    login_as(web, ids["dee"])
+    assert post(f"/comments/{fays}/delete").status_code == 303
+    assert "Lovely loop" not in page("everyone")  # gone, and nothing left to show
+    assert "Comment removed" in page("followers")  # eli's reply, inside a live thread
+
+    # the feed shows the counts; the edit page sets the policy
+    you = web.get("/you").text
+    assert "♥ 2" in you and "💬 2" in you
+    edit = web.get(f"/activities/{ids['followers']}/edit").text
+    token = edit.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+    web.post(
+        f"/activities/{ids['followers']}/edit",
+        data={
+            "csrf": token,
+            "title": "Dee followers",
+            "visibility": "public",
+            "comment_policy": "nobody",
+        },
+    )
+    assert "Comments are off" in page("followers") and "Thanks!" in page("followers")
+    web.cookies.clear()
+    assert "Log in</a> to comment" in page("everyone")
+
+
+class _FakeKeycloak:
+    """Stands in for Keycloak's admin API: records what it was asked to do."""
+
+    supports_invites = True
+
+    def __init__(self):
+        self.created, self.deleted = [], []
+
+    async def create_account(self, username, email, redirect_uri):
+        from fedisport.auth.idp_admin import NewAccount
+
+        self.created.append((username, email, redirect_uri))
+        return NewAccount(f"kc-{username}", "abcd-ef01-2345-67", False)
+
+    async def delete_account(self, subject):
+        self.deleted.append(subject)
+
+
+async def _seed_staff():
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from fedisport.config import get_settings
+
+    engine = create_async_engine(get_settings().database_url)
+    async with async_sessionmaker(engine, expire_on_commit=False)() as s:
+        boss = await make_user(s, "staff_boss")
+        boss.is_admin = True
+        mem = await make_user(s, "staff_mem")
+        await s.commit()
+        out = {"boss": boss.id, "mem": mem.id}
+    await engine.dispose()
+    return out
+
+
+def test_invites_accounts_admin_and_suspension(web, monkeypatch):
+    import re
+
+    import anyio
+
+    from fedisport.web import admin as admin_routes
+
+    kc = _FakeKeycloak()
+    monkeypatch.setattr(admin_routes, "get_idp_admin", lambda: kc)
+    ids = anyio.run(_seed_staff)
+
+    def csrf(url="/invites"):
+        return web.get(url).text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+
+    def post(url, follow=False, **data):
+        return web.post(url, data={"csrf": csrf(), **data}, follow_redirects=follow)
+
+    # a member invites a friend: Keycloak gets the account, the page shows link + password
+    login_as(web, ids["mem"])
+    assert post("/invites", handle="Bad Name!").status_code == 400
+    r = post("/invites", handle="staff_newbie", note="from the running club")
+    assert r.status_code == 200 and "abcd-ef01-2345-67" in r.text
+    code = re.search(r"/invite/([0-9a-f-]+)", r.text).group(1)
+    assert kc.created[0][0] == "staff_newbie" and kc.created[0][2].endswith(f"/invite/{code}")
+    assert "You have 4 invites left." in r.text
+
+    # a second one, revoked: its Keycloak account goes too
+    r = post("/invites", handle="staff_oops")
+    oops = re.findall(r"/invites/(\d+)/revoke", r.text)[0]
+    post(f"/invites/{oops}/revoke")
+    assert kc.deleted == ["kc-staff_oops"] and "Revoked" in web.get("/invites").text
+
+    # the friend opens the link (signed out): the page knows who invited them
+    web.cookies.clear()
+    landing = web.get(f"/invite/{code}")
+    assert landing.status_code == 200 and "Staff_Mem invited you" in landing.text
+    assert web.get("/invite/0000-nope").status_code == 404
+
+    # the admin adds rules; the friend must accept them, and the code is already filled in
+    login_as(web, ids["boss"])
+    post("/admin/site", name="Club", rules="Be kind\nNo spam", signups="invite",
+         invites_per_user="5", invite_days="14", default_profile_mode="open")  # fmt: skip
+    web.cookies.clear()
+    pending = {"iss": "https://idp.test", "sub": "kc-staff_newbie", "name": "Newbie",
+               "suggested": "staff_newbie", "handle": "staff_newbie"}  # fmt: skip
+    web.cookies.set("fedisport_session", _session_with({"pending": pending, "invite": code}))
+    welcome = web.get("/welcome").text
+    assert f'name="invite" value="{code}"' in welcome and "Be kind" in welcome
+    token = welcome.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+    r = web.post("/welcome", data={"csrf": token, "invite": code}, follow_redirects=False)
+    assert r.status_code == 400 and "accept the rules" in r.text
+    r = web.post(
+        "/welcome",
+        data={"csrf": token, "invite": code, "accept_rules": "1"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    assert "Approves followers" not in web.get("/@staff_newbie").text  # the site default: open
+
+    # the admin sees who invited whom, and every action lands in the log
+    login_as(web, ids["boss"])
+    people = web.get("/admin/users").text
+    assert "invited by @staff_mem" in people
+    assert "joined as" in web.get("/admin/invites").text
+
+    # suspension: signed out at once, gone for everyone, and logged
+    login_as(web, ids["mem"])
+    assert web.get("/you", follow_redirects=False).status_code == 200
+    login_as(web, ids["boss"])
+    assert post(f"/admin/users/{ids['mem']}/suspend").status_code == 303
+    assert web.get("/@staff_mem").status_code == 404
+    login_as(web, ids["mem"])
+    assert web.get("/you", follow_redirects=False).status_code == 303  # to the login
+    login_as(web, ids["boss"])
+    post(f"/admin/users/{ids['boss']}/suspend")  # refused: you can't suspend yourself
+    post(f"/admin/users/{ids['boss']}/demote")  # refused: ask another admin
+    page = web.get("/admin/users")  # still an admin, still here
+    assert page.status_code == 200 and 'Staff_Boss <em class="rec">admin</em></strong>' in page.text
+    post(f"/admin/users/{ids['mem']}/unsuspend")
+    assert web.get("/@staff_mem").status_code == 200
+    log = web.get("/admin/audit").text
+    for line in ("suspended @staff_mem", "unsuspended @staff_mem", "changed site settings"):
+        assert line in log, line
+
+    # closed: members can't invite; and the admin pages don't exist for members
+    post("/admin/site", name="Club", rules="", signups="closed", invites_per_user="5",
+         invite_days="14", default_profile_mode="approval")  # fmt: skip
+    login_as(web, ids["mem"])
+    assert "Invites are paused" in web.get("/invites").text
+    assert post("/invites", handle="staff_late").status_code == 400
+    assert web.get("/admin/users").status_code == 404
+    assert web.get("/about").status_code == 200 and "Staff_Boss" in web.get("/about").text
+    # suspended members can't act through any page either, not just the ones that load them
+    login_as(web, ids["boss"])
+    post(f"/admin/users/{ids['mem']}/suspend")
+    login_as(web, ids["mem"])
+    assert web.get("/follows", follow_redirects=False).status_code == 303
+    login_as(web, ids["boss"])  # leave the shared site settings as the other tests expect
+    post(f"/admin/users/{ids['mem']}/unsuspend")
+    post("/admin/site", name="Fedisport", rules="", signups="invite", invites_per_user="5",
+         invite_days="14", default_profile_mode="approval")  # fmt: skip
+    web.cookies.clear()
+
+
+async def test_an_invite_for_a_handle_only_lets_that_handle_in(db):
+    from fedisport.auth import oidc
+    from fedisport.domain import admin
+
+    boss = await make_user(db, "solo_boss")
+    boss.is_admin = True
+    made = await admin.create_invite(
+        db, boss, _FakeKeycloak(), handle="solo_kim", public_url="https://x.test"
+    )
+    ident = {"iss": "https://idp.test", "sub": "kc-other"}
+    with pytest.raises(oidc.OnboardingError, match="This invite is for @solo_kim"):
+        await oidc.complete_onboarding(db, ident, made.code, "solo_someone", "Someone")
+    user = await oidc.complete_onboarding(
+        db,
+        ident,
+        made.code,
+        "solo_kim",
+        "Kim",
+        accepted_rules=True,  # whatever the site has
+    )
+    assert user.username == "solo_kim" and made.invite.used_by == user.id
+
+
 def _run_samples(start_hour: int, steps: int, secs_per_step: float):
     """A straight run north, 11.12 m per step, starting at a given hour (distinct starts)."""
     from datetime import UTC, datetime, timedelta
@@ -1734,6 +2273,7 @@ async def test_personal_bests_follow_visibility_and_recompute_on_a_version_bump(
 
     user = await make_user(db, "bestie")
     user.privacy_trim_m = 0
+    user.profile_mode = "open"  # visitors see public activities on open profiles only
     ids = {}
     # a slow public 6.7 km run, and a faster followers-only 5.6 km one
     for name, hour, steps, pace, vis in (

@@ -1,0 +1,58 @@
+{# Comments under an activity: threads (a comment and its replies), then the form. #}
+{% from "_avatar.html" import avatar %}
+{% macro one(c, reply=false) %}
+<li class="comment{% if reply %} comment-reply{% endif %}" id="comment-{{ c.id }}">
+  {% if c.removed %}
+  <p class="comment-removed">Comment removed</p>
+  {% else %}
+  <div class="comment-head">
+    {% if c.author %}<a href="/@{{ c.author.username }}" class="comment-who">{{ avatar(c.author, "xs") }}{{ c.author.display_name }}</a>{% endif %}
+    {% if c.replying_to %}<span class="comment-to">replying to {{ c.replying_to }}</span>{% endif %}
+    <time datetime="{{ c.when.isoformat() }}">{{ fmt.ago(c.when) }}</time>
+  </div>
+  <div class="comment-body">{{ c.body|lines }}</div>
+  <div class="comment-actions">
+    {% if comment_rule is none %}
+    <details class="comment-reply-form">
+      <summary>Reply</summary>
+      <form method="post" action="/activities/{{ activity_id }}/comments" class="comment-form">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="reply_to" value="{{ c.id }}">
+        <textarea name="body" rows="2" maxlength="{{ max_comment }}" required aria-label="Your reply"></textarea>
+        <button class="btn btn-small" type="submit">Reply</button>
+      </form>
+    </details>
+    {% endif %}
+    {% if c.can_remove %}
+    <form method="post" action="/comments/{{ c.id }}/delete">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="linkish" type="submit">Remove</button>
+    </form>
+    {% endif %}
+  </div>
+  {% endif %}
+</li>
+{% endmacro %}
+<section class="card comments" id="comments">
+  <h2 class="card-title">Comments</h2>
+  {% for msg in flash or [] %}<p class="alert" role="alert">{{ msg }}</p>{% endfor %}
+  {% if thread %}
+  <ol class="comment-list">
+    {% for top, replies in thread %}
+    {{ one(top) }}
+    {% if replies %}<li class="comment-replies"><ol>{% for r in replies %}{{ one(r, true) }}{% endfor %}</ol></li>{% endif %}
+    {% endfor %}
+  </ol>
+  {% elif comment_rule is none %}
+  <p class="muted">No comments yet.</p>
+  {% endif %}
+  {% if comment_rule is none %}
+  <form method="post" action="/activities/{{ activity_id }}/comments" class="comment-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <textarea name="body" rows="3" maxlength="{{ max_comment }}" required placeholder="Say something nice" aria-label="Your comment">{{ draft or "" }}</textarea>
+    <button class="btn btn-small" type="submit">Comment</button>
+  </form>
+  {% else %}
+  <p class="muted comment-rule">{% if comment_rule == "Log in to comment" %}<a href="/auth/login">Log in</a> to comment{% else %}{{ comment_rule }}{% endif %}</p>
+  {% endif %}
+</section>

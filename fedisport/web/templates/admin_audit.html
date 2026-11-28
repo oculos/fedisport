@@ -1,0 +1,17 @@
+{% extends "admin_base.html" %}
+{% block admin %}
+{% if rows %}
+<table class="splits admin-table">
+  <thead><tr><th>When</th><th>Who</th><th>What</th></tr></thead>
+  <tbody>
+  {% for e, who, target in rows %}
+  <tr>
+    <td>{{ e.created_at.strftime("%-d %b %Y %H:%M") }}</td>
+    <td>{{ "@" ~ who if who else "–" }}</td>
+    <td>{{ {"suspend": "suspended", "unsuspend": "unsuspended", "promote": "made admin", "demote": "removed admin from", "revoke_invite": "revoked an invite", "site_settings": "changed site settings"}.get(e.action, e.action) }}{% if target %} @{{ target }}{% endif %}{% if e.detail and e.detail.fields %}: {{ e.detail.fields|join(", ") }}{% elif e.detail and e.detail.handle %} for @{{ e.detail.handle }}{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}<p class="muted">Nothing yet. Every admin action is written here.</p>{% endif %}
+{% endblock %}

@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Invitation · {{ site.name }}{% endblock %}
+{% block content %}
+<section class="narrow invite-landing">
+  {% if invite %}
+  <p class="eyebrow">{{ site.name }}</p>
+  <h1 class="page-title">{% if inviter %}{{ inviter.display_name }} invited you{% else %}You're invited{% endif %}</h1>
+  <p class="lede">{{ site.description or "A training log on your own server: your activities, your year at a glance, and friends to share them with." }}</p>
+  {% if invite.handle %}<p>Your handle will be <strong>@{{ invite.handle }}</strong>.</p>{% endif %}
+  <p><a class="btn" href="/auth/login">Sign in to accept</a></p>
+  <p class="hint">{% if invite.handle %}Use the sign-in name and one-time password you were sent, or the password you set from the email.{% else %}Sign in with the account you were given; the invite code is filled in for you.{% endif %}</p>
+  {% else %}
+  <h1 class="page-title">This invite isn't valid</h1>
+  <p class="lede">It was used, revoked, or it expired. Ask the person who sent it for a new one.</p>
+  {% endif %}
+</section>
+{% endblock %}

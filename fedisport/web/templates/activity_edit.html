@@ -28,6 +28,13 @@
         {% endfor %}
       </select>
     </label>
+    <label>Who can comment
+      <select name="comment_policy">
+        {% for key, text in [("followers", "Followers"), ("everyone", "Anyone who can see it"), ("nobody", "Nobody: comments off")] %}
+        <option value="{{ key }}"{% if a.comment_policy == key %} selected{% endif %}>{{ text }}</option>
+        {% endfor %}
+      </select>
+    </label>
     {% if a.source == "file" and not a.indoor %}
     <label class="choice-row">
       <input type="checkbox" name="no_records" value="1"{% if not a.counts_for_records %} checked{% endif %}>

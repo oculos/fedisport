@@ -1,0 +1,293 @@
+"""Likes, comments and notifications between people on this server.
+
+Who may see an activity is social.can_see; this module only adds who may like or comment
+on what they can see. Like follows, everything is keyed on actors, so likes and comments
+arriving from other servers (M4) are the same rows with a remote author.
+"""
+
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from fedisport.db.models import Activity, Actor, Comment, Like, Notification, User
+from fedisport.domain import social
+
+MAX_COMMENT = 2000
+NAMES_SHOWN = 3
+
+
+class InteractionError(Exception):
+    """Shown to the user as is."""
+
+
+# --- notifications --------------------------------------------------------------------
+
+
+async def notify(
+    db: AsyncSession,
+    recipient_id: int,
+    kind: str,
+    by: User,
+    activity_id: int | None = None,
+    comment_id: int | None = None,
+) -> None:
+    if recipient_id == by.id:
+        return  # nobody is told about their own doing
+    db.add(
+        Notification(
+            user_id=recipient_id,
+            kind=kind,
+            actor_id=(await social.local_actor(db, by)).id,
+            activity_id=activity_id,
+            comment_id=comment_id,
+        )
+    )
+    await db.flush()
+
+
+async def unread_count(db: AsyncSession, user_id: int) -> int:
+    return await db.scalar(
+        select(func.count(Notification.id)).where(
+            Notification.user_id == user_id, Notification.read_at.is_(None)
+        )
+    )
+
+
+@dataclass
+class NotificationRow:
+    kind: str
+    who: User
+    when: datetime
+    unread: bool
+    activity_id: int | None
+    activity_title: str | None
+    comment: str | None
+
+
+async def recent_notifications(db: AsyncSession, user: User, limit: int = 60):
+    """Newest first, then marks them read (seeing the list is reading it)."""
+    rows = await db.execute(
+        select(Notification, User, Activity.title, Comment.body, Comment.deleted_at)
+        .join(Actor, Actor.id == Notification.actor_id)
+        .join(User, User.id == Actor.user_id)
+        .outerjoin(Activity, Activity.id == Notification.activity_id)
+        .outerjoin(Comment, Comment.id == Notification.comment_id)
+        .where(Notification.user_id == user.id)
+        .order_by(Notification.created_at.desc(), Notification.id.desc())
+        .limit(limit)
+    )
+    out = [
+        NotificationRow(
+            kind=n.kind,
+            who=who,
+            when=n.created_at,
+            unread=n.read_at is None,
+            activity_id=n.activity_id,
+            activity_title=title,
+            comment=None if deleted else body,
+        )
+        for n, who, title, body, deleted in rows.all()
+    ]
+    await db.execute(
+        update(Notification)
+        .where(Notification.user_id == user.id, Notification.read_at.is_(None))
+        .values(read_at=datetime.now(UTC))
+    )
+    return out
+
+
+# --- likes ----------------------------------------------------------------------------
+
+
+async def toggle_like(db: AsyncSession, user: User, activity: Activity, owner: User) -> bool:
+    """Like or unlike; returns whether it's liked now. The caller has checked can_see."""
+    if user.id == owner.id:
+        raise InteractionError("You can't like your own activity")
+    actor = await social.local_actor(db, user)
+    existing = await db.scalar(
+        select(Like).where(Like.activity_id == activity.id, Like.actor_id == actor.id)
+    )
+    if existing:
+        await db.delete(existing)
+        await db.flush()
+        return False
+    db.add(Like(activity_id=activity.id, actor_id=actor.id))
+    await db.flush()
+    await notify(db, owner.id, "like", user, activity_id=activity.id)
+    return True
+
+
+async def likes_summary(db: AsyncSession, activity_id: int, viewer: User | None) -> dict:
+    """{'count', 'mine', 'names'}: the first few who liked it, the viewer's own first."""
+    rows = (
+        (
+            await db.execute(
+                select(User)
+                .join(Actor, Actor.user_id == User.id)
+                .join(Like, Like.actor_id == Actor.id)
+                .where(Like.activity_id == activity_id)
+                .order_by(Like.created_at)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    mine = viewer is not None and any(u.id == viewer.id for u in rows)
+    others = [u for u in rows if viewer is None or u.id != viewer.id]
+    return {"count": len(rows), "mine": mine, "names": others[:NAMES_SHOWN], "people": rows}
+
+
+async def counts_for(db: AsyncSession, activity_ids: list[int]) -> dict[int, tuple[int, int]]:
+    """activity id -> (likes, comments shown), for feed cards."""
+    if not activity_ids:
+        return {}
+    likes = dict(
+        (
+            await db.execute(
+                select(Like.activity_id, func.count(Like.id))
+                .where(Like.activity_id.in_(activity_ids))
+                .group_by(Like.activity_id)
+            )
+        ).all()
+    )
+    comments = dict(
+        (
+            await db.execute(
+                select(Comment.activity_id, func.count(Comment.id))
+                .where(Comment.activity_id.in_(activity_ids), Comment.deleted_at.is_(None))
+                .group_by(Comment.activity_id)
+            )
+        ).all()
+    )
+    return {i: (likes.get(i, 0), comments.get(i, 0)) for i in activity_ids}
+
+
+# --- comments -------------------------------------------------------------------------
+
+
+def comment_rule(activity: Activity, owner: User, viewer: User | None, acc) -> str | None:
+    """None if this viewer may comment, otherwise why not (shown in place of the form)."""
+    if viewer is None:
+        return "Log in to comment"
+    policy = activity.comment_policy
+    if policy == "nobody":
+        return "Comments are off"
+    if acc.is_owner or policy == "everyone":
+        return None
+    if acc.follower:
+        return None
+    return f"Only people {owner.display_name} has accepted as followers can comment"
+
+
+async def add_comment(
+    db: AsyncSession,
+    user: User,
+    activity: Activity,
+    owner: User,
+    acc,
+    body: str,
+    reply_to: int | None = None,
+) -> Comment:
+    """The caller has checked can_see; this checks the comment policy and the reply."""
+    why_not = comment_rule(activity, owner, user, acc)
+    if why_not:
+        raise InteractionError(why_not)
+    body = body.strip().replace("\r\n", "\n")
+    if not body:
+        raise InteractionError("Write something first")
+    if len(body) > MAX_COMMENT:
+        raise InteractionError(f"Keep it under {MAX_COMMENT} characters")
+    parent = None
+    if reply_to is not None:
+        parent = await db.get(Comment, reply_to)
+        if parent is None or parent.activity_id != activity.id or parent.deleted_at:
+            raise InteractionError("That comment isn't there any more")
+    c = Comment(
+        activity_id=activity.id,
+        author_id=(await social.local_actor(db, user)).id,
+        in_reply_to_id=parent.id if parent else None,
+        body=body,
+    )
+    db.add(c)
+    await db.flush()
+    await notify(db, owner.id, "comment", user, activity_id=activity.id, comment_id=c.id)
+    if parent is not None:
+        parent_author = await db.scalar(select(Actor.user_id).where(Actor.id == parent.author_id))
+        if parent_author and parent_author != owner.id:  # the owner was just told already
+            await notify(db, parent_author, "reply", user, activity_id=activity.id, comment_id=c.id)
+    return c
+
+
+async def remove_comment(db: AsyncSession, user: User, comment: Comment, owner: User) -> None:
+    """By its author, or by the activity's owner (their activity, their space)."""
+    author = await db.scalar(select(Actor.user_id).where(Actor.id == comment.author_id))
+    if user.id not in (author, owner.id):
+        raise InteractionError("You can only remove your own comments")
+    if comment.deleted_at is None:
+        comment.deleted_at = datetime.now(UTC)
+        comment.body = ""  # gone means gone, not hidden
+        await db.flush()
+
+
+@dataclass
+class ThreadItem:
+    id: int
+    author: User | None
+    body: str
+    when: datetime
+    removed: bool
+    replying_to: str | None  # the name, when a reply answers a reply
+    can_remove: bool
+
+
+async def thread(db: AsyncSession, activity_id: int, viewer: User | None, owner: User):
+    """[(top-level comment, [its replies, oldest first])]. Replies to replies stay in
+    their top-level comment's list, with "replying to" naming whom they answer."""
+    rows = (
+        await db.execute(
+            select(Comment, User)
+            .join(Actor, Actor.id == Comment.author_id)
+            .outerjoin(User, User.id == Actor.user_id)
+            .where(Comment.activity_id == activity_id)
+            .order_by(Comment.created_at, Comment.id)
+        )
+    ).all()
+    by_id = {c.id: (c, u) for c, u in rows}
+
+    def root(c: Comment) -> int:
+        seen = set()
+        while c.in_reply_to_id and c.in_reply_to_id in by_id and c.id not in seen:
+            seen.add(c.id)
+            c = by_id[c.in_reply_to_id][0]
+        return c.id
+
+    def item(c: Comment, u: User | None) -> ThreadItem:
+        parent = by_id.get(c.in_reply_to_id) if c.in_reply_to_id else None
+        mine = viewer is not None and u is not None and u.id == viewer.id
+        return ThreadItem(
+            id=c.id,
+            author=u,
+            body=c.body,
+            when=c.created_at,
+            removed=c.deleted_at is not None,
+            replying_to=(
+                parent[1].display_name
+                if parent and parent[0].in_reply_to_id and parent[1] is not None
+                else None
+            ),
+            can_remove=c.deleted_at is None
+            and viewer is not None
+            and (mine or viewer.id == owner.id),
+        )
+
+    tops: dict[int, tuple[ThreadItem, list[ThreadItem]]] = {}
+    for c, u in rows:
+        r = root(c)
+        if r == c.id:
+            tops[c.id] = (item(c, u), [])
+        elif r in tops:
+            tops[r][1].append(item(c, u))
+    # a removed comment with nothing under it is just noise
+    return [(top, replies) for top, replies in tops.values() if not (top.removed and not replies)]

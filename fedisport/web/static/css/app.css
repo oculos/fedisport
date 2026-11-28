@@ -731,3 +731,80 @@ img.avatar { object-fit: cover; padding: 0; background: var(--accent-soft); }
 .best-when { color: var(--ink-3); text-align: right !important; font-size: .8rem !important; white-space: nowrap; }
 .bests-note { font-size: .8rem; margin: .6rem 0 0; }
 .bests-grid + .bests-note + .card-title { margin-top: 1.75rem; }
+
+/* --- people: follows ------------------------------------------------------------ */
+.tabs { display: flex; gap: .25rem; border-bottom: 1px solid var(--line); margin: .75rem 0 1.25rem; overflow-x: auto; scrollbar-width: none; }
+.tab { padding: .55rem .9rem; color: var(--ink-2); border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; text-decoration: none; display: inline-flex; gap: .4rem; align-items: center; }
+.tab:hover { color: var(--ink); }
+.tab.current { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+.tab .count { font-size: .75rem; padding: 0 .45rem; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.feed-tabs { border-bottom: none; margin: .75rem 0 .25rem; font-size: 1.15rem; }
+.feed-tabs .tab { padding: .3rem .1rem; margin-right: 1rem; }
+.people { list-style: none; padding: 0; margin: 0 0 1rem; }
+.person { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .7rem 1rem; border-bottom: 1px solid var(--line); }
+.person:last-child { border-bottom: none; }
+.person-id { display: flex; align-items: center; gap: .7rem; color: inherit; text-decoration: none; min-width: 0; }
+.person-id span { display: grid; min-width: 0; }
+.person-id small { color: var(--ink-3); }
+.person-actions { display: flex; align-items: center; gap: .5rem; flex: none; }
+.avatar-sm { width: 40px; height: 40px; font-size: 1.1rem; flex: none; }
+.profile-follows { margin-top: .35rem; color: var(--ink-2); font-size: .92rem; }
+.profile-follows a { color: inherit; }
+.profile-gated { margin: 1rem 0 2rem; }
+.follow-form { margin: 0; }
+.follow-on .when-hover { display: none; }
+.follow-on:hover .when-idle, .follow-on:focus-visible .when-idle { display: none; }
+.follow-on:hover .when-hover, .follow-on:focus-visible .when-hover { display: inline; }
+.nav-people { position: relative; }
+.nav-badge { position: absolute; top: -.35rem; right: -.55rem; min-width: 1.05rem; height: 1.05rem; padding: 0 .25rem; border-radius: 999px; background: var(--accent); color: var(--paper); font-size: .68rem; font-weight: 700; display: grid; place-items: center; line-height: 1; }
+.feed-author { display: flex; align-items: center; font-size: .88rem; font-weight: 600; color: var(--ink-2); margin-bottom: .2rem; }
+
+/* --- likes, comments, notifications ------------------------------------------------- */
+.social-bar { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; margin: .25rem 0 .75rem; font-size: .92rem; color: var(--ink-2); min-height: 2rem; }
+.social-bar form { margin: 0; }
+.like-btn { display: inline-flex; align-items: center; gap: .4rem; font: inherit; font-weight: 600; padding: .35rem .85rem; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); cursor: pointer; }
+.like-btn svg, .like-mark { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
+.like-mark { color: var(--warm); fill: var(--warm); }
+.like-btn:hover { border-color: var(--warm); color: var(--warm); }
+.like-btn.on { background: color-mix(in srgb, var(--warm) 12%, transparent); border-color: var(--warm); color: var(--warm); }
+.like-btn.on svg { fill: var(--warm); }
+.comment-jump { color: var(--ink-2); }
+.comments .comment-list, .comment-replies ol { list-style: none; padding: 0; margin: 0; }
+.comment { padding: .7rem 0; border-bottom: 1px solid var(--line); }
+.comment-replies { border-bottom: 1px solid var(--line); }
+.comment-replies .comment { margin-left: 2rem; border-bottom: none; padding-top: .4rem; }
+.comment-head { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; font-size: .88rem; color: var(--ink-3); }
+.comment-who { display: inline-flex; align-items: center; font-weight: 600; color: var(--ink); }
+.comment-to { font-style: italic; }
+.comment-body { margin: .3rem 0 .2rem; overflow-wrap: anywhere; }
+.comment-actions { display: flex; gap: 1rem; align-items: start; font-size: .85rem; }
+.comment-actions form { margin: 0; }
+.comment-reply-form summary { cursor: pointer; color: var(--accent); list-style: none; }
+.comment-reply-form summary::-webkit-details-marker { display: none; }
+.comment-reply-form[open] { flex: 1; }
+.comment-removed { color: var(--ink-3); font-style: italic; margin: 0; }
+.comment-form { display: grid; gap: .5rem; justify-items: start; margin-top: .9rem; }
+.comment-form textarea { width: 100%; font: inherit; padding: .6rem .75rem; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--paper); color: var(--ink); resize: vertical; }
+.comment-rule { margin: .75rem 0 0; }
+.feed-social { display: flex; gap: .75rem; font-size: .82rem; color: var(--ink-3); margin: .15rem 0 .1rem; }
+.notes { list-style: none; padding: 0; margin: 0 0 1rem; }
+.note a { display: flex; gap: .75rem; align-items: flex-start; padding: .8rem 1rem; border-bottom: 1px solid var(--line); color: var(--ink); text-decoration: none; }
+.note:last-child a { border-bottom: none; }
+.note.unread a { background: color-mix(in srgb, var(--accent-soft) 45%, transparent); }
+.note-text { display: grid; gap: .1rem; }
+.note-quote { color: var(--ink-2); }
+.note time { color: var(--ink-3); font-size: .82rem; }
+
+/* --- invites, admin, about ------------------------------------------------------- */
+.invite-made { border-color: var(--accent); display: grid; gap: .6rem; }
+.copy-field { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .92rem; width: 100%; padding: .5rem .65rem; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--paper); color: var(--ink); }
+.invite-made label { display: grid; gap: .25rem; font-weight: 600; }
+.rec-warn { color: var(--warm); background: color-mix(in srgb, var(--warm) 14%, transparent); }
+.person.suspended .person-id { opacity: .6; }
+.admin-table { width: 100%; font-size: .9rem; }
+.admin-table td, .admin-table th { text-align: left; vertical-align: top; }
+.rules { margin: .25rem 0 .75rem; padding-left: 1.3rem; display: grid; gap: .3rem; }
+.about-text { margin: 1rem 0; }
+.foot-links { margin-top: .4rem; }
+.foot-links a { color: var(--ink-3); }
+.invite-landing { padding-top: 2rem; }

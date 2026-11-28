@@ -14,7 +14,7 @@ from fedisport.auth import oidc
 from fedisport.config import get_settings
 from fedisport.db.models import Activity, SourceFile, User
 from fedisport.devdata import sample_run
-from fedisport.domain import maps, privacy
+from fedisport.domain import maps, privacy, social
 from fedisport.domain.ingest import UploadRejected, _streams, accept_upload
 from fedisport.domain.localtime import local_start
 from fedisport.domain.photos import photos_for
@@ -22,13 +22,16 @@ from fedisport.domain.privacy import parse_linestring_m
 from fedisport.ingest.metrics import downsample, summarize
 from fedisport.ingest.privacy import PrivacyZone, trim
 from fedisport.web import activities as activity_routes
+from fedisport.web import admin as admin_routes
 from fedisport.web import gear as gear_routes
 from fedisport.web import imports as import_routes
+from fedisport.web import interactions as interaction_routes
 from fedisport.web import maps as map_routes
 from fedisport.web import photos as photo_routes
 from fedisport.web import picture as picture_routes
 from fedisport.web import profile, routeviz
 from fedisport.web import settings as settings_routes
+from fedisport.web import social as social_routes
 from fedisport.web.common import DB, HERE, render
 from fedisport.web.feed import feed_page
 from fedisport.web.filters import Filters, filter_bar, sport_chips
@@ -79,6 +82,9 @@ def create_app(with_queue: bool = True) -> FastAPI:
     app.include_router(photo_routes.router)
     app.include_router(settings_routes.router)
     app.include_router(profile.router)
+    app.include_router(social_routes.router)
+    app.include_router(interaction_routes.router)
+    app.include_router(admin_routes.router)
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
@@ -119,6 +125,8 @@ def create_app(with_queue: bool = True) -> FastAPI:
                 User.oidc_issuer == claims["iss"], User.oidc_subject == claims["sub"]
             )
         )
+        if user and user.suspended_at:
+            return render(request, "suspended.html", {}, None, 403)
         if user:
             request.session.pop("pending", None)
             request.session["uid"] = user.id
@@ -128,22 +136,30 @@ def create_app(with_queue: bool = True) -> FastAPI:
             "sub": claims["sub"],
             "name": claims.get("name") or "",
             "suggested": oidc.suggest_username(claims),
+            "handle": await oidc.handle_from_idp(db, claims),
         }
         return RedirectResponse("/welcome", status_code=303)
 
     @app.get("/welcome", response_class=HTMLResponse)
-    async def welcome(request: Request):
+    async def welcome(request: Request, db: DB):
         pending = request.session.get("pending")
         if not pending:
             return RedirectResponse("/", status_code=303)
-        return render(request, "welcome.html", _welcome_ctx(pending, None))
+        return render(request, "welcome.html", await _welcome_ctx(request, db, pending, None))
 
-    def _welcome_ctx(pending: dict, error: str | None, trim_m: int = 500) -> dict:
+    async def _welcome_ctx(
+        request: Request, db, pending: dict, error: str | None, trim_m: int = 500
+    ) -> dict:
+        from fedisport.domain.admin import site as site_settings
+
         return {
+            "site": await site_settings(db),
+            "invite_code": request.session.get("invite", ""),
             "pending": pending,
             "error": error,
             "trim_choices": privacy.TRIM_CHOICES,
             "trim_m": trim_m,
+            "domain": settings.domain,
         }
 
     @app.post("/welcome", response_class=HTMLResponse)
@@ -152,26 +168,40 @@ def create_app(with_queue: bool = True) -> FastAPI:
         db: DB,
         csrf: Annotated[str, Form()],
         invite: Annotated[str, Form()],
-        username: Annotated[str, Form()],
+        username: Annotated[str, Form()] = "",
         display_name: Annotated[str, Form()] = "",
         privacy_trim_m: Annotated[int, Form()] = 500,
         timezone: Annotated[str, Form()] = "UTC",
+        accept_rules: Annotated[str, Form()] = "",
     ):
         oidc.check_csrf(request, csrf)
         pending = request.session.get("pending")
         if not pending:
             return RedirectResponse("/", status_code=303)
+        if pending.get("handle"):
+            username = pending["handle"]  # the login name; the form can't change it
         try:
             user = await oidc.complete_onboarding(
-                db, pending, invite, username, display_name, privacy_trim_m, timezone
+                db,
+                pending,
+                invite,
+                username,
+                display_name,
+                privacy_trim_m,
+                timezone,
+                accepted_rules=bool(accept_rules),
             )
             await db.commit()
         except oidc.OnboardingError as exc:
             await db.rollback()
+            if pending.get("handle") == username and "handle" in str(exc).lower():
+                pending = {**pending, "handle": None}  # taken meanwhile: let them pick
+                request.session["pending"] = pending
             form = {**pending, "suggested": username, "name": display_name}
-            ctx = _welcome_ctx(form, str(exc), privacy_trim_m)
+            ctx = await _welcome_ctx(request, db, form, str(exc), privacy_trim_m)
             return render(request, "welcome.html", ctx, status=400)
         request.session.pop("pending", None)
+        request.session.pop("invite", None)
         request.session["uid"] = user.id
         return RedirectResponse("/", status_code=303)
 
@@ -196,9 +226,24 @@ def create_app(with_queue: bool = True) -> FastAPI:
 
     @app.get("/", response_class=HTMLResponse)
     async def home(request: Request, db: DB):
+        """Signed in: what the people you follow did, or your own feed until you follow
+        someone. Your own feed, with its search and filters, lives at /you."""
         user = await oidc.current_user(request, db)
         if not user:
-            return render(request, "home.html", {})
+            from fedisport.domain.admin import site as site_settings
+
+            return render(request, "home.html", {"site": await site_settings(db)})
+        if request.query_params:  # links from before your own feed moved to /you
+            return RedirectResponse(f"/you?{request.url.query}", status_code=307)
+        if (await social.counts(db, user))[1]:
+            return await social_routes.following_response(request, db, user)
+        return await _you(request, db, user)
+
+    @app.get("/you", response_class=HTMLResponse)
+    async def you(request: Request, db: DB, uid: int = oidc.RequireUser):
+        return await _you(request, db, await oidc.current_user(request, db))
+
+    async def _you(request: Request, db, user: User):
         before = request.query_params.get("before")
         f = Filters.from_query(request.query_params)
         mine = Activity.user_id == user.id
@@ -206,7 +251,7 @@ def create_app(with_queue: bool = True) -> FastAPI:
         page = await feed_page(db, cond, user.timezone, before=before)
         paging = {
             "page": page,
-            "more_base": f.url("/"),
+            "more_base": f.url("/you"),
             "prev_month": request.query_params.get("m"),
         }
         if before and request.headers.get("hx-request") == "true":
@@ -237,9 +282,9 @@ def create_app(with_queue: bool = True) -> FastAPI:
                 "totals": totals,
                 **paging,
                 "chips": await sport_chips(
-                    db, mine & f.without_sport().where(user.timezone, True), f, "/"
+                    db, mine & f.without_sport().where(user.timezone, True), f, "/you"
                 ),
-                "bar": await filter_bar(db, mine, f, "/"),
+                "bar": await filter_bar(db, mine, f, "/you"),
                 "paged": bool(before),  # no-JS "older" link: offer a way back
                 "flash": request.session.pop("flash", []),
                 "importing": await import_routes.running_import(db, user.id),
@@ -316,7 +361,7 @@ def create_app(with_queue: bool = True) -> FastAPI:
             await enqueue_upload(sid)
         if notes:
             request.session["flash"] = notes[:10]
-        return RedirectResponse("/", status_code=303)
+        return RedirectResponse("/you", status_code=303)
 
     async def _activity_row(db, activity_id: int):
         return (
@@ -342,11 +387,10 @@ def create_app(with_queue: bool = True) -> FastAPI:
         row = await _activity_row(db, activity_id)
         if row is None:
             raise HTTPException(404)
-        is_owner = viewer is not None and viewer.id == row[1].id
-        # Followers-only visibility needs follows (M2); until then only the owner sees it.
-        if row[0].visibility != "public" and not is_owner:
+        acc = await social.access(db, viewer, row[1])
+        if not social.can_see(row[0], row[1], acc):
             raise HTTPException(404)
-        return await _activity_response(request, db, row, viewer, is_owner)
+        return await _activity_response(request, db, row, viewer, acc.is_owner)
 
     async def _activity_response(
         request: Request, db, row, viewer, is_owner: bool, example: bool = False
@@ -407,13 +451,19 @@ def create_app(with_queue: bool = True) -> FastAPI:
                     # tap the map: "Activities through here", in the list this viewer has
                     "near_base": None if example else ("/" if is_owner else f"/@{owner.username}"),
                 }
+        acc = await social.access(db, viewer, owner)
+        social_part = {}
+        if not example:  # likes and comments (the example page is a stranger's view)
+            social_part = await interaction_routes.social_ctx(db, a, owner, viewer, acc)
+            social_part["flash"] = request.session.pop("flash", [])
+            social_part["draft"] = request.session.pop("draft", "")
         badges = []
         if a.source == "file":  # bests among what this viewer may see, like the profile
             from fedisport.domain.analysis.bests import personal_bests
-            from fedisport.web.profile import visible_to
             from fedisport.web.views import best_badges
 
-            badges = best_badges(await personal_bests(db, visible_to(viewer, owner)), a.id)
+            cond = social.activities_condition(owner, acc)
+            badges = best_badges(await personal_bests(db, cond), a.id)
         gear_ctx = {}
         if is_owner:  # gear is private: only the owner sees what was used
             gear_ctx = await activity_routes._gear_ctx(db, a, owner.id, editing=False)
@@ -437,6 +487,8 @@ def create_app(with_queue: bool = True) -> FastAPI:
                 "profile_url": f"/@{owner.username}",
                 "owner": owner,
                 "radius_choices": privacy.RADIUS_CHOICES,
+                "comment_policy": a.comment_policy,
+                **social_part,
             },
             viewer,
         )

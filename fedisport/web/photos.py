@@ -7,7 +7,8 @@ from fastapi.responses import RedirectResponse, Response
 
 from fedisport import storage
 from fedisport.auth import oidc
-from fedisport.db.models import Activity, ActivityPhoto
+from fedisport.db.models import Activity, ActivityPhoto, User
+from fedisport.domain import social
 from fedisport.domain.photos import MAX_INPUT_BYTES, PhotoError, add_photo, delete_photo
 from fedisport.web.common import DB
 
@@ -83,18 +84,20 @@ async def set_alt(
 
 @router.get("/photos/{photo_id}/{size}.webp")
 async def serve_photo(request: Request, db: DB, photo_id: int, size: str):
-    """Same rule as the activity page: public, or the owner (followers come with M2)."""
+    """Same rule as the activity page (domain/social)."""
     if size not in ("display", "thumb"):
         raise HTTPException(404)
     photo = await db.get(ActivityPhoto, photo_id)
     if photo is None:
         raise HTTPException(404)
     activity = await db.get(Activity, photo.activity_id)
-    viewer = request.session.get("uid")
-    if activity.visibility != "public" and viewer != activity.user_id:
+    owner = await db.get(User, activity.user_id)
+    viewer = await oidc.current_user(request, db)
+    if not social.can_see(activity, owner, await social.access(db, viewer, owner)):
         raise HTTPException(404)
     etag = f'"{photo.sha256[:20]}-{size}"'
-    cache = "public, max-age=86400" if activity.visibility == "public" else "private, max-age=3600"
+    public = social.cacheable_publicly(activity, owner)
+    cache = "public, max-age=86400" if public else "private, max-age=3600"
     if request.headers.get("if-none-match") == etag:
         return Response(status_code=304, headers={"ETag": etag, "Cache-Control": cache})
     data = storage.get(photo.display_key if size == "display" else photo.thumb_key)

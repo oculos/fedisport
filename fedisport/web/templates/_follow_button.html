@@ -1,0 +1,15 @@
+{# On someone else's profile: Follow / Requested / Following. #}
+{% if user and not is_owner %}
+<form method="post" action="/@{{ owner.username }}/{{ 'unfollow' if follow_state else 'follow' }}" class="profile-edit follow-form">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if follow_state == "accepted" %}
+  <button class="btn btn-quiet follow-on" type="submit" title="Unfollow"><span class="when-idle">Following</span><span class="when-hover">Unfollow</span></button>
+  {% elif follow_state == "pending" %}
+  <button class="btn btn-quiet" type="submit" title="Withdraw the request">Requested</button>
+  {% else %}
+  <button class="btn" type="submit">{{ "Request to follow" if owner.profile_mode == "approval" else "Follow" }}</button>
+  {% endif %}
+</form>
+{% elif not user %}
+<a href="/auth/login" class="btn btn-quiet profile-edit">Log in to follow</a>
+{% endif %}

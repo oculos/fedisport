@@ -1,0 +1,22 @@
+{% extends "admin_base.html" %}
+{% from "_avatar.html" import avatar %}
+{% block admin %}
+<ul class="people card">
+  {% for p in people %}
+  {% set u = p.user %}
+  <li class="person{% if u.suspended_at %} suspended{% endif %}">
+    <a class="person-id" href="/@{{ u.username }}">{{ avatar(u, "sm") }}
+      <span><strong>{{ u.display_name }}{% if u.is_admin %} <em class="rec">admin</em>{% endif %}{% if u.suspended_at %} <em class="rec rec-warn">suspended</em>{% endif %}</strong>
+        <small>@{{ u.username }} · joined {{ u.created_at.strftime("%-d %b %Y") }} · {{ p.activities }} {{ "activity" if p.activities == 1 else "activities" }}{% if p.invited_by %} · invited by @{{ p.invited_by }}{% endif %}</small></span></a>
+    {% if u.id != user.id %}
+    <div class="person-actions">
+      {% for action, label, show in [("promote", "Make admin", not u.is_admin and not u.suspended_at), ("demote", "Remove admin", u.is_admin), ("suspend", "Suspend", not u.suspended_at and not u.is_admin), ("unsuspend", "Unsuspend", u.suspended_at)] %}
+      {% if show %}<form method="post" action="/admin/users/{{ u.id }}/{{ action }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="linkish{% if action == 'suspend' %} danger{% endif %}" type="submit">{{ label }}</button></form>{% endif %}
+      {% endfor %}
+    </div>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+<p class="hint">Suspended people can't sign in, and their profile and activities disappear for everyone else. Admins manage accounts; they can't see anyone's private activities.</p>
+{% endblock %}

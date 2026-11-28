@@ -29,6 +29,8 @@
   </p>
   {% endif %}
 
+  {% if likes is defined %}{% include "_likes.html" %}{% endif %}
+
   <dl class="stats">
     {% for t in a.tiles %}
     <div><dt>{{ t.label }}</dt><dd>{{ t.value }}{% if t.unit %}<small>{{ t.unit }}</small>{% endif %}</dd></div>
@@ -187,8 +189,10 @@
   </section>
   {% endif %}
 
+  {% if thread is defined %}{% include "_comments.html" %}{% endif %}
+
   <footer class="activity-foot">
-    <span class="visibility">{{ a.visibility }}{% if a.health_private %} · heart rate only visible to you{% endif %}</span>
+    <span class="visibility">{{ a.visibility }}{% if comment_policy is defined and not example %} · comments: {{ {"everyone": "anyone who can see it", "followers": "followers", "nobody": "off"}[comment_policy] }}{% endif %}{% if a.health_private %} · heart rate only visible to you{% endif %}</span>
     <span>{{ a.source_note }}{% if location_source == "geocoded" %} · place names © <a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">OpenStreetMap</a> contributors{% endif %}</span>
   </footer>
 </article>

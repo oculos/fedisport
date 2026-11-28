@@ -1,0 +1,26 @@
+{% extends "admin_base.html" %}
+{% block admin %}
+{% if saved %}<p class="alert" role="status">Saved.</p>{% endif %}
+<form method="post" action="/admin/site" class="form card">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Name <input name="name" value="{{ site.name }}" maxlength="60" required></label>
+  <label>Description <small>one line, on the invite page and /about</small><input name="description" value="{{ site.description or '' }}" maxlength="200"></label>
+  <label>About <small>shown on <a href="/about">/about</a></small><textarea name="about" rows="5" maxlength="5000">{{ site.about or '' }}</textarea></label>
+  <label>Rules <small>one per line, in order; new people accept them when they join</small><textarea name="rules" rows="5">{{ site.rules|join("\n") }}</textarea></label>
+  <label>Contact email <small>optional, on /about</small><input name="contact_email" type="email" value="{{ site.contact_email or '' }}" maxlength="200"></label>
+  <label>Who can invite
+    <select name="signups">
+      <option value="invite"{% if site.signups == "invite" %} selected{% endif %}>Members and admins</option>
+      <option value="closed"{% if site.signups == "closed" %} selected{% endif %}>Only admins</option>
+    </select>
+  </label>
+  <label>Invites per member <input name="invites_per_user" type="number" min="0" max="100" value="{{ site.invites_per_user }}"></label>
+  <label>Invites last (days) <input name="invite_days" type="number" min="1" max="90" value="{{ site.invite_days }}"></label>
+  <label>New profiles start as
+    <select name="default_profile_mode">
+      {% for key, text in [("approval", "Approving followers"), ("open", "Open"), ("private", "Private")] %}<option value="{{ key }}"{% if site.default_profile_mode == key %} selected{% endif %}>{{ text }}</option>{% endfor %}
+    </select>
+  </label>
+  <button class="btn" type="submit">Save</button>
+</form>
+{% endblock %}

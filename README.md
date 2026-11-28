@@ -27,6 +27,29 @@ uv run uvicorn fedisport.web.app:app --reload   # then open /preview/activity
   followers who are allowed to see it. Raw tracks never federate.
 - **Privacy zones** trim the start and end of every route before anything is rendered.
 
+## Keycloak
+
+The bundled realm (`deploy/keycloak/fedisport-realm.json`) uses the `fedisport` sign-in
+theme (`deploy/keycloak/themes/fedisport`), and doesn't let people rename themselves:
+**the Keycloak username is the Fedisport handle**, so nobody has two names. Fedisport
+only asks for a handle when the sign-in name can't be one.
+
+Set one thing by hand in a new realm, because the realm file can't carry it. Go to
+Realm settings → User profile → username, set the length to 3–30, and add a *pattern*
+validator `^[a-z0-9_]+$`.
+
+**Invites that make the account** (`FEDISPORT_IDP_ADMIN=keycloak`): add a confidential client
+`fedisport-admin` with only *Service accounts* enabled (no sign-in flows). Give its service
+account the realm-management roles `manage-users`, `view-users`, `query-users` and
+`view-realm`, then put its secret in `FEDISPORT_IDP_ADMIN_CLIENT_SECRET`. Members can then
+invite a friend by handle: Fedisport creates the Keycloak account, and Keycloak asks the
+friend for a new password at first sign-in. With SMTP set up in the realm, they get a
+set-your-password email instead of a one-time password. Without this,
+`fedisport invite` prints a bare code, and you make the account in Keycloak yourself.
+
+The admin console isn't on the public host: it lives at `KEYCLOAK_ADMIN_URL`
+(LAN only).
+
 ## Backups and alerts
 
 Self-hosting means your activities live on one disk, so set this up on day one.

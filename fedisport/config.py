@@ -29,6 +29,12 @@ class Settings(BaseSettings):
     oidc_client_secret: SecretStr = SecretStr("")
     # "none" or "keycloak": optional admin conveniences (invite emails, IdP-side deletion)
     idp_admin: str = "none"
+    # with idp_admin=keycloak: a separate confidential client whose service account may
+    # only manage users (see README); reached inside the compose network
+    idp_admin_url: str = "http://keycloak:8080"
+    idp_admin_realm: str = "fedisport"
+    idp_admin_client_id: str = "fedisport-admin"
+    idp_admin_client_secret: SecretStr = SecretStr("")
 
     upload_dir: str = "/data/uploads"
     max_upload_bytes: int = 50 * 1024 * 1024

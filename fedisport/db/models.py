@@ -74,6 +74,9 @@ class User(Base):
     public_key_pem: Mapped[str] = mapped_column(Text)
     encrypted_private_key: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # set by an admin: can't sign in, and their profile and activities vanish for others
+    suspended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    rules_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     activities: Mapped[list["Activity"]] = relationship(back_populates="user")
 
@@ -88,6 +91,11 @@ class Invite(Base):
     note: Mapped[str | None] = mapped_column(Text)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # with an identity-provider integration: the account made for the friend
+    handle: Mapped[str | None] = mapped_column(Text)
+    email: Mapped[str | None] = mapped_column(Text)
+    idp_subject: Mapped[str | None] = mapped_column(Text)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -362,3 +370,141 @@ class PrivacyZone(Base):
     # False = a known place left visible on purpose (e.g. an old workplace): routes aren't
     # cut there, but it isn't suggested again, and it can be switched to hidden any time
     hidden: Mapped[bool] = mapped_column(default=True, server_default="true")
+
+
+FOLLOW_STATES = ("pending", "accepted")
+
+
+class Actor(Base):
+    """Someone who can follow or be followed: a local user now, other servers' accounts
+    once federation arrives (M3), so follows never need migrating."""
+
+    __tablename__ = "actors"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), unique=True
+    )  # NULL: a remote actor
+    uri: Mapped[str] = mapped_column(Text, unique=True)
+    inbox: Mapped[str] = mapped_column(Text)
+    shared_inbox: Mapped[str | None] = mapped_column(Text)
+    username: Mapped[str] = mapped_column(Text)
+    domain: Mapped[str] = mapped_column(Text)
+    display_name: Mapped[str | None] = mapped_column(Text)
+    public_key_pem: Mapped[str | None] = mapped_column(Text)  # remote actors' (ours: users)
+    software: Mapped[str | None] = mapped_column(Text)  # from NodeInfo
+    is_fedisport: Mapped[bool] = mapped_column(default=False)
+    data: Mapped[dict | None] = mapped_column(JSONB)  # the fetched actor document
+    fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Follow(Base):
+    __tablename__ = "follows"
+    __table_args__ = (
+        UniqueConstraint("follower_id", "followed_id", name="follows_once"),
+        CheckConstraint("follower_id <> followed_id", name="follows_not_self"),
+        _check("state", FOLLOW_STATES),
+        Index("follows_followed_state", "followed_id", "state"),
+        Index("follows_follower", "follower_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    follower_id: Mapped[int] = mapped_column(ForeignKey("actors.id", ondelete="CASCADE"))
+    followed_id: Mapped[int] = mapped_column(ForeignKey("actors.id", ondelete="CASCADE"))
+    state: Mapped[str] = mapped_column(Text, default="pending")
+    ap_id: Mapped[str | None] = mapped_column(Text, unique=True)  # the Follow activity (M3)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+NOTIFICATION_KINDS = ("follow", "follow_accepted", "like", "comment", "reply")
+
+
+class Like(Base):
+    __tablename__ = "likes"
+    __table_args__ = (UniqueConstraint("activity_id", "actor_id", name="likes_once"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    activity_id: Mapped[int] = mapped_column(ForeignKey("activities.id", ondelete="CASCADE"))
+    actor_id: Mapped[int] = mapped_column(ForeignKey("actors.id", ondelete="CASCADE"))
+    ap_id: Mapped[str | None] = mapped_column(Text, unique=True)  # the Like activity (M3)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Comment(Base):
+    """A reply to an activity, or to another comment on it (in_reply_to). Removing one
+    keeps the row with deleted_at set, so the replies under it still make sense."""
+
+    __tablename__ = "comments"
+    __table_args__ = (Index("comments_activity_time", "activity_id", "created_at"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    activity_id: Mapped[int] = mapped_column(ForeignKey("activities.id", ondelete="CASCADE"))
+    author_id: Mapped[int] = mapped_column(ForeignKey("actors.id", ondelete="CASCADE"))
+    in_reply_to_id: Mapped[int | None] = mapped_column(
+        ForeignKey("comments.id", ondelete="SET NULL")
+    )
+    body: Mapped[str] = mapped_column(Text)  # plain text; remote HTML gets sanitized (M4)
+    ap_id: Mapped[str | None] = mapped_column(Text, unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Notification(Base):
+    __tablename__ = "notifications"
+    __table_args__ = (
+        _check("kind", NOTIFICATION_KINDS),
+        Index("notifications_user_unread", "user_id", "read_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))  # for whom
+    kind: Mapped[str] = mapped_column(Text)
+    actor_id: Mapped[int] = mapped_column(ForeignKey("actors.id", ondelete="CASCADE"))  # by whom
+    activity_id: Mapped[int | None] = mapped_column(ForeignKey("activities.id", ondelete="CASCADE"))
+    comment_id: Mapped[int | None] = mapped_column(ForeignKey("comments.id", ondelete="CASCADE"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+SIGNUP_MODES = ("invite", "closed")
+
+
+class InstanceSettings(Base):
+    """One row (id = 1): what an admin can change about this server."""
+
+    __tablename__ = "instance_settings"
+    __table_args__ = (
+        CheckConstraint("id = 1", name="single_row"),
+        _check("signups", SIGNUP_MODES),
+        _check("default_profile_mode", PROFILE_MODES),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, default=1)
+    name: Mapped[str] = mapped_column(Text, default="Fedisport")
+    description: Mapped[str | None] = mapped_column(Text)  # a line, under the name
+    about: Mapped[str | None] = mapped_column(Text)  # longer, on /about
+    contact_email: Mapped[str | None] = mapped_column(Text)
+    rules: Mapped[list] = mapped_column(JSONB, default=list)  # short lines, in order
+    # "invite": members may invite friends (admins always can); "closed": admins only
+    signups: Mapped[str] = mapped_column(Text, default="invite")
+    invites_per_user: Mapped[int] = mapped_column(default=5)
+    invite_days: Mapped[int] = mapped_column(default=14)
+    default_profile_mode: Mapped[str] = mapped_column(Text, default="approval")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class AdminAudit(Base):
+    """Every admin action: who, what, to whom, when."""
+
+    __tablename__ = "admin_audit"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    admin_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    action: Mapped[str] = mapped_column(Text)
+    target_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    detail: Mapped[dict | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

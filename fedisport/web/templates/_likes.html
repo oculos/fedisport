@@ -1,0 +1,16 @@
+{# The like button and who liked it. Swapped in place by htmx after a click. #}
+<div class="social-bar" id="likes">
+  {% if user and not is_owner %}
+  <form method="post" action="/activities/{{ activity_id }}/like" hx-post="/activities/{{ activity_id }}/like" hx-target="#likes" hx-swap="outerHTML">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="like-btn{% if likes.mine %} on{% endif %}" type="submit" aria-pressed="{{ 'true' if likes.mine else 'false' }}">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z" /></svg>
+      <span>{{ "Liked" if likes.mine else "Like" }}</span>
+    </button>
+  </form>
+  {% elif likes.count %}
+  <svg class="like-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z" /></svg>
+  {% endif %}
+  {% if like_line %}<span class="like-line">{{ like_line }}</span>{% endif %}
+  {% if n_comments %}<a class="comment-jump" href="#comments">{{ n_comments }} {{ "comment" if n_comments == 1 else "comments" }}</a>{% endif %}
+</div>

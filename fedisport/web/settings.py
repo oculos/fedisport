@@ -9,7 +9,7 @@ from sqlalchemy import delete, func, select
 from fedisport.auth import oidc
 from fedisport.db.models import Activity, User
 from fedisport.db.models import PrivacyZone as ZoneRow
-from fedisport.domain import avatars, privacy
+from fedisport.domain import avatars, privacy, social
 from fedisport.domain.localtime import all_timezones, valid_timezone
 from fedisport.domain.photos import MAX_INPUT_BYTES, PhotoError
 from fedisport.web.common import DB, THEME_COOKIE, THEMES, render, safe_back
@@ -115,6 +115,8 @@ async def save_profile(
     user = await db.get(User, uid)
     user.display_name = display_name.strip()[:80] or user.username
     user.summary = summary.strip()[:500] or None
+    if profile_mode == "open" and user.profile_mode != "open":
+        await social.accept_all_pending(db, user)  # whoever was waiting is in
     user.profile_mode = profile_mode
     user.timezone = timezone
     await db.commit()
@@ -214,8 +216,8 @@ async def add_zone(
     if activity_id is not None:
         return RedirectResponse(f"/activities/{activity_id}", status_code=303)
     back = safe_back(request, "/settings")
-    if back == "/":
-        return RedirectResponse("/", status_code=303)  # stay on the feed
+    if back in ("/", "/you"):
+        return RedirectResponse("/you", status_code=303)  # stay on the feed
     return RedirectResponse("/settings?saved=zones#privacy", status_code=303)
 
 

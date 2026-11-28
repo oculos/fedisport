@@ -11,6 +11,7 @@ from fedisport import storage
 from fedisport.auth import oidc
 from fedisport.config import get_settings
 from fedisport.db.models import Activity, User
+from fedisport.domain import social
 from fedisport.domain.analysis.bests import personal_bests
 from fedisport.web.common import DB, render
 from fedisport.web.feed import feed_page
@@ -20,12 +21,11 @@ from fedisport.web.views import bests_view
 router = APIRouter()
 
 
-def visible_to(viewer: User | None, owner: User):
-    """SQL condition: which of owner's activities this viewer may see.
-    Followers-only becomes visible to accepted followers once follows exist (M2)."""
-    if viewer is not None and viewer.id == owner.id:
-        return Activity.user_id == owner.id
-    return (Activity.user_id == owner.id) & (Activity.visibility == "public")
+def visible_to(viewer: User | None, owner: User, follower: bool = False):
+    """SQL condition: which of owner's activities this viewer may see (see domain/social).
+    Callers with a database at hand use social.access() to find out `follower`."""
+    is_owner = viewer is not None and viewer.id == owner.id
+    return social.activities_condition(owner, social.Access(is_owner, follower and not is_owner))
 
 
 @router.get("/@{username}/avatar.webp")
@@ -54,11 +54,14 @@ async def profile(request: Request, db: DB, username: str):
     owner = await db.scalar(select(User).where(User.username == username.lower()))
     if owner is None:
         raise HTTPException(404)
-    is_owner = viewer is not None and viewer.id == owner.id
-    if owner.profile_mode == "private" and not is_owner:
+    acc = await social.access(db, viewer, owner)
+    is_owner = acc.is_owner
+    if not social.profile_exists(owner, acc):
         raise HTTPException(404)  # a private profile doesn't exist for anyone else
     # approval-only: until someone is an accepted follower, they see just the header
-    show_activities = is_owner or owner.profile_mode == "open"
+    show_activities = social.shows_activities(owner, acc)
+    follow_state = await social.follow_state(db, viewer, owner)
+    followers, following = await social.counts(db, owner)
 
     year = datetime.now(UTC).year
     year_totals, all_time, page, chips, bests, bar = [], None, None, [], [], None
@@ -66,7 +69,7 @@ async def profile(request: Request, db: DB, username: str):
     f = Filters.from_query(request.query_params)
     tz = viewer.timezone if viewer else owner.timezone
     if show_activities:
-        cond = visible_to(viewer, owner)
+        cond = social.activities_condition(owner, acc)
         year_totals = (
             await db.execute(
                 select(
@@ -125,6 +128,10 @@ async def profile(request: Request, db: DB, username: str):
             "chips": chips,
             "bests": bests,
             "bar": bar,
+            "follow_state": follow_state,
+            "followers": followers,
+            "following": following,
+            "flash": request.session.pop("flash", []),
             "more_base": f.url(base),
             "prev_month": request.query_params.get("m"),
             "tz": tz,
