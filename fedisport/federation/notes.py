@@ -98,8 +98,23 @@ def shared_visibility(a: Activity, owner: User) -> str | None:
 
 
 def announceable(a: Activity) -> bool:
+    """New activities go to followers; history (imported, or over a week old) doesn't,
+    unless its owner asked for it (the activity page's "Post it to followers")."""
+    if (a.extra or {}).get("announce"):
+        return True
     imported = bool((a.extra or {}).get("imported_from"))
     return not imported and a.start_time >= datetime.now(UTC) - ANNOUNCE_WINDOW
+
+
+def unannounced_reason(a: Activity, owner: User) -> str | None:
+    """For the owner: why a shared activity wasn't posted to followers, if it wasn't."""
+    if a.federated_visibility or not shared_visibility(a, owner):
+        return None
+    if (a.extra or {}).get("announce"):
+        return "posting"  # asked for, not sent yet
+    if announceable(a):
+        return None
+    return "imported" if (a.extra or {}).get("imported_from") else "old"
 
 
 async def basemap_pending(db: AsyncSession, a: Activity) -> bool:

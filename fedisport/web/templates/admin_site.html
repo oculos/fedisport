@@ -21,7 +21,7 @@
 </section>
 <form method="post" action="/admin/site" class="form card">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <label>Name <input name="name" value="{{ site.name }}" maxlength="60" required></label>
+  <label>Name <small>also on the sign-in pages and in their emails, from the next deploy (when <code>fedisport setup-keycloak</code> runs)</small><input name="name" value="{{ site.name }}" maxlength="60" required></label>
   <label>Description <small>one line, on the invite page and /about</small><input name="description" value="{{ site.description or '' }}" maxlength="200"></label>
   <label>About <small>shown on <a href="/about">/about</a></small><textarea name="about" rows="5" maxlength="5000">{{ site.about or '' }}</textarea></label>
   <label>Rules <small>one per line, in order; new people accept them when they join</small><textarea name="rules" rows="5">{{ site.rules|join("\n") }}</textarea></label>

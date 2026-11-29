@@ -31,7 +31,9 @@ class AdminError(Exception):
 async def site(db: AsyncSession) -> InstanceSettings:
     row = await db.get(InstanceSettings, 1)
     if row is None:
-        row = InstanceSettings(id=1, rules=[])
+        from fedisport.config import get_settings
+
+        row = InstanceSettings(id=1, rules=[], name=get_settings().name)
         db.add(row)
         await db.flush()
     return row

@@ -5081,3 +5081,92 @@ def test_the_logo_and_name_show_everywhere_and_keycloak_gets_the_files(web):
                                       "default_profile_mode": "approval"})  # fmt: skip
         (branding.folder() / "source.png").unlink(missing_ok=True)
         branding.ensure("Fedisport", rewrite=True)
+
+
+async def _seed_old_run():
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from fedisport.config import get_settings
+    from fedisport.db.models import Activity
+
+    engine = create_async_engine(get_settings().database_url)
+    async with async_sessionmaker(engine, expire_on_commit=False)() as s:
+        u = await make_user(s, "late_poster")
+        u.profile_mode = "approval"
+        old = Activity(user_id=u.id, source="manual", sport="run", title="Last week's run",
+                       start_time=datetime.now(UTC) - timedelta(days=9), elapsed_s=1800,
+                       moving_s=1800, distance_m=5000, totals_source="manual",
+                       visibility="followers", extra={})  # fmt: skip
+        new = Activity(user_id=u.id, source="manual", sport="run", title="Today's run",
+                       start_time=datetime.now(UTC) - timedelta(hours=2), elapsed_s=1800,
+                       moving_s=1800, distance_m=5000, totals_source="manual",
+                       visibility="followers", extra={})  # fmt: skip
+        s.add_all([old, new])
+        await s.commit()
+        out = {"user": u.id, "old": old.id, "new": new.id}
+    await engine.dispose()
+    return out
+
+
+def test_old_activities_say_why_they_werent_posted_and_can_be_posted(web, monkeypatch):
+    import anyio
+
+    from fedisport import jobs
+
+    ids = anyio.run(_seed_old_run)
+    queued = []
+
+    async def fake_sync(activity_id):
+        queued.append(activity_id)
+
+    monkeypatch.setattr(jobs, "enqueue_sync", fake_sync)
+    login_as(web, ids["user"])
+    page = web.get(f"/activities/{ids['old']}").text
+    assert "more than a week old" in page and "Post it to followers" in page
+    assert "Post it to followers" not in web.get(f"/activities/{ids['new']}").text
+    token = page.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+    r = web.post(f"/activities/{ids['old']}/announce", data={"csrf": token},
+                 follow_redirects=False)  # fmt: skip
+    assert r.status_code == 303 and r.headers["location"] == f"/activities/{ids['old']}"
+    assert queued == [ids["old"]]
+    assert "Posting it to your followers" in web.get(r.headers["location"]).text
+
+    # the owner's call: now it counts as announceable, and nobody else may ask
+    from fedisport.federation import notes
+
+    async def check():
+        from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+        from fedisport.config import get_settings
+        from fedisport.db.models import Activity
+
+        engine = create_async_engine(get_settings().database_url)
+        async with async_sessionmaker(engine)() as s:
+            a = await s.get(Activity, ids["old"])
+            ok = notes.announceable(a)
+        await engine.dispose()
+        return ok
+
+    assert anyio.run(check)
+    stranger = anyio.run(_seed_brand_stranger)
+    login_as(web, stranger)
+    token = web.get("/settings").text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+    r = web.post(f"/activities/{ids['old']}/announce", data={"csrf": token},
+                 follow_redirects=False)  # fmt: skip
+    assert r.status_code == 404
+
+
+async def _seed_brand_stranger():
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from fedisport.config import get_settings
+
+    engine = create_async_engine(get_settings().database_url)
+    async with async_sessionmaker(engine, expire_on_commit=False)() as s:
+        u = await make_user(s, "nosy_neighbour")
+        await s.commit()
+        out = u.id
+    await engine.dispose()
+    return out

@@ -21,6 +21,16 @@
     {% if is_owner %}<a class="btn btn-quiet btn-small" href="/activities/{{ activity_id }}/edit">Edit</a>{% endif %}
   </div>
   {% if notes %}<p class="activity-notes">{{ notes }}</p>{% endif %}
+  {% if unannounced %}
+  <div class="note-card" role="status">
+    {% if unannounced == "posting" %}<p>Posting it to your followers' servers…</p>{% else %}
+    <p>{% if unannounced == "imported" %}Imported history isn't posted to your followers' servers, so their timelines aren't flooded.{% else %}This activity is more than a week old, so it wasn't posted to your followers' servers: old uploads would flood their timelines.{% endif %} It's in your log and on your profile as usual.</p>
+    <form method="post" action="/activities/{{ activity_id }}/announce">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn btn-quiet btn-small" type="submit">Post it to followers</button>
+    </form>{% endif %}
+  </div>
+  {% endif %}
 
   {% if a.workout or badges %}
   <p class="activity-labels">

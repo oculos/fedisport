@@ -2,7 +2,7 @@
 
 from functools import lru_cache
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -12,6 +12,11 @@ class Settings(BaseSettings):
     # Public identity of this instance: actors live at https://{domain}/users/{name}
     domain: str = "localhost"
     public_url: str = "http://localhost:8000"  # where browsers reach this instance
+    # the server's name until an admin sets one (Admin → Site), and for Keycloak's realm
+    name: str = "Fedisport"
+    # the bundled Keycloak's public address (https://auth.example): the OIDC issuer and
+    # discovery URL below follow from it when they're left empty
+    keycloak_public_url: str = Field("", validation_alias="KEYCLOAK_PUBLIC_URL")
 
     database_url: str = "postgresql+psycopg://fedisport:fedisport@db:5432/fedisport"
 
@@ -60,6 +65,21 @@ class Settings(BaseSettings):
     cpu_workers: int = -1
     # Strava archives include photos and can be large; only activities are read from them
     max_import_bytes: int = 4 * 1024 * 1024 * 1024
+
+    @model_validator(mode="after")
+    def _derived(self) -> "Settings":
+        """With the bundled Keycloak, its public address is enough: the issuer is its
+        realm there, and discovery goes straight to the container."""
+        kc = self.keycloak_public_url.rstrip("/")
+        if kc and not self.oidc_issuer:
+            self.oidc_issuer = f"{kc}/realms/{self.idp_admin_realm}"
+        if kc and not self.oidc_discovery_url and self.idp_admin == "keycloak":
+            self.oidc_discovery_url = (
+                f"{self.idp_admin_url.rstrip('/')}/realms/{self.idp_admin_realm}"
+                "/.well-known/openid-configuration"
+            )
+        return self
+
     # what other servers may send: deliveries per client address (a minute's worth may
     # come at once), and fetches of keys we don't know yet, per server
     inbox_per_minute: int = 300

@@ -876,3 +876,6 @@ img.avatar { object-fit: cover; padding: 0; background: var(--accent-soft); }
 .brand-logo { width: 26px; height: 26px; border-radius: 6px; object-fit: contain; }
 .logo-row { display: flex; gap: 1rem; align-items: center; }
 .logo-row img { border-radius: 14px; flex: none; }
+.note-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: .7rem 1rem; margin: .5rem 0 1rem; color: var(--ink-2); font-size: .92rem; }
+.note-card p { margin: 0 0 .5rem; }
+.note-card form { margin: 0; }

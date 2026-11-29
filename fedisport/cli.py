@@ -53,6 +53,94 @@ def _brand_files() -> None:
         print(f"brand files not written: {exc}")
 
 
+def cmd_setup_keycloak(args: argparse.Namespace) -> None:
+    """Make the bundled Keycloak match this instance's settings (auth/keycloak_setup.py)."""
+    import asyncio
+    import os
+    import sys
+
+    from fedisport.auth import keycloak_setup as ks
+    from fedisport.config import get_settings
+
+    password = os.environ.get("KEYCLOAK_ADMIN_PASSWORD", "")
+    if not password:
+        sys.exit("KEYCLOAK_ADMIN_PASSWORD isn't set")
+    try:
+        plan = ks.plan_from_settings(asyncio.run(ks.site_name()))
+        plan.force_smtp = args.smtp_password
+        user = os.environ.get("KEYCLOAK_ADMIN_USER", "admin")
+        kc = ks.Keycloak(get_settings().idp_admin_url, user, password, args.check)
+        changes = ks.apply(kc, plan)
+    except ks.SetupError as exc:
+        sys.exit(f"setup-keycloak: {exc}")
+    if not changes:
+        print(f"Keycloak's realm {plan.realm} already matches")
+        return
+    print(("Would change:" if args.check else "Changed:") + "".join(f"\n  {c}" for c in changes))
+
+
+def cmd_new_env(args: argparse.Namespace) -> None:
+    """Print a complete .env for a new instance, with fresh secrets."""
+    import secrets
+
+    from fedisport.crypto import generate_secret
+
+    def rand() -> str:
+        return secrets.token_hex(24)
+
+    auth = args.auth or f"auth.{args.domain}"
+    print(NEW_ENV.format(domain=args.domain, auth=auth, name=args.name,
+                         kek=generate_secret(), session=generate_secret(), pg=rand(),
+                         kcdb=rand(), kcadmin=rand(), oidc=rand(), idp=rand()))  # fmt: skip
+
+
+NEW_ENV = """\
+# {name}: made by `fedisport new-env`. Keep it secret (chmod 600), and keep a copy of
+# FEDISPORT_KEY_ENCRYPTION_KEY somewhere else: without it the stored files can't be read.
+# After `docker compose --profile keycloak up -d`, keycloak-setup creates the realm.
+
+# --- this server ------------------------------------------------------------------
+FEDISPORT_DOMAIN={domain}
+FEDISPORT_PUBLIC_URL=https://{domain}
+FEDISPORT_NAME={name}
+
+# --- sign-in: the bundled Keycloak, at its own host ---------------------------------
+KEYCLOAK_PUBLIC_URL=https://{auth}
+# the admin console, never public (reach it through an ssh tunnel)
+KEYCLOAK_ADMIN_URL=http://localhost:8080
+FEDISPORT_IDP_ADMIN=keycloak
+COMPOSE_PROFILES=keycloak
+# the address the reverse proxy reaches web and keycloak on (127.0.0.1 if on this host)
+FEDISPORT_BIND_ADDR=127.0.0.1
+# what the reverse proxy's address is, so client addresses are trusted from it
+FORWARDED_ALLOW_IPS=127.0.0.1
+
+# email from Keycloak (password resets, invites, address checks); needed before inviting
+KEYCLOAK_SMTP_HOST=
+KEYCLOAK_SMTP_PORT=587
+# starttls | ssl | none
+KEYCLOAK_SMTP_SECURITY=starttls
+KEYCLOAK_SMTP_FROM=
+KEYCLOAK_SMTP_USER=
+KEYCLOAK_SMTP_PASSWORD=
+
+# --- optional ------------------------------------------------------------------------
+# place names (OpenStreetMap Nominatim, cached, polite) and street maps under routes
+FEDISPORT_GEOCODER=none
+FEDISPORT_MAPS=off
+FEDISPORT_MAP_MAX_GB=5
+
+# --- secrets (generated) ---------------------------------------------------------------
+FEDISPORT_KEY_ENCRYPTION_KEY={kek}
+FEDISPORT_SESSION_SECRET={session}
+POSTGRES_PASSWORD={pg}
+KEYCLOAK_DB_PASSWORD={kcdb}
+KEYCLOAK_ADMIN_PASSWORD={kcadmin}
+FEDISPORT_OIDC_CLIENT_SECRET={oidc}
+FEDISPORT_IDP_ADMIN_CLIENT_SECRET={idp}
+"""
+
+
 def cmd_migrate(args: argparse.Namespace) -> None:
     """Apply database migrations (ours via Alembic, then Procrastinate's queue schema)."""
     import psycopg
@@ -185,6 +273,16 @@ def make_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="fedisport", description="Fedisport instance tools")
     sub = p.add_subparsers(dest="command", required=True)
     sub.add_parser("migrate", help="apply database migrations").set_defaults(func=cmd_migrate)
+    ks = sub.add_parser("setup-keycloak", help="make the bundled Keycloak match the settings")
+    ks.add_argument("--check", action="store_true", help="only say what would change")
+    ks.add_argument("--smtp-password", action="store_true",
+                    help="send KEYCLOAK_SMTP_PASSWORD even if nothing else changed")  # fmt: skip
+    ks.set_defaults(func=cmd_setup_keycloak)
+    ne = sub.add_parser("new-env", help="print a .env for a new instance, with fresh secrets")
+    ne.add_argument("--domain", required=True, help="e.g. fedisport.example")
+    ne.add_argument("--auth", help="Keycloak's host (default: auth.<domain>)")
+    ne.add_argument("--name", default="Fedisport", help="the server's name")
+    ne.set_defaults(func=cmd_new_env)
     inv = sub.add_parser("invite", help="create a single-use invite code")
     inv.add_argument("--note", help="who it's for (stored, shown to admins)")
     inv.add_argument("--days", type=int, default=14)

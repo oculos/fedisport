@@ -65,7 +65,7 @@ services:
     # while the issuer and the login page stay on the public URL. Production mode, with
     # its data (users, passwords, passkeys) in the `keycloak` database on `db`; plain
     # HTTP inside, since the reverse proxy in front does TLS.
-    command: ["start", "--import-realm",
+    command: ["start",
               "--hostname=${KEYCLOAK_PUBLIC_URL:-http://localhost:8080}",
               "--hostname-backchannel-dynamic=true",
               "--proxy-headers=xforwarded",
@@ -87,13 +87,10 @@ services:
       KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?set KEYCLOAK_DB_PASSWORD in .env}
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set KEYCLOAK_ADMIN_PASSWORD in .env}
-      FEDISPORT_OIDC_CLIENT_SECRET: ${FEDISPORT_OIDC_CLIENT_SECRET}
-      FEDISPORT_PUBLIC_URL: ${FEDISPORT_PUBLIC_URL:-http://localhost:8000}
     volumes:
       # the accounts live in Postgres; this keeps Keycloak's build and scratch files
       # (and, on servers that once ran start-dev, the old H2 data)
       - keycloak-data:/opt/keycloak/data
-      - ./deploy/keycloak/fedisport-realm.json:/opt/keycloak/data/import/fedisport-realm.json:ro
       # Fedisport look for the sign-in pages (edits show after a restart)
       - ./deploy/keycloak/themes/fedisport:/opt/keycloak/themes/fedisport:ro
       # the site's logo and favicon (Admin → Site), as Fedisport writes them
@@ -103,6 +100,23 @@ services:
           read_only: true, volume: { subpath: brand } }
     ports: ["${FEDISPORT_BIND_ADDR:-127.0.0.1}:8080:8080"]
     restart: unless-stopped
+    healthcheck:
+      # no curl in the image: ask the management port by hand
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  keycloak-setup:
+    # the realm, its clients and email from .env and Admin → Site (fedisport setup-keycloak),
+    # on every `up`: a changed setting or server name reaches Keycloak on the next deploy
+    <<: *app
+    profiles: [keycloak]
+    command: ["fedisport", "setup-keycloak"]
+    restart: "no"
+    depends_on:
+      keycloak: { condition: service_healthy }
 
 volumes:
   pgdata:

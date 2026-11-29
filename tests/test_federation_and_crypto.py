@@ -74,3 +74,68 @@ def test_wrong_kek_cannot_decrypt():
     pair = generate_actor_keypair(generate_secret())
     with pytest.raises(Exception):  # noqa: B017 - Fernet raises InvalidToken
         load_private_key(generate_secret(), pair.encrypted_private)
+
+
+def test_keycloak_public_url_is_enough_for_sign_in(monkeypatch):
+    from fedisport.config import Settings
+
+    for k in ("FEDISPORT_OIDC_ISSUER", "FEDISPORT_OIDC_DISCOVERY_URL"):
+        monkeypatch.delenv(k, raising=False)
+    s = Settings(_env_file=None, keycloak_public_url="https://auth.example/", idp_admin="keycloak")
+    assert s.oidc_issuer == "https://auth.example/realms/fedisport"
+    assert s.oidc_discovery_url == (
+        "http://keycloak:8080/realms/fedisport/.well-known/openid-configuration"
+    )
+    own = Settings(_env_file=None, keycloak_public_url="https://auth.example",
+                   oidc_issuer="https://idp.example/x")  # fmt: skip
+    assert own.oidc_issuer == "https://idp.example/x"  # what's set wins
+
+
+def test_setup_keycloak_plans_from_settings_and_never_shows_secrets(monkeypatch):
+    from fedisport.auth import keycloak_setup as ks
+    from fedisport.config import get_settings
+
+    monkeypatch.setenv("FEDISPORT_OIDC_CLIENT_SECRET", "s3cret-signin")
+    monkeypatch.setenv("FEDISPORT_IDP_ADMIN", "keycloak")
+    monkeypatch.setenv("FEDISPORT_IDP_ADMIN_CLIENT_SECRET", "s3cret-admin")
+    monkeypatch.setenv("FEDISPORT_PUBLIC_URL", "https://run.example/")
+    monkeypatch.setenv("KEYCLOAK_SMTP_HOST", "smtp.example")
+    monkeypatch.setenv("KEYCLOAK_SMTP_FROM", "noreply@run.example")
+    monkeypatch.setenv("KEYCLOAK_SMTP_SECURITY", "ssl")
+    get_settings.cache_clear()
+    try:
+        plan = ks.plan_from_settings("Run Club")
+        client = plan.sign_in_client()
+        assert client["redirectUris"] == ["https://run.example/auth/callback"]
+        assert client["attributes"]["post.logout.redirect.uris"] == "https://run.example/"
+        assert plan.managed()["displayName"] == "Run Club"
+        assert plan.smtp["ssl"] == "true" and plan.smtp["auth"] == "false"
+        assert plan.smtp["fromDisplayName"] == "Run Club"
+        changes = ks._diff("client", {"secret": "old", "name": "x"}, client)
+        assert not any("s3cret" in c for c in changes)
+        monkeypatch.delenv("KEYCLOAK_SMTP_FROM")
+        with __import__("pytest").raises(ks.SetupError, match="KEYCLOAK_SMTP_FROM"):
+            ks.plan_from_settings("Run Club")
+    finally:
+        get_settings.cache_clear()
+
+
+def test_new_env_makes_a_complete_env_with_fresh_secrets(capsys):
+    from fedisport.cli import main
+
+    main(["new-env", "--domain", "run.example", "--name", "Run Club"])
+    first = capsys.readouterr().out
+    main(["new-env", "--domain", "run.example"])
+    second = capsys.readouterr().out
+    lines = dict(
+        ln.split("=", 1) for ln in first.splitlines() if "=" in ln and not ln.startswith("#")
+    )
+    assert lines["FEDISPORT_PUBLIC_URL"] == "https://run.example"
+    assert lines["KEYCLOAK_PUBLIC_URL"] == "https://auth.run.example"
+    assert lines["FEDISPORT_NAME"] == "Run Club"
+    for key in (
+        "FEDISPORT_KEY_ENCRYPTION_KEY",
+        "POSTGRES_PASSWORD",
+        "FEDISPORT_OIDC_CLIENT_SECRET",
+    ):
+        assert len(lines[key]) >= 32 and f"{key}={lines[key]}" not in second

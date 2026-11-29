@@ -19,6 +19,7 @@ from fedisport.domain.ingest import UploadRejected, _streams, accept_upload
 from fedisport.domain.localtime import local_start
 from fedisport.domain.photos import photos_for
 from fedisport.domain.privacy import parse_linestring_m
+from fedisport.federation import notes
 from fedisport.ingest.metrics import downsample, summarize
 from fedisport.ingest.privacy import PrivacyZone, trim
 from fedisport.web import account as account_routes
@@ -587,6 +588,7 @@ def create_app(with_queue: bool = True) -> FastAPI:
                 "extra": a.extra or {},
                 "activity_id": a.id,
                 "is_owner": is_owner,
+                "unannounced": notes.unannounced_reason(a, owner) if is_owner else None,
                 "profile_url": f"/@{owner.username}",
                 "owner": owner,
                 "radius_choices": privacy.RADIUS_CHOICES,

@@ -192,6 +192,22 @@ async def save_activity(
     return RedirectResponse(f"/activities/{activity_id}", status_code=303)
 
 
+@router.post("/activities/{activity_id}/announce")
+async def announce(request: Request, db: DB, activity_id: int, csrf: Annotated[str, Form()],
+                   uid: int = oidc.RequireUser):  # fmt: skip
+    """Post an old or imported activity to followers after all: the owner's call."""
+    oidc.check_csrf(request, csrf)
+    a = await db.get(Activity, activity_id)
+    if a is None or a.user_id != uid:
+        raise HTTPException(404)
+    a.extra = {**(a.extra or {}), "announce": True}
+    await db.commit()
+    from fedisport import jobs
+
+    await jobs.enqueue_sync(a.id)
+    return RedirectResponse(f"/activities/{a.id}", status_code=303)
+
+
 @router.post("/activities/{activity_id}/delete")
 async def remove_activity(
     request: Request,
