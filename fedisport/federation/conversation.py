@@ -235,7 +235,11 @@ async def replies_collection(db: AsyncSession, a: Activity) -> dict:
             select(Comment, Actor, User)
             .join(Actor, Actor.id == Comment.author_id)
             .outerjoin(User, User.id == Actor.user_id)
-            .where(Comment.activity_id == a.id, Comment.deleted_at.is_(None))
+            .where(
+                Comment.activity_id == a.id,
+                Comment.deleted_at.is_(None),
+                Comment.audience.is_(None),  # the rest is for whom it was addressed to
+            )
             .order_by(Comment.created_at, Comment.id)
             .limit(THREAD_MAX)
         )
@@ -482,7 +486,9 @@ def remote_comment(
     if ra.visibility == "public":
         to, cc = [AS_PUBLIC], [f"{me_uri}/followers", author.uri]
     else:
-        to, cc = [author.uri], []
+        # the workout's audience: its owner's followers (whom its server may forward to)
+        followers = (author.data or {}).get("followers") or f"{author.uri}/followers"
+        to, cc = [author.uri], [followers]
     if mention is not None and mention.uri not in to + cc:
         cc.append(mention.uri)
     target = reply_to if isinstance(reply_to, str) and reply_to.startswith("https://") else None

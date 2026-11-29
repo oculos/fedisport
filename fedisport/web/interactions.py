@@ -106,6 +106,8 @@ async def like_comment(
     if c is None:
         raise HTTPException(404)
     a, owner, me, _ = await _visible(db, request, c.activity_id, uid)
+    if not interactions.may_read(c, await interactions.reach_of(db, me, owner)):
+        raise HTTPException(404)
     try:
         _, send, author = await interactions.toggle_comment_like(db, me, c)
     except interactions.InteractionError as exc:

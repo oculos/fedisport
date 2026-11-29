@@ -3510,6 +3510,76 @@ def test_likes_and_comments_from_people_elsewhere(web, monkeypatch):
     assert "Max liked this" not in web.get(f"/activities/{acts['fol']}").text
 
 
+def test_a_reply_not_for_everyone_is_seen_only_by_whom_it_addresses(web, monkeypatch):
+    import anyio
+
+    from fedisport import jobs
+    from fedisport.config import get_settings
+    from fedisport.federation import fetch
+
+    ids = anyio.run(_seed_fed)
+    far = _FarServer()
+    monkeypatch.setattr(fetch, "get_json", far.get_json)
+
+    async def nothing(*a, **kw):
+        return None
+
+    monkeypatch.setattr(jobs, "enqueue_delivery", nothing)
+    monkeypatch.setattr(jobs, "enqueue_welcome", nothing)
+    base = get_settings().public_url
+    public = "https://www.w3.org/ns/activitystreams#Public"
+    far.post(web, "/inbox", {"id": "https://far.example/f/aud", "type": "Follow",
+                             "actor": far.uri, "object": f"{base}/users/fed_open"})  # fmt: skip
+    acts = anyio.run(_activities_for, ids["fed_open"])
+    note = f"{base}/activities/{acts['pub']}"
+    login_as(web, ids["fed_open"])
+    before = web.get("/notifications").text.count("commented on")
+    for n, to, cc, text in (
+        ("aud1", [public], [], "Everyone may read this"),
+        ("aud2", [far.uri + "/followers"], [], "Only my followers"),
+        ("aud3", [far.uri + "/followers"], [f"{base}/users/fed_open"], "Just you and mine"),
+    ):
+        reply = {"id": f"https://far.example/n/{n}", "type": "Note", "attributedTo": far.uri,
+                 "inReplyTo": note, "to": to, "cc": cc, "content": f"<p>{text}</p>"}  # fmt: skip
+        create = {"id": f"https://far.example/c/{n}", "type": "Create", "actor": far.uri,
+                  "to": to, "cc": cc, "object": reply}  # fmt: skip
+        assert far.post(web, "/inbox", create).status_code == 202
+
+    # the owner oversees the thread: all three are there, and they were told of each
+    login_as(web, ids["fed_open"])
+    page = web.get(f"/activities/{acts['pub']}").text
+    assert "Everyone may read this" in page and "Just you and mine" in page
+    assert "Only my followers" in page
+    assert web.get("/notifications").text.count("commented on") == before + 3
+
+    # someone else here, addressed by none of them and following nobody: the public one
+    async def stranger():
+        from sqlalchemy import select as _select
+        from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+        from fedisport.db.models import User as _User
+
+        engine = create_async_engine(get_settings().database_url)
+        async with async_sessionmaker(engine, expire_on_commit=False)() as s:
+            u = await s.scalar(_select(_User).where(_User.username == "fed_aud"))
+            u = u or await make_user(s, "fed_aud")
+            await s.commit()
+        await engine.dispose()
+        return u.id
+
+    login_as(web, anyio.run(stranger))
+    page = web.get(f"/activities/{acts['pub']}").text
+    assert "Everyone may read this" in page and "Only my" not in page and "Just you" not in page
+
+    # a stranger sees only the public one, and so do other servers
+    web.cookies.clear()
+    page = web.get(f"/activities/{acts['pub']}").text
+    assert "Everyone may read this" in page and "Just you" not in page
+    AP = {"Accept": "application/activity+json"}
+    col = web.get(f"{note}/replies", headers=AP).json()
+    assert [i["id"] for i in col["orderedItems"]] == ["https://far.example/n/aud1"]
+
+
 def _token(web):
     return web.get("/follows").text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
 
@@ -3774,7 +3844,8 @@ def test_comments_can_be_liked_here_and_from_elsewhere(web, monkeypatch):
     far.post(web, "/inbox", {"id": "https://far.example/f/cl", "type": "Follow", "actor": far.uri,
                              "object": f"{base}/users/fed_open"})  # fmt: skip
     reply = {"id": "https://far.example/n/cl1", "type": "Note", "attributedTo": far.uri,
-             "inReplyTo": f"{base}{page_url}", "content": "<p>Nice one</p>"}  # fmt: skip
+             "inReplyTo": f"{base}{page_url}", "to": ["https://www.w3.org/ns/activitystreams#Public"],
+             "content": "<p>Nice one</p>"}  # fmt: skip
     far.post(web, "/inbox", {"id": "https://far.example/c/cl1", "type": "Create", "actor": far.uri,
                              "object": reply})  # fmt: skip
     login_as(web, ids["fed_open"])
@@ -3918,11 +3989,11 @@ def test_replies_are_forwarded_to_the_rest_of_the_conversation(web, monkeypatch)
         key=mkey,
         key_id=mid,
     )  # fmt: skip  (comments here are for followers)
-    # max answers rita's comment (followers-only: nobody else can fetch it); his server
-    # sends it to hers, and hers, which got it signed, forwards it here
+    # max answers rita's comment (followers-only, naming fed_open: nobody else can fetch
+    # it); his server sends it to hers, and hers, which got it signed, forwards it here
     answer = {"id": "https://masto.example/n/fw5", "type": "Note", "attributedTo": far.masto["id"],
               "inReplyTo": reply["id"], "to": [far.masto["id"] + "/followers"],
-              "content": "<p>Private-ish answer</p>"}  # fmt: skip
+              "cc": [f"{base}/users/fed_open"], "content": "<p>Private-ish answer</p>"}  # fmt: skip
     far.post(web, "/inbox", {"id": "https://masto.example/c/fw5", "type": "Create",
                              "actor": far.masto["id"], "object": answer})  # fmt: skip
     assert "Private-ish answer" in web.get(f"/activities/{acts['pub']}").text

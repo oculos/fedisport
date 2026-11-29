@@ -117,6 +117,59 @@ def cmd_reprocess(args: argparse.Namespace) -> None:
     print(f"reprocessed {asyncio.run(run())} activities")
 
 
+def cmd_comment_audience(args: argparse.Namespace) -> None:
+    """Fill in whom earlier replies from elsewhere were addressed to, by fetching each
+    (signed as the activity's owner). One that can't be fetched wasn't public (it would
+    have been there to fetch): it goes to the owner, and on a followers-only activity to
+    their followers too."""
+    import asyncio
+
+    from sqlalchemy import select
+
+    from fedisport.config import get_settings
+    from fedisport.db import get_sessionmaker
+    from fedisport.db.models import Activity, Comment, User
+    from fedisport.domain import social
+    from fedisport.domain.interactions import comment_audience
+    from fedisport.federation import fetch, instance, outbox, publish
+
+    async def run() -> None:
+        ours = get_settings().public_url + "/"
+        async with get_sessionmaker()() as db, db.begin():
+            rows = (
+                await db.execute(
+                    select(Comment, User)
+                    .join(Activity, Activity.id == Comment.activity_id)
+                    .join(User, User.id == Activity.user_id)
+                    .where(Comment.ap_id.is_not(None), Comment.deleted_at.is_(None))
+                    .order_by(Comment.id)
+                )
+            ).all()
+            for c, owner in rows:
+                if c.ap_id.startswith(ours):
+                    continue
+                signer = (
+                    outbox.user_signer(owner)
+                    if publish.published(owner)
+                    else await instance.signer(db)
+                )
+                try:
+                    doc, _ = await fetch.get_json(c.ap_id, signer=signer)
+                    audience = comment_audience(doc)
+                except Exception as exc:  # gone, or not for us to fetch
+                    me = social.actor_uri(owner.username)
+                    a = await db.get(Activity, c.activity_id)
+                    audience = [me] if a.visibility == "public" else [me, f"{me}/followers"]
+                    print(f"comment {c.id}: {c.ap_id} not fetched ({exc.__class__.__name__})")
+                print(f"comment {c.id}: {'public' if audience is None else audience}")
+                c.audience = audience
+            if args.dry_run:
+                await db.rollback()
+                print("dry run: nothing saved")
+
+    asyncio.run(run())
+
+
 def make_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="fedisport", description="Fedisport instance tools")
     sub = p.add_subparsers(dest="command", required=True)
@@ -131,6 +184,9 @@ def make_parser() -> argparse.ArgumentParser:
     sub.add_parser("gen-secret", help="print a new key-encryption key").set_defaults(
         func=cmd_gen_secret
     )
+    ca = sub.add_parser("comment-audience", help="fill in whom earlier replies addressed")
+    ca.add_argument("--dry-run", action="store_true")
+    ca.set_defaults(func=cmd_comment_audience)
     i = sub.add_parser("inspect", help="parse a .fit/.gpx/.tcx file and print the summary")
     i.add_argument("file")
     i.set_defaults(func=cmd_inspect)

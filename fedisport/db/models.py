@@ -464,6 +464,10 @@ class Comment(Base):
     )
     body: Mapped[str] = mapped_column(Text)  # plain text; remote HTML gets sanitized (M4)
     ap_id: Mapped[str | None] = mapped_column(Text, unique=True)
+    # None: public (or unlisted). Otherwise the replier addressed only these actors and
+    # followers collections, and only they (and the activity's owner, who oversees the
+    # thread) see it; never in /replies.
+    audience: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

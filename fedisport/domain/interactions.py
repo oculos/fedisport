@@ -11,7 +11,16 @@ from datetime import UTC, datetime
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fedisport.db.models import Activity, Actor, Comment, CommentLike, Like, Notification, User
+from fedisport.db.models import (
+    Activity,
+    Actor,
+    Comment,
+    CommentLike,
+    Follow,
+    Like,
+    Notification,
+    User,
+)
 from fedisport.domain import social
 
 MAX_COMMENT = 2000
@@ -23,6 +32,62 @@ class InteractionError(Exception):
 
 
 # --- notifications --------------------------------------------------------------------
+
+
+PUBLIC = ("https://www.w3.org/ns/activitystreams#Public", "as:Public", "Public")
+
+
+def comment_audience(obj: dict) -> list[str] | None:
+    """None for a public or unlisted reply; else everyone it was addressed to."""
+    to: list[str] = []
+    for key in ("to", "cc", "audience"):
+        v = obj.get(key)
+        to += [x for x in (v if isinstance(v, list) else [v]) if isinstance(x, str)]
+    if any(x in PUBLIC for x in to):
+        return None
+    return sorted(set(to))
+
+
+@dataclass
+class Reach:
+    """Who a viewer is, for comments not addressed to everyone."""
+
+    actor_id: int
+    uri: str
+    collections: set[str]  # the followers collections they're in
+    owner: bool = False  # of the activity: they see everything under it
+
+
+async def reach_of(db: AsyncSession, user: User | None, owner: User | None = None) -> Reach | None:
+    """With the activity's owner given: whether user is them, who oversees its thread."""
+    if user is None:
+        return None
+    me = await social.local_actor(db, user)
+    cols: set[str] = set()
+    for uri, data in (
+        await db.execute(
+            select(Actor.uri, Actor.data)
+            .join(Follow, Follow.followed_id == Actor.id)
+            .where(Follow.follower_id == me.id, Follow.state == "accepted")
+        )
+    ).all():
+        cols.add(f"{uri}/followers")  # ours, and Mastodon's
+        if isinstance(data, dict) and isinstance(data.get("followers"), str):
+            cols.add(data["followers"])
+    return Reach(me.id, me.uri, cols, owner is not None and owner.id == user.id)
+
+
+def may_read(c: Comment, reach: Reach | None) -> bool:
+    if c.audience is None:
+        return True
+    if reach is None:
+        return False
+    return (
+        reach.owner
+        or c.author_id == reach.actor_id
+        or reach.uri in c.audience
+        or bool(reach.collections.intersection(c.audience))
+    )
 
 
 async def notify(
@@ -178,7 +243,11 @@ async def counts_for(db: AsyncSession, activity_ids: list[int]) -> dict[int, tup
         (
             await db.execute(
                 select(Comment.activity_id, func.count(Comment.id))
-                .where(Comment.activity_id.in_(activity_ids), Comment.deleted_at.is_(None))
+                .where(
+                    Comment.activity_id.in_(activity_ids),
+                    Comment.deleted_at.is_(None),
+                    Comment.audience.is_(None),  # the count everyone sees
+                )
                 .group_by(Comment.activity_id)
             )
         ).all()
@@ -282,7 +351,12 @@ async def add_comment(
     parent = None
     if reply_to is not None:
         parent = await db.get(Comment, reply_to)
-        if parent is None or parent.activity_id != activity.id or parent.deleted_at:
+        if (
+            parent is None
+            or parent.activity_id != activity.id
+            or parent.deleted_at
+            or not may_read(parent, await reach_of(db, user, owner))
+        ):
             raise InteractionError("That comment isn't there any more")
     c = Comment(
         activity_id=activity.id,
@@ -337,6 +411,8 @@ async def thread(db: AsyncSession, activity_id: int, viewer: User | None, owner:
             .order_by(Comment.created_at, Comment.id)
         )
     ).all()
+    reach = await reach_of(db, viewer, owner)
+    rows = [r for r in rows if may_read(r[0], reach)]  # a reply under a hidden one moves up
     who = {c.id: social.person_of(actor, u) for c, u, actor in rows}
     counts = await comment_like_counts(db, who)
     liked: set[int] = set()

@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from fedisport.db.models import Activity, Actor, Comment, CommentLike, Follow, Like, User
-from fedisport.domain.interactions import MAX_COMMENT, notify
+from fedisport.domain.interactions import MAX_COMMENT, comment_audience, may_read, notify, reach_of
 from fedisport.federation import lookup, notes
 
 log = logging.getLogger(__name__)
@@ -239,16 +239,20 @@ async def receive_reply(
         in_reply_to_id=parent.id if parent else None,
         body=body,
         ap_id=oid,
+        audience=comment_audience(obj),
     )
     db.add(c)
     await db.flush()
     await notify(db, owner.id, "comment", sender, activity_id=a.id, comment_id=c.id)
     if parent is not None:
         parent_author = await db.get(Actor, parent.author_id)
-        if parent_author and parent_author.user_id and parent_author.user_id != owner.id:
-            await notify(
-                db, parent_author.user_id, "reply", sender, activity_id=a.id, comment_id=c.id
-            )
+        reader = await db.get(User, parent_author.user_id) if parent_author else None
+        if (
+            reader is not None
+            and reader.id != owner.id  # the owner was just told already
+            and may_read(c, await reach_of(db, reader))
+        ):
+            await notify(db, reader.id, "reply", sender, activity_id=a.id, comment_id=c.id)
     return True, a.id
 
 

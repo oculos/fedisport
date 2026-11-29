@@ -49,11 +49,24 @@ CSP = (
 )
 
 
+def _app_logging() -> None:
+    """Uvicorn sets up only its own loggers; ours (inbox decisions, drop reasons) go
+    to stderr at INFO beside its access log."""
+    ours = logging.getLogger("fedisport")
+    if not ours.handlers:
+        h = logging.StreamHandler()
+        h.setFormatter(logging.Formatter("%(levelname)s:%(name)s:%(message)s"))
+        ours.addHandler(h)
+        ours.propagate = False
+    ours.setLevel(logging.INFO)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Open the job queue's connection pool so requests can defer jobs."""
     from fedisport.jobs import app as jobs_app
 
+    _app_logging()
     async with jobs_app.open_async():
         yield
 
