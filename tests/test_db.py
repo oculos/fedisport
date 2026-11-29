@@ -4098,7 +4098,7 @@ def test_garmin_new_activities_wait_for_notes_and_history_is_compared_first(web,
 
     from fedisport import db as dbmod
     from fedisport import jobs
-    from fedisport.db.models import Activity, GarminActivity, GarminLink, SourceFile
+    from fedisport.db.models import Activity, GarminActivity, GarminLink, Gear, SourceFile
     from fedisport.domain import garmin
 
     now = datetime.now(UTC)
@@ -4109,6 +4109,11 @@ def test_garmin_new_activities_wait_for_notes_and_history_is_compared_first(web,
             s.add(Activity(user_id=u.id, source="manual", sport="run", title="Strava run",
                            start_time=now - timedelta(days=40), elapsed_s=3000, moving_s=2900,
                            distance_m=10000, visibility="followers"))  # fmt: skip
+            s.add(
+                Gear(user_id=u.id, type="shoes", name="Daily trainers", default_for_sports=["run"])
+            )
+            s.add(Gear(user_id=u.id, type="shoes", name="Race flats"))
+            s.add(Gear(user_id=u.id, type="bike", name="Gravel bike"))  # not for a run
             s.add(Activity(user_id=u.id, source="manual", sport="run", title="Treadmill fixed",
                            start_time=now - timedelta(days=50), elapsed_s=3000, moving_s=3000,
                            distance_m=10200, visibility="followers"))  # fmt: skip
@@ -4191,7 +4196,19 @@ def test_garmin_new_activities_wait_for_notes_and_history_is_compared_first(web,
     assert "1 new activity from Garmin" in web.get("/settings").text
     page = web.get("/garmin").text
     new_id = int(re.search(r"/garmin/(\d+)/save", page).group(1))
-    form = {"csrf": token(), "title": "Easy 5k", "notes": "Legs felt fresh", "visibility": "public"}
+    # effort and gear are asked too: the run's shoes, today's default ticked
+    assert 'name="effort" value="7"' in page and "Gravel bike" not in page
+    flats = int(re.search(r'value="(\d+)"><span>Race flats', page).group(1))
+    assert re.search(r'value="\d+" checked><span>Daily trainers', page)
+    form = {
+        "csrf": token(),
+        "title": "Easy 5k",
+        "notes": "Legs felt fresh",
+        "visibility": "public",
+        "effort": "7",
+        "gear": [str(flats)],
+        "gear_shown": "1",
+    }
     photo = ("photos", ("view.jpg", b"not really a jpeg", "image/jpeg"))
     r = web.post(f"/garmin/{new_id}/save", data=form, files=[photo])
     assert r.status_code == 200 and ("fetch", new_id) in queued
@@ -4205,6 +4222,7 @@ def test_garmin_new_activities_wait_for_notes_and_history_is_compared_first(web,
     state, meta = anyio.run(run, fetch, new_id)
     assert state == "saved" and meta["title"] == "Easy 5k" and meta["notes"] == "Legs felt fresh"
     assert meta["visibility"] == "public" and len(meta["photos"]) == 1 and "source" not in meta
+    assert meta["effort"] == 7 and meta["gear_ids"] == [flats]  # the flats, not the default
 
     # history import: as imported_from garmin (never posted as new)
     web.post("/garmin/history", data={"csrf": token(), "action": "import", "visibility": "private"})

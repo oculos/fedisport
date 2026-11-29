@@ -22,6 +22,25 @@
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <label>Title <input name="title" maxlength="120" value="{{ r.name or '' }}"></label>
       <label>Notes <textarea name="notes" rows="3" maxlength="5000" placeholder="How did it go?"></textarea></label>
+      <fieldset class="effort">
+        <legend>Effort <small>optional</small></legend>
+        <div class="effort-scale">
+          {% for n in range(1, 11) %}
+          <label><input type="radio" name="effort" value="{{ n }}"><span>{{ n }}</span></label>
+          {% endfor %}
+        </div>
+        <div class="effort-ends"><span>Easy</span><span>All out</span></div>
+      </fieldset>
+      {% set choices, defaults = gear_for.get(r.id, ([], [])) %}
+      {% if choices %}
+      <fieldset class="choice choice-inline">
+        <legend>Gear</legend>
+        <input type="hidden" name="gear_shown" value="1">
+        {% for g in choices %}
+        <label class="choice-row"><input type="checkbox" name="gear" value="{{ g.id }}"{% if g.id in defaults %} checked{% endif %}><span>{{ g.name }}</span></label>
+        {% endfor %}
+      </fieldset>
+      {% endif %}
       <label>Photos <small>optional, up to 10</small> <input type="file" name="photos" accept="image/*" multiple></label>
       <label>Who sees it
         <select name="visibility">

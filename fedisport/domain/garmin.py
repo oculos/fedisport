@@ -45,6 +45,23 @@ class KeyRejected(GarminError):
     pass
 
 
+SPORT_OF = {"run": ("running", "treadmill", "track_running", "trail_running", "indoor_running",
+                    "street_running", "ultra_run", "virtual_run"),
+            "ride": ("cycling", "biking", "bike", "gravel", "cyclocross", "spinning"),
+            "swim": ("swimming",), "walk": ("walking",), "hike": ("hiking",),
+            "ski": ("skiing", "ski", "snowboard"), "strength": ("strength",),
+            "yoga": ("yoga", "pilates")}  # fmt: skip
+
+
+def sport_of(kind: str | None) -> str:
+    """Our sport for a Garmin activity type, e.g. trail_running -> run."""
+    k = (kind or "").lower()
+    for sport, words in SPORT_OF.items():
+        if any(w in k for w in words):
+            return sport
+    return "other"
+
+
 # --- the key, at rest ------------------------------------------------------------------
 
 

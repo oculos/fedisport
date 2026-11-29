@@ -124,7 +124,17 @@ async def _ctx(request, db, uid: int, link: GarminLink) -> dict:
         q = select(Activity.id, Activity.title).where(Activity.id.in_(matched_ids))
         titles = dict((await db.execute(q)).all())
     running = await surveying(db, uid)
+    from fedisport.domain.gear import active_gear_for
+
+    gear_for, by_sport = {}, {}
+    for r in by_state.get("new", []) + by_state.get("failed", []):
+        sport = garmin.sport_of(r.kind)
+        if sport not in by_sport:
+            by_sport[sport] = await active_gear_for(db, uid, sport)
+        choices = by_sport[sport]
+        gear_for[r.id] = (choices, {g.id for g in choices if sport in g.default_for_sports})
     return {
+        "gear_for": gear_for,
         "link": link,
         "by_state": by_state,
         "titles": titles,
@@ -166,6 +176,9 @@ async def save(
     request: Request, db: DB, row_id: int, csrf: Annotated[str, Form()],
     title: Annotated[str, Form()] = "", notes: Annotated[str, Form()] = "",
     visibility: Annotated[str, Form()] = "followers",
+    effort: Annotated[str, Form()] = "",
+    gear: Annotated[list[int] | None, Form()] = None,
+    gear_shown: Annotated[str, Form()] = "",
     photos: Annotated[list[UploadFile] | None, File()] = None,
     uid: int = oidc.RequireUser,
 ):  # fmt: skip
@@ -190,6 +203,13 @@ async def save(
         meta["notes"] = notes.strip()[:5000]
     if held:
         meta["photos"] = held
+    if effort.isdigit() and 1 <= int(effort) <= 10:
+        meta["effort"] = int(effort)
+    if gear_shown:  # the picker was there: what's ticked is the gear (maybe none)
+        from fedisport.domain.gear import active_gear_for
+
+        mine = {g.id for g in await active_gear_for(db, uid, garmin.sport_of(row.kind))}
+        meta["gear_ids"] = [g for g in (gear or []) if g in mine]
     row.meta, row.state, row.error = meta, "saving", None
     await db.commit()
     from fedisport import jobs
