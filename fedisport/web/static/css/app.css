@@ -873,3 +873,6 @@ img.avatar { object-fit: cover; padding: 0; background: var(--accent-soft); }
 .inline-actions form { margin: 0; }
 .alert-text { color: var(--warm); }
 .export-contents { color: var(--ink-2); font-size: .92rem; margin: .25rem 0 .6rem; }
+.brand-logo { width: 26px; height: 26px; border-radius: 6px; object-fit: contain; }
+.logo-row { display: flex; gap: 1rem; align-items: center; }
+.logo-row img { border-radius: 14px; flex: none; }

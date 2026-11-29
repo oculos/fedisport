@@ -25,6 +25,7 @@ from fedisport.web import account as account_routes
 from fedisport.web import activities as activity_routes
 from fedisport.web import admin as admin_routes
 from fedisport.web import blocks as block_routes
+from fedisport.web import brand as brand_routes
 from fedisport.web import federation as federation_routes
 from fedisport.web import garmin as garmin_routes
 from fedisport.web import gear as gear_routes
@@ -76,6 +77,12 @@ async def lifespan(app: FastAPI):
 
 
 def create_app(with_queue: bool = True) -> FastAPI:
+    from fedisport.domain import branding
+
+    try:
+        branding.ensure()
+    except OSError as exc:  # a read-only or missing upload folder: pages still work
+        logging.getLogger(__name__).warning("brand files: %s", exc)
     settings = get_settings()
     app = FastAPI(
         title="Fedisport",
@@ -114,6 +121,7 @@ def create_app(with_queue: bool = True) -> FastAPI:
     app.include_router(terms_routes.router)
     app.include_router(move_routes.router)
     app.include_router(block_routes.router)
+    app.include_router(brand_routes.router)
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):

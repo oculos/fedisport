@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_avatar.html" import avatar %}
-{% block title %}{{ a.title }} · Fedisport{% endblock %}
+{% block title %}{{ a.title }} · {{ site_name }}{% endblock %}
 {% block content %}
 {% set extra = extra or {} %}
 <article class="activity">

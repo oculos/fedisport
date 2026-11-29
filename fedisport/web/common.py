@@ -54,10 +54,11 @@ templates.env.globals.update(
 
 
 async def get_db() -> AsyncIterator[AsyncSession]:
-    from fedisport.domain import blocks
+    from fedisport.domain import blocks, branding
 
     async with get_sessionmaker()() as session:
         await blocks.fresh(session)
+        await branding.fresh(session)
         yield session
 
 
@@ -72,7 +73,11 @@ def theme_for(request: Request, user: User | None) -> str:
 
 
 def render(request: Request, name: str, ctx: dict, user: User | None = None, status: int = 200):
+    from fedisport.domain import branding
+
     ctx = {
+        "site_name": branding.site_name(),
+        "logo_version": branding.logo_version(),
         "user": user,
         "csrf": oidc.csrf_token(request),
         "theme": theme_for(request, user),

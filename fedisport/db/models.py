@@ -559,6 +559,8 @@ class InstanceSettings(Base):
     # the domain blocks on /about and /api/v1/instance/domain_blocks: "off", "domains"
     # or "reasons" (with their public comments)
     publish_blocks: Mapped[str] = mapped_column(Text, default="off")
+    # 0: Fedisport's own mark; each uploaded logo bumps it (domain/branding.py)
+    logo_version: Mapped[int] = mapped_column(default=0)
     # the instance actor's keypair (federation/instance.py), private part encrypted with the KEK
     actor_public_key_pem: Mapped[str | None] = mapped_column(Text)
     actor_private_key: Mapped[str | None] = mapped_column(Text)

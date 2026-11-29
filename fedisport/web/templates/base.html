@@ -3,7 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}Fedisport{% endblock %}</title>
+  <title>{% block title %}{{ site_name }}{% endblock %}</title>
+  <link rel="icon" href="/favicon.ico?v={{ logo_version }}" sizes="any">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png?v={{ logo_version }}">
   <link rel="stylesheet" href="{{ asset('/static/css/app.css') }}">
   <script src="{{ asset('/static/js/htmx.min.js') }}" defer></script>
   <script src="{{ asset('/static/js/app.js') }}" defer></script>
@@ -11,8 +13,8 @@
 <body>
   <header class="topbar">
     <a class="brand" href="/">
-      <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17c3-6 6-9 9-9s4 4 9-4" /></svg>
-      fedisport
+      {% if logo_version %}<img class="brand-logo" src="/brand/mark.png?v={{ logo_version }}" alt="" width="26" height="26">{% else %}<svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17c3-6 6-9 9-9s4 4 9-4" /></svg>{% endif %}
+      {{ site_name|lower if site_name == "Fedisport" else site_name }}
     </a>
     <nav class="nav">
       {% if user %}

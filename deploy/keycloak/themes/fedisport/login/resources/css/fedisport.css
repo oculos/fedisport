@@ -78,11 +78,10 @@ html, body#keycloak-bg, .login-pf body {
 }
 #kc-header-wrapper::before {
   content: "";
-  width: 1.6rem;
-  height: 1.6rem;
-  background: var(--fs-accent);
-  -webkit-mask: var(--fs-mark) center / contain no-repeat;
-  mask: var(--fs-mark) center / contain no-repeat;
+  width: 1.9rem;
+  height: 1.9rem;
+  /* the site's logo: img/ is the site's brand folder, mounted (domain/branding.py) */
+  background: url("../img/mark.png") center / contain no-repeat;
 }
 
 .pf-v5-c-login__main {

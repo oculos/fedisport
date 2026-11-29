@@ -58,3 +58,23 @@ def test_km_markers_count_from_the_real_start_and_match_the_official_distance():
 def test_thumbnails_have_no_markers_and_few_points():
     view = routeviz.build(track(), sport="run", width=120, height=90, markers=False, max_points=90)
     assert view.markers == [] and view.outline.count("L") <= 95
+
+
+def test_routes_from_other_servers_number_km_from_the_real_start():
+    from fedisport.web.remote import span_m
+
+    splits = [{"m": 1000, "s": 300}, {"m": 1000, "s": 300}, {"m": 500, "s": 150}]
+    # trimmed: the visible route begins 2 minutes in, ends at 10 minutes
+    assert span_m([120, 300, 600], splits) == (400.0, 2000.0)
+    assert span_m([0, 600], None) == (0.0, None)  # untrimmed start, no splits: fine
+    assert span_m([120, 600], None) is None  # trimmed and no splits: can't know
+    assert span_m([120, 600], [{"m": "x"}]) is None
+    assert span_m([0], splits) is None
+
+    # a straight 2 km line, drawn as starting 1.5 km into the run: markers 2 and 3
+    pts = [(59.9 + i * 0.0009, 10.7, i * 30.0) for i in range(21)]  # ~100 m apart
+    view = routeviz.build(pts, sport="run", span_m=(1500.0, 3500.0))
+    assert [m.label for m in view.markers] == ["2", "3"]
+    first = view.markers[0]
+    assert abs(first.lat - (59.9 + 5 * 0.0009)) < 0.0002  # 500 m along the visible line
+    assert [m.label for m in routeviz.build(pts, sport="run").markers] == ["1", "2"]

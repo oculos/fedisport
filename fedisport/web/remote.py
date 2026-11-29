@@ -66,6 +66,36 @@ def _times(ra: RemoteActivity):
     return (ra.data or {}).get("t")
 
 
+def span_m(times, splits) -> tuple[float, float | None] | None:
+    """Where the route its server sent begins and ends, in metres from the real start.
+
+    The route comes trimmed around the runner's private places, but its times count from
+    the real start, and the splits say how far they went by when: together they place
+    the visible part, so km markers number from the real start. None when that can't be
+    known (and markers would mislead)."""
+    if not isinstance(times, list) or len(times) < 2:
+        return None
+    marks = [(0.0, 0.0)]  # (seconds, metres) at the end of each split
+    for sp in splits if isinstance(splits, list) else []:
+        m, s = sp.get("m"), sp.get("s")
+        if not isinstance(m, int | float) or not isinstance(s, int | float) or s <= 0:
+            return (0.0, None) if times[0] == 0 else None
+        marks.append((marks[-1][0] + s, marks[-1][1] + m))
+
+    def at(t: float) -> float | None:
+        for (t1, d1), (t2, d2) in zip(marks, marks[1:], strict=False):
+            if t1 <= t <= t2:
+                return d1 + (d2 - d1) * (t - t1) / ((t2 - t1) or 1)
+        return None
+
+    if len(marks) < 2:
+        return (0.0, None) if times[0] == 0 else None  # no splits: only an untrimmed start
+    start, end = at(times[0]), at(times[-1])
+    if start is None:
+        return (0.0, None) if times[0] == 0 else None
+    return start, end
+
+
 def author_of(actor: Actor) -> SimpleNamespace:
     """Enough of a person for the feed card's byline (initial, no remote image)."""
     return SimpleNamespace(
@@ -167,8 +197,10 @@ async def remote_activity(request: Request, db: DB, ra_id: int, uid: int = oidc.
     big = item(ra, actor, wkt, me.timezone, size=(600, 420))
     pts = _points(wkt, _times(ra))
     if big["route"] is not None:
+        span = span_m(_times(ra), (ra.data or {}).get("splits"))
         big["route"] = routeviz.build(pts, sport=ra.sport, width=600, height=420,
-                                      markers=False, total_distance_m=ra.distance_m)  # fmt: skip
+                                      markers=span is not None, span_m=span,
+                                      total_distance_m=ra.distance_m)  # fmt: skip
     tiles = stat_tiles(ra.sport, ra.distance_m, ra.moving_s, ra.elevation_gain_m, None)
     from fedisport.web.views import split_rows
 
@@ -185,7 +217,7 @@ async def remote_activity(request: Request, db: DB, ra_id: int, uid: int = oidc.
                 "bounds": [round(v, 6) for v in bbox],
                 "maxzoom": get_settings().map_maxzoom,
                 "segments": [{"step": s.step, "coords": s.coords} for s in big["route"].segments],
-                "markers": [],
+                "markers": [[m.lon, m.lat, m.label] for m in big["route"].markers],
                 "hidden": [],
                 "near_base": None,
             }

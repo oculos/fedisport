@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_avatar.html" import avatar %}
-{% block title %}{{ ra.title }} · {{ actor.display_name or actor.username }} · Fedisport{% endblock %}
+{% block title %}{{ ra.title }} · {{ actor.display_name or actor.username }} · {{ site_name }}{% endblock %}
 {% block content %}
 <section class="narrow wide remote-page">
   <a class="person-id remote-byline" href="/@{{ handle }}">
@@ -29,6 +29,7 @@
         <svg class="remote-route route" viewBox="0 0 600 420" role="img" aria-label="Route">
           <path class="route-casing" d="{{ it.route.outline }}" />
           {% for seg in it.route.segments %}<path class="route-seg{% if seg.step >= 0 %} pace-{{ seg.step }}{% endif %}" d="{{ seg.path }}" />{% endfor %}
+          {% for m in it.route.markers %}<g class="km-marker"><circle cx="{{ m.x }}" cy="{{ m.y }}" r="10" /><text x="{{ m.x }}" y="{{ m.y }}" dy="0.35em">{{ m.label }}</text></g>{% endfor %}
         </svg>
         {% if basemap %}<p class="map-attrib"><a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a> · <a href="https://protomaps.com">Protomaps</a></p>{% endif %}
       </figure>

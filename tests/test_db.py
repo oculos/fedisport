@@ -4983,3 +4983,101 @@ def test_comments_from_a_limited_server_show_to_the_owner_the_author_and_followe
         assert _not_limited(them, None)
     finally:
         blocks._rules = old
+
+
+async def _seed_brand():
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from fedisport.config import get_settings
+
+    engine = create_async_engine(get_settings().database_url)
+    async with async_sessionmaker(engine, expire_on_commit=False)() as s:
+        boss = await make_user(s, "brand_boss")
+        boss.is_admin = True
+        await s.commit()
+        out = boss.id
+    await engine.dispose()
+    return out
+
+
+def test_the_logo_and_name_show_everywhere_and_keycloak_gets_the_files(web):
+    import io
+    import xml.dom.minidom
+
+    import anyio
+    from PIL import Image
+
+    from fedisport.domain import branding
+
+    boss = anyio.run(_seed_brand)
+    login_as(web, boss)
+
+    def csrf():
+        return web.get("/admin/site").text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+
+    # Fedisport's own mark to begin with, as files Keycloak can mount too
+    page = web.get("/admin/site").text
+    assert "Fedisport's own mark" in page
+    for name in branding.FILES:
+        assert (branding.folder() / name).exists(), name
+    r = web.get("/favicon.ico")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/x-icon"
+    assert '<link rel="icon" href="/favicon.ico?v=0"' in page
+
+    def png(w, h, colour=(200, 30, 30, 255)):
+        buf = io.BytesIO()
+        Image.new("RGBA", (w, h), colour).save(buf, "PNG")
+        return buf.getvalue()
+
+    def upload(data, name="logo.png"):
+        return web.post(
+            "/admin/site/logo",
+            data={"csrf": csrf()},
+            files={"logo": (name, data, "image/png")},
+            follow_redirects=False,
+        )
+
+    try:
+        # bad pictures are refused, with a reason
+        upload(b"not a picture")
+        assert "isn&#39;t a picture" in web.get("/admin/site").text
+        upload(png(64, 64))
+        assert "at least 128" in web.get("/admin/site").text
+        upload(png(900, 200))
+        assert "roughly square" in web.get("/admin/site").text
+
+        # a real one: every size made from it, and the URLs change so browsers refetch
+        assert upload(png(600, 400)).status_code == 303
+        page = web.get("/admin/site").text
+        assert "Logo saved" in page and "/favicon.ico?v=1" in page
+        assert 'class="brand-logo" src="/brand/mark.png?v=1"' in page
+        mark = Image.open(io.BytesIO(web.get("/brand/mark.png").content))
+        assert mark.size == (512, 512) and mark.getpixel((256, 256))[:3] == (200, 30, 30)
+        assert mark.getpixel((256, 10))[3] == 0  # fitted, not stretched: transparent above
+        assert Image.open(io.BytesIO(web.get("/apple-touch-icon.png").content)).size == (180, 180)
+        ico = Image.open(io.BytesIO(web.get("/favicon.ico").content))
+        assert (16, 16) in ico.info["sizes"] and (64, 64) in ico.info["sizes"]
+
+        # a new name: titles, the top bar, and Keycloak's header logo
+        web.post("/admin/site", data={"csrf": csrf(), "name": "Oslo <Runs>",
+                                      "signups": "invite", "invites_per_user": 5,
+                                      "invite_days": 14,
+                                      "default_profile_mode": "approval"})  # fmt: skip
+        page = web.get("/settings").text
+        assert "<title>Settings · Oslo &lt;Runs&gt;</title>" in page
+        r = web.get("/brand/logo.svg")
+        assert "sandbox" in r.headers["content-security-policy"]
+        doc = xml.dom.minidom.parseString(r.content)  # well-formed: the name is escaped
+        assert doc.getElementsByTagName("text")[0].firstChild.data == "Oslo <Runs>"
+
+        # and back to the default
+        web.post("/admin/site/logo/remove", data={"csrf": csrf()})
+        page = web.get("/admin/site").text
+        assert "Fedisport's own mark" in page and "/favicon.ico?v=0" in page
+        assert not (branding.folder() / "source.png").exists()
+    finally:
+        web.post("/admin/site", data={"csrf": csrf(), "name": "Fedisport", "signups": "invite",
+                                      "invites_per_user": 5, "invite_days": 14,
+                                      "default_profile_mode": "approval"})  # fmt: skip
+        (branding.folder() / "source.png").unlink(missing_ok=True)
+        branding.ensure("Fedisport", rewrite=True)

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Gear · Fedisport{% endblock %}
+{% block title %}Gear · {{ site_name }}{% endblock %}
 {% macro gear_card(t, csrf) %}
 {% set g = t.gear %}
 <article class="gear-card{% if g.retired_on %} is-retired{% endif %}{% if t.alert_reached %} is-due{% endif %}" id="gear-{{ g.id }}">

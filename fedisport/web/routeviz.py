@@ -142,9 +142,14 @@ def build(
     markers: bool = True,
     max_points: int = 500,
     show_hidden: bool = False,
+    span_m: tuple[float, float | None] | None = None,
 ) -> RouteView:
     """`show_hidden` (the owner's own view only!) adds the trimmed start and finish from
-    `full`, so owners see their whole route and what others don't."""
+    `full`, so owners see their whole route and what others don't.
+
+    `span_m`, without `full` (a route from another server, already trimmed): how far
+    from the real start the visible route begins and ends, so km markers count from
+    the real start. The end may be None (then the drawn length counts)."""
     if len(public) < 2:
         return RouteView()
 
@@ -158,7 +163,12 @@ def build(
         offset = full_dist[idx]
         if total_distance_m and full_dist[-1] > 0:
             scale = total_distance_m / full_dist[-1]  # agree with the official distance
-    dist = [(offset + d) * scale for d in dist]
+        dist = [(offset + d) * scale for d in dist]
+    elif span_m is not None:
+        start, end = span_m
+        if end is not None and end > start and dist[-1] > 0:
+            scale = (end - start) / dist[-1]
+        dist = [start + d * scale for d in dist]
 
     secs = [p[2] for p in public]
     speeds = smoothed_speeds(dist, secs)

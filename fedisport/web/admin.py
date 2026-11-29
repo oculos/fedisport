@@ -247,6 +247,10 @@ async def admin_site_save(
     except admin.AdminError as exc:
         raise HTTPException(400, str(exc)) from exc
     await db.commit()
+    from fedisport.domain import branding
+
+    branding.invalidate()
+    branding.ensure(name.strip() or "Fedisport", rewrite=True)
     return RedirectResponse("/admin/site?saved=1", status_code=303)
 
 

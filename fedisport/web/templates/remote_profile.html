@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_avatar.html" import avatar %}
-{% block title %}{{ actor.display_name or actor.username }} (@{{ handle }}) · Fedisport{% endblock %}
+{% block title %}{{ actor.display_name or actor.username }} (@{{ handle }}) · {{ site_name }}{% endblock %}
 {% block content %}
 <section class="profile-head remote-head">
   {% if has_icon %}<img class="avatar avatar-lg" src="/actors/{{ actor.id }}/avatar" alt="" width="84" height="84">

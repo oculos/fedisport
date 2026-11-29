@@ -73,9 +73,13 @@ services:
               "--health-enabled=true",
               "--cache=local",
               # admin console on its own URL, so the public proxy can keep /admin blocked
-              "--hostname-admin=${KEYCLOAK_ADMIN_URL:-http://localhost:8080}"]
+              "--hostname-admin=${KEYCLOAK_ADMIN_URL:-http://localhost:8080}",
+              # the logo can change at any time (Admin → Site): an hour, not a month
+              "--spi-theme--static-max-age=3600"]
     depends_on:
       db: { condition: service_healthy }
+      # it writes the brand folder mounted below
+      migrate: { condition: service_completed_successfully }
     environment:
       KC_DB: postgres
       KC_DB_URL: jdbc:postgresql://db:5432/keycloak
@@ -92,6 +96,11 @@ services:
       - ./deploy/keycloak/fedisport-realm.json:/opt/keycloak/data/import/fedisport-realm.json:ro
       # Fedisport look for the sign-in pages (edits show after a restart)
       - ./deploy/keycloak/themes/fedisport:/opt/keycloak/themes/fedisport:ro
+      # the site's logo and favicon (Admin → Site), as Fedisport writes them
+      - { type: volume, source: uploads, target: /opt/keycloak/themes/fedisport/login/resources/img,
+          read_only: true, volume: { subpath: brand } }
+      - { type: volume, source: uploads, target: /opt/keycloak/themes/fedisport/account/resources/brand,
+          read_only: true, volume: { subpath: brand } }
     ports: ["${FEDISPORT_BIND_ADDR:-127.0.0.1}:8080:8080"]
     restart: unless-stopped
 

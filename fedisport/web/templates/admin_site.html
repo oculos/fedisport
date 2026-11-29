@@ -1,6 +1,24 @@
 {% extends "admin_base.html" %}
 {% block admin %}
 {% if saved %}<p class="success" role="status">Saved.</p>{% endif %}
+<section class="card" id="logo">
+  <h2 class="card-title">Logo</h2>
+  <div class="logo-row">
+    <img src="/brand/mark.png?v={{ logo_version }}" alt="The current logo" width="72" height="72">
+    <p class="hint">Shown in the top bar, as the browser icon, and on the sign-in and account pages. A square PNG, JPEG or WebP of at least 128×128 pixels (512×512 or more looks best), up to 4 MB.{% if not logo_version %} Now: Fedisport's own mark.{% endif %}</p>
+  </div>
+  <form method="post" action="/admin/site/logo" enctype="multipart/form-data" class="inline-actions">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="file" name="logo" accept="image/png,image/jpeg,image/webp" required>
+    <button class="btn" type="submit">Upload</button>
+  </form>
+  {% if logo_version %}
+  <form method="post" action="/admin/site/logo/remove" class="inline-actions">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="linkish danger" type="submit">Go back to Fedisport's mark</button>
+  </form>
+  {% endif %}
+</section>
 <form method="post" action="/admin/site" class="form card">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <label>Name <input name="name" value="{{ site.name }}" maxlength="60" required></label>

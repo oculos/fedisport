@@ -43,6 +43,16 @@ def cmd_inspect(args: argparse.Namespace) -> None:
     print(json.dumps(out, indent=2))
 
 
+def _brand_files() -> None:
+    """The logo files, which Keycloak's theme mounts: there before it starts."""
+    from fedisport.domain import branding
+
+    try:
+        branding.ensure()
+    except OSError as exc:
+        print(f"brand files not written: {exc}")
+
+
 def cmd_migrate(args: argparse.Namespace) -> None:
     """Apply database migrations (ours via Alembic, then Procrastinate's queue schema)."""
     import psycopg
@@ -59,6 +69,7 @@ def cmd_migrate(args: argparse.Namespace) -> None:
     with psycopg.connect(libpq_url(get_settings().database_url), autocommit=True) as lock:
         lock.execute("SELECT pg_advisory_lock(hashtext(%s))", ("fedisport-migrate",))
         command.upgrade(cfg, "head")
+        _brand_files()
 
         with psycopg.connect(libpq_url(get_settings().database_url)) as conn:
             has_queue = conn.execute(
