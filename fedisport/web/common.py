@@ -54,7 +54,10 @@ templates.env.globals.update(
 
 
 async def get_db() -> AsyncIterator[AsyncSession]:
+    from fedisport.domain import blocks
+
     async with get_sessionmaker()() as session:
+        await blocks.fresh(session)
         yield session
 
 

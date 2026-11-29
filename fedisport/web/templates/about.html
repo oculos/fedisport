@@ -18,6 +18,13 @@
     <ul class="people">{% for a in admins %}<li class="person"><a class="person-id" href="/@{{ a.username }}">{{ avatar(a, "sm") }}<span><strong>{{ a.display_name }}</strong><small>@{{ a.username }}</small></span></a></li>{% endfor %}</ul>
     {% if site.contact_email %}<p class="hint">Contact: <a href="mailto:{{ site.contact_email }}">{{ site.contact_email }}</a></p>{% endif %}
   </section>
+  {% if moderated %}
+  <section class="card">
+    <h2 class="card-title">Moderated servers</h2>
+    <p class="hint">This server limits or doesn't talk to these.</p>
+    <ul class="block-list">{% for b in moderated %}<li><span><strong>{{ b.domain }}</strong> <em class="rec">{{ severities[b.severity] }}</em>{% if b.comment %} <small>{{ b.comment }}</small>{% endif %}</span></li>{% endfor %}</ul>
+  </section>
+  {% endif %}
   <p class="hint">Joining is by invitation. Fedisport is free software; your activities stay on this server.</p>
 </section>
 {% endblock %}

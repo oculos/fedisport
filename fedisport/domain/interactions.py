@@ -56,6 +56,7 @@ class Reach:
     uri: str
     collections: set[str]  # the followers collections they're in
     owner: bool = False  # of the activity: they see everything under it
+    following: frozenset[int] = frozenset()  # the actors they follow
 
 
 async def reach_of(db: AsyncSession, user: User | None, owner: User | None = None) -> Reach | None:
@@ -64,17 +65,31 @@ async def reach_of(db: AsyncSession, user: User | None, owner: User | None = Non
         return None
     me = await social.local_actor(db, user)
     cols: set[str] = set()
-    for uri, data in (
+    ids: set[int] = set()
+    for aid, uri, data in (
         await db.execute(
-            select(Actor.uri, Actor.data)
+            select(Actor.id, Actor.uri, Actor.data)
             .join(Follow, Follow.followed_id == Actor.id)
             .where(Follow.follower_id == me.id, Follow.state == "accepted")
         )
     ).all():
+        ids.add(aid)
         cols.add(f"{uri}/followers")  # ours, and Mastodon's
         if isinstance(data, dict) and isinstance(data.get("followers"), str):
             cols.add(data["followers"])
-    return Reach(me.id, me.uri, cols, owner is not None and owner.id == user.id)
+    return Reach(me.id, me.uri, cols, owner is not None and owner.id == user.id, frozenset(ids))
+
+
+def _not_limited(author: Actor, reach: Reach | None) -> bool:
+    """A comment from a limited server shows to the activity's owner, its author, and
+    people who follow its author (a reply under a hidden one moves up)."""
+    from fedisport.domain import blocks
+
+    if author.user_id is not None or not blocks.silenced(author.domain):
+        return True
+    return reach is not None and (
+        reach.owner or reach.actor_id == author.id or author.id in reach.following
+    )
 
 
 def may_read(c: Comment, reach: Reach | None) -> bool:
@@ -105,7 +120,11 @@ async def notify(
             return  # nobody is told about their own doing
         actor_id = (await social.local_actor(db, by)).id
     else:
+        from fedisport.domain import blocks
+
         actor_id = by.id
+        if blocks.silenced(by.domain) and not await blocks.follows(db, recipient_id, by.id):
+            return
     db.add(
         Notification(
             user_id=recipient_id,
@@ -412,7 +431,7 @@ async def thread(db: AsyncSession, activity_id: int, viewer: User | None, owner:
         )
     ).all()
     reach = await reach_of(db, viewer, owner)
-    rows = [r for r in rows if may_read(r[0], reach)]  # a reply under a hidden one moves up
+    rows = [r for r in rows if may_read(r[0], reach) and _not_limited(r[2], reach)]
     who = {c.id: social.person_of(actor, u) for c, u, actor in rows}
     counts = await comment_like_counts(db, who)
     liked: set[int] = set()

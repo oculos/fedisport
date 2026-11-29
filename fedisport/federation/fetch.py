@@ -37,6 +37,10 @@ class FetchError(Exception):
     """A remote request that failed or was refused; the message is fit to show a user."""
 
 
+class Blocked(FetchError):
+    """A server this one suspended: no requests either way."""
+
+
 class SignatureRequired(FetchError):
     """The server only answers signed requests (Mastodon's authorized fetch, and others)."""
 
@@ -94,10 +98,14 @@ async def _resolve(host: str) -> str:
 
 
 async def _once(
-    method: str, url: str, headers: dict, body: bytes | None
+    method: str, url: str, headers: dict, body: bytes | None, max_bytes: int | None = None
 ) -> tuple[int, dict, bytes]:
     """One request to the checked address of url's host: (status, headers, body)."""
     host, url = check_url(url)
+    from fedisport.domain import blocks
+
+    if blocks.suspended(host):
+        raise Blocked(f"{host} is blocked on this server")
     ip = await _resolve(host)
     target = urlsplit(url)._replace(netloc=f"[{ip}]" if ":" in ip else ip).geturl()
     headers = {"Host": host, "User-Agent": user_agent(), **headers}
@@ -111,7 +119,7 @@ async def _once(
             data = bytearray()
             async for chunk in r.aiter_bytes():
                 data += chunk
-                if len(data) > MAX_BYTES:
+                if len(data) > (max_bytes or MAX_BYTES):
                     raise FetchError(f"{host} sent too much")
             return r.status_code, dict(r.headers), bytes(data)
     except httpx.HTTPError as e:
@@ -150,6 +158,25 @@ async def get_json(
         if not isinstance(doc, dict):
             raise FetchError(f"{host} didn't answer with ActivityPub data")
         return doc, url
+    raise FetchError("Too many redirects")
+
+
+MAX_LIST_BYTES = 8_000_000
+
+
+async def get_text(url: str, accept: str, max_bytes: int = MAX_LIST_BYTES) -> tuple[bytes, str]:
+    """GET anything (a block list): (body, content type). Redirects followed and checked."""
+    for _ in range(MAX_REDIRECTS + 1):
+        host, url = check_url(url)
+        status, rh, data = await _once("GET", url, {"Accept": accept}, None, max_bytes)
+        if status in (301, 302, 303, 307, 308) and rh.get("location"):
+            url = urljoin(url, rh["location"])
+            continue
+        if status in (401, 403):
+            raise FetchError(f"{host} doesn't share that list publicly")
+        if status != 200:
+            raise FetchError(f"{host} answered {status}")
+        return data, rh.get("content-type", "").split(";")[0].strip().lower()
     raise FetchError("Too many redirects")
 
 

@@ -15,7 +15,7 @@ from sqlalchemy.orm import aliased
 
 from fedisport.config import get_settings
 from fedisport.db.models import Activity, Actor, Comment, Follow, User
-from fedisport.federation import conversation, inbox, instance, notes, publish
+from fedisport.federation import conversation, inbox, instance, notes, publish, signing
 from fedisport.federation.signing import SignatureError
 from fedisport.web.common import DB
 
@@ -134,7 +134,13 @@ async def person_collection(request: Request, db: DB, username: str, collection:
 # --- inboxes ------------------------------------------------------------------------------
 
 
+def _later(wait: float) -> Response:
+    return Response(status_code=429, headers={"Retry-After": str(max(1, round(wait)))})
+
+
 async def _inbox(request: Request, db) -> Response:
+    if wait := inbox.limit("inbox").take(request.client.host if request.client else "-"):
+        return _later(wait)
     if int(request.headers.get("content-length") or 0) > MAX_INBOX_BYTES:
         return Response(status_code=413)
     body = await request.body()
@@ -149,9 +155,18 @@ async def _inbox(request: Request, db) -> Response:
     if inbox.is_self_delete(activity) and not await inbox.known_actor(db, activity["actor"]):
         return Response(status_code=202)  # an account we never knew is gone: nothing to do
     headers = {k.lower(): v for k, v in request.headers.items()}
+    key_id = (
+        signing.parse(headers.get("signature", "")).get("keyId") if "signature" in headers else None
+    )
+    if inbox.blocked(activity["actor"], key_id):
+        return Response(status_code=202)  # a suspended server: taken, and dropped unread
     path = request.url.path + (f"?{request.url.query}" if request.url.query else "")
     try:
         sender = await inbox.verify(db, request.method, path, headers, body)
+    except inbox.Throttled as e:
+        log.info("inbox: %s from %s: too many new keys, %s", activity.get("type"),
+                 activity.get("actor"), e)  # fmt: skip
+        return _later(e.wait)
     except SignatureError as e:
         log.info("inbox: refused %s from %s: %s", activity.get("type"), activity.get("actor"), e)
         return Response(status_code=401)
@@ -190,6 +205,7 @@ async def signer_of(request: Request, db) -> Actor | None:
     headers = {k.lower(): v for k, v in request.headers.items()}
     path = request.url.path + (f"?{request.url.query}" if request.url.query else "")
     try:
+        inbox.check_not_blocked(signing.parse(headers.get("signature", "")).get("keyId"))
         return await inbox.verify(db, "GET", path, headers, b"")
     except SignatureError as e:
         log.info("signed GET %s refused: %s", path, e)

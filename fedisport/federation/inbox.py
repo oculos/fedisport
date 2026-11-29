@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from fedisport.db.models import Actor
 from fedisport.domain import social
-from fedisport.federation import fetch, instance, lookup, remote, replies, signing
+from fedisport.federation import fetch, instance, lookup, ratelimit, remote, replies, signing
 from fedisport.federation.fetch import FetchError
 from fedisport.federation.signing import SignatureError
 
@@ -22,6 +22,40 @@ KEY_REFRESH = timedelta(minutes=1)  # refetch a key that fails, at most this oft
 
 class InboxError(Exception):
     """A signed request we won't act on (wrong actor, malformed); answered with 400."""
+
+
+class Throttled(Exception):
+    """Too much, too fast: answered with 429, and the sender tries again later."""
+
+    def __init__(self, wait: float):
+        super().__init__(f"retry in {wait:.0f}s")
+        self.wait = wait
+
+
+_limits: dict[str, ratelimit.Bucket] = {}
+
+
+def limit(name: str) -> ratelimit.Bucket:
+    """The process's buckets: "inbox" per client address, "keys" per server."""
+    if name not in _limits:
+        from fedisport.config import get_settings
+
+        s = get_settings()
+        per = s.inbox_per_minute if name == "inbox" else s.key_fetches_per_minute
+        _limits[name] = ratelimit.Bucket(per, per)
+    return _limits[name]
+
+
+def blocked(*uris) -> bool:
+    """Does any of these (actor, key id) belong to a suspended server?"""
+    from fedisport.domain import blocks
+
+    return any(isinstance(u, str) and blocks.suspended(u) for u in uris)
+
+
+def check_not_blocked(key_id) -> None:
+    if blocked(key_id):
+        raise SignatureError("a suspended server")
 
 
 def _first(value):
@@ -36,6 +70,8 @@ async def _key_owner(db: AsyncSession, key_id: str, refresh: bool) -> Actor:
     actor = await db.scalar(select(Actor).where(Actor.uri == uri, Actor.user_id.is_(None)))
     if actor is not None and actor.public_key_pem and not refresh:
         return actor
+    if wait := limit("keys").take((urlsplit(uri).hostname or "").lower()):
+        raise Throttled(wait)  # a burst of keys we don't know: not a fetch each
     sign = await instance.signer(db)
     try:
         doc, came_from = await fetch.get_json(uri, signer=sign)

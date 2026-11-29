@@ -325,10 +325,14 @@ def web(test_db_url):
     from fastapi.testclient import TestClient
 
     from fedisport import db as dbmod
+    from fedisport.domain import blocks
+    from fedisport.federation import inbox
     from fedisport.web.app import create_app
 
     dbmod.get_engine.cache_clear()
     dbmod.get_sessionmaker.cache_clear()
+    inbox._limits.clear()  # fresh rate limits, and block rules read again, for each test
+    blocks.invalidate()
     with TestClient(create_app(with_queue=False)) as client:
         yield client
 
@@ -4625,3 +4629,354 @@ async def test_a_fedisport_export_imports_into_another_account(db, tmp_path):
     await db.flush()
     assert await run_import(db, imp2) == []
     assert imp2.totals["manual"] == 0 and imp2.totals["zones"] == 0 and imp2.totals["gear"] == 0
+
+
+async def _seed_blocks():
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from fedisport.config import get_settings
+
+    engine = create_async_engine(get_settings().database_url)
+    async with async_sessionmaker(engine, expire_on_commit=False)() as s:
+        boss = await make_user(s, "block_boss")
+        boss.is_admin = True
+        lane = await make_user(s, "block_open")  # nobody elsewhere follows it yet
+        lane.profile_mode = "open"
+        await s.commit()
+        out = boss.id, lane.id
+    await engine.dispose()
+    return out
+
+
+async def _actor_count(domain: str) -> int:
+    from sqlalchemy import func as _func
+    from sqlalchemy import select as _select
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from fedisport.config import get_settings
+    from fedisport.db.models import Actor
+
+    engine = create_async_engine(get_settings().database_url)
+    async with engine.connect() as c:
+        n = await c.scalar(_select(_func.count(Actor.id)).where(Actor.domain == domain))
+    await engine.dispose()
+    return n
+
+
+async def _clear_blocks():
+    from sqlalchemy import text as _text
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from fedisport.config import get_settings
+
+    engine = create_async_engine(get_settings().database_url)
+    async with engine.begin() as c:
+        await c.execute(_text("DELETE FROM block_suggestions; DELETE FROM domain_blocks; "
+                              "DELETE FROM block_sources; "
+                              "UPDATE instance_settings SET publish_blocks = 'off'"))  # fmt: skip
+    await engine.dispose()
+
+
+def test_domain_blocks_suspend_limit_publish_and_follow_lists(web, monkeypatch):
+    import json as _json
+    import re
+
+    import anyio
+
+    from fedisport import jobs
+    from fedisport.config import get_settings
+    from fedisport.domain import blocks
+    from fedisport.federation import fetch, outbox
+
+    ids = anyio.run(_seed_fed)
+    boss, lane = anyio.run(_seed_blocks)
+    far = _FarServer()
+    monkeypatch.setattr(fetch, "get_json", far.get_json)
+    sent = []
+
+    async def capture(inbox, activity, sender_id):
+        sent.append((inbox, activity, sender_id))
+
+    monkeypatch.setattr(jobs, "enqueue_delivery", capture)
+    base = get_settings().public_url
+
+    def csrf():
+        return web.get("/admin/blocks").text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+
+    def post(to, **data):
+        return web.post(to, data={"csrf": csrf(), **data}, follow_redirects=False)
+
+    try:
+        # rita (far.example) follows an open profile here
+        follow = {"id": "https://far.example/f/b1", "type": "Follow", "actor": far.uri,
+                  "object": f"{base}/users/fed_open"}  # fmt: skip
+        assert far.post(web, "/inbox", follow).status_code == 202
+        followers = web.get("/users/fed_open/followers").json()["totalItems"]
+        assert followers >= 1  # (others here may follow it too, from earlier tests)
+        sent.clear()
+
+        # only admins
+        login_as(web, ids["fed_open"])
+        assert web.get("/admin/blocks").status_code == 404
+        login_as(web, boss)
+        assert "Domain blocks" in web.get("/admin/blocks").text
+
+        # names are cleaned up, and this server can't be blocked
+        r = post("/admin/blocks", domain=get_settings().domain, severity="suspend")
+        assert r.status_code == 400 and "this server" in r.text
+
+        # suspending far.example: what it costs is shown first
+        r = post("/admin/blocks", domain="https://FAR.example/@rita", severity="suspend")
+        assert r.status_code == 200 and "removes 1 account" in r.text
+        assert anyio.run(_actor_count, "far.example") == 1
+        r = post("/admin/blocks", domain="far.example", severity="suspend", confirm="true",
+                 public_comment="spam", private_comment="reports from three people")  # fmt: skip
+        assert r.status_code == 303
+        page = web.get("/admin/blocks").text
+        assert "far.example: suspend, and 1 account from there forgotten" in page
+        assert "reports from three people" in page
+        assert anyio.run(_actor_count, "far.example") == 0
+        assert web.get("/users/fed_open/followers").json()["totalItems"] == followers - 1
+
+        # nothing comes in: dropped unread, so the follow isn't back
+        assert (
+            far.post(web, "/inbox", {**follow, "id": "https://far.example/f/b2"}).status_code == 202
+        )
+        assert anyio.run(_actor_count, "far.example") == 0 and sent == []
+        # nothing goes out: no fetch, and a queued delivery is skipped (not retried)
+        with __import__("pytest").raises(fetch.Blocked):
+            anyio.run(fetch.get_text, "https://sub.far.example/x", "*/*")
+        posted = []
+
+        async def post_activity(inbox, activity, signer):
+            posted.append(inbox)
+            return 202
+
+        monkeypatch.setattr(fetch, "post_activity", post_activity)
+
+        async def deliver():
+            from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+            engine = create_async_engine(get_settings().database_url)
+            async with async_sessionmaker(engine)() as db:
+                await outbox.deliver_now(db, "https://far.example/inbox", {"type": "Note"},
+                                         ids["fed_open"])  # fmt: skip
+            await engine.dispose()
+
+        anyio.run(deliver)
+        assert posted == []
+        # signed fetches from there count as unsigned
+        assert far.get(web, "/users/fed_open").status_code == 200
+
+        # limiting masto.example: a follow of an open profile becomes a request
+        r = post("/admin/blocks", domain="masto.example", severity="silence", reject_media="true")
+        assert r.status_code == 303
+        mfollow = {"id": "https://masto.example/f/1", "type": "Follow",
+                   "actor": far.masto["id"], "object": f"{base}/users/block_open"}  # fmt: skip
+        assert far.post(web, "/inbox", mfollow, key=_masto_key(),
+                        key_id=far.masto["publicKey"]["id"]).status_code == 202  # fmt: skip
+        assert not any(a["type"] == "Accept" for _, a, _ in sent)
+        login_as(web, lane)
+        assert "Max" in web.get("/follows?tab=requests").text
+        login_as(web, boss)
+
+        # export, then import a file: new ones added, none made milder
+        csv_text = web.get("/admin/blocks/export.csv").text
+        assert csv_text.splitlines()[0].startswith("#domain,#severity")
+        assert "far.example,suspend,false,false,spam,false" in csv_text
+        upload = (
+            "#domain,#severity,#reject_media\nfar.example,silence,false\nbad.example,suspend,true\n"
+        )
+        r = web.post("/admin/blocks/import", data={"csrf": csrf()},
+                     files={"file": ("blocks.csv", upload.encode(), "text/csv")},
+                     follow_redirects=False)  # fmt: skip
+        assert r.status_code == 303
+        page = web.get("/admin/blocks").text
+        assert "2 in the file: 1 added or made stricter" in page
+        assert "bad.example" in page
+
+        # published: off by default, then Mastodon's shape
+        assert web.get("/api/v1/instance/domain_blocks").status_code == 404
+        edit = re.search(r'href="/admin/blocks\?edit=(\d+)#add"', page).group(1)
+        form = web.get(f"/admin/blocks?edit={edit}").text
+        assert "Change the block on bad.example" in form and 'value="bad.example"' in form
+        post("/admin/blocks", domain="bad.example", severity="suspend", obfuscate="true",
+             reject_media="true", public_comment="malware")  # fmt: skip
+        post("/admin/blocks/publish", mode="reasons")
+        listed = {b["digest"]: b for b in web.get("/api/v1/instance/domain_blocks").json()}
+        bad = listed[blocks.digest("bad.example")]
+        assert bad["domain"] == blocks.obfuscated("bad.example") != "bad.example"
+        assert bad["severity"] == "suspend" and bad["comment"] == "malware"
+        assert listed[blocks.digest("far.example")]["domain"] == "far.example"
+        login_as(web, ids["fed_open"])
+        about = web.get("/about").text
+        assert "Moderated servers" in about and "far.example" in about
+        login_as(web, boss)
+
+        # following another server's list: new ones wait for review, dismissed stay so
+        served = [
+            {"domain": "far.example", "severity": "silence", "comment": ""},  # milder: ignored
+            {"domain": "spam.example", "severity": "suspend", "comment": "spam"},
+            {"domain": "noise.example", "severity": "silence", "comment": ""},
+            {"domain": "ma***.example", "severity": "suspend",
+             "digest": blocks.digest("masto.example")},  # hidden, but a server we know
+            {"domain": "lo***.example", "severity": "suspend", "digest": "0" * 64},  # unknown
+        ]  # fmt: skip
+
+        async def get_text(url, accept, max_bytes=None):
+            assert url == "https://list.example/api/v1/instance/domain_blocks"
+            return _json.dumps(served).encode(), "application/json"
+
+        monkeypatch.setattr(fetch, "get_text", get_text)
+        r = post("/admin/blocks/sources", url="list.example", mode="review")
+        page = web.get("/admin/blocks").text
+        assert "list.example: 4 listed, 3 new for you to review" in page
+        assert "Waiting for you" in page and "spam.example" in page and "noise.example" in page
+        sid = re.search(r"/admin/blocks/suggestions/(\d+)/apply", page).group(1)
+        # the first in the list (by name) is masto.example, limited by hand: upgraded by consent
+        assert post(f"/admin/blocks/suggestions/{sid}/apply").status_code == 303
+        page = web.get("/admin/blocks").text
+        nid = re.search(r"/admin/blocks/suggestions/(\d+)/apply", page).group(1)
+        assert post(f"/admin/blocks/suggestions/{nid}/dismiss").status_code == 303
+        page = web.get("/admin/blocks").text
+        remaining = re.findall(r"/admin/blocks/suggestions/(\d+)/apply", page)
+        assert len(remaining) == 1
+        source_id = re.search(r"/admin/blocks/sources/(\d+)/sync", page).group(1)
+        post(f"/admin/blocks/sources/{source_id}/sync")
+        page = web.get("/admin/blocks").text
+        # masto.example is forgotten now, so its hidden entry can't be matched: 3
+        assert "list.example: 3 listed, nothing new" in page
+        assert len(re.findall(r"/admin/blocks/suggestions/(\d+)/apply", page)) == 1
+
+        # trusted: applied at once (a hand-made block is still left alone)
+        post(f"/admin/blocks/sources/{source_id}/auto")
+        served.append({"domain": "worse.example", "severity": "suspend", "comment": ""})
+        post(f"/admin/blocks/sources/{source_id}/sync")
+        page = web.get("/admin/blocks").text
+        assert "worse.example" in page and "from list.example" in page
+        r = web.get("/admin/blocks/export.csv").text
+        assert "far.example,suspend" in r  # never made milder by a list
+
+        # stop following: its blocks stay
+        post(f"/admin/blocks/sources/{source_id}/remove")
+        page = web.get("/admin/blocks").text
+        assert "worse.example" in page and "Waiting for you" not in page
+        assert "blocked far.example (suspend), 1 accounts forgotten" in web.get("/admin/audit").text
+
+        # unblocking lets far.example back in
+        far_id = re.search(r"<strong>far.example</strong>.*?/admin/blocks/(\d+)/remove", page, re.S)
+        assert post(f"/admin/blocks/{far_id.group(1)}/remove").status_code == 303
+        assert (
+            far.post(web, "/inbox", {**follow, "id": "https://far.example/f/b3"}).status_code == 202
+        )
+        assert anyio.run(_actor_count, "far.example") == 1
+    finally:
+        anyio.run(_clear_blocks)
+        blocks.invalidate()
+
+
+def _masto_key():
+    from fedisport.crypto import load_private_key
+
+    kek, _, other = _FarServer._keys
+    return load_private_key(kek, other.encrypted_private)
+
+
+def test_the_inbox_is_rate_limited_per_address_and_new_keys_per_server(web, monkeypatch):
+    import anyio
+
+    from fedisport.config import get_settings
+    from fedisport.federation import fetch, inbox, ratelimit
+
+    anyio.run(_seed_fed)
+    far = _FarServer()
+    monkeypatch.setattr(fetch, "get_json", far.get_json)
+    inbox._limits["inbox"] = ratelimit.Bucket(per_minute=60, burst=2)
+    follow = {"id": "https://far.example/f/r1", "type": "Undo", "actor": far.uri,
+              "object": "https://far.example/f/none"}  # fmt: skip
+    assert far.post(web, "/inbox", follow).status_code == 202
+    assert far.post(web, "/inbox", follow).status_code == 202
+    r = far.post(web, "/inbox", follow)
+    assert r.status_code == 429 and r.headers["retry-after"] == "1"
+
+    # keys we don't know yet: a few per server per minute, then "later"
+    inbox._limits["inbox"] = ratelimit.Bucket(per_minute=6000, burst=6000)
+    inbox._limits["keys"] = ratelimit.Bucket(per_minute=1, burst=0)
+    stranger = {**far.doc, "id": "https://far.example/users/new", "preferredUsername": "new",
+                "publicKey": {**far.doc["publicKey"], "id": "https://far.example/users/new#k",
+                              "owner": "https://far.example/users/new"}}  # fmt: skip
+    far.extra[stranger["id"]] = stranger
+    r = far.post(
+        web, "/inbox", {**follow, "actor": stranger["id"]}, key_id=stranger["publicKey"]["id"]
+    )
+    assert r.status_code == 429 and int(r.headers["retry-after"]) >= 1
+    assert get_settings().inbox_per_minute == 300
+
+
+def test_block_rules_names_csv_and_buckets():
+    import pytest
+
+    from fedisport.domain import blocks
+    from fedisport.federation.ratelimit import Bucket
+
+    assert blocks.normalize(" https://Spam.Example/@x ") == "spam.example"
+    assert blocks.normalize("*.spam.example") == "spam.example"
+    assert blocks.normalize("someone@spam.example") == "spam.example"
+    assert blocks.normalize("bücher.example") == "xn--bcher-kva.example"
+    with pytest.raises(blocks.BlockError):
+        blocks.normalize("not a domain")
+    assert blocks.parents("a.b.example") == ["a.b.example", "b.example", "example"]
+    assert blocks.obfuscated("mastodon.example") == "masto***.***mple"
+
+    old = blocks._rules
+    try:
+        blocks._rules = {
+            "spam.example": blocks.Rule("spam.example", "silence", False),
+            "x.spam.example": blocks.Rule("x.spam.example", "suspend", False),
+        }
+        assert blocks.silenced("a.spam.example") and not blocks.suspended("a.spam.example")
+        assert blocks.suspended("https://y.x.spam.example/users/a")
+        assert not blocks.silenced("notspam.example") and not blocks.suspended("example")
+    finally:
+        blocks._rules = old
+
+    rows = blocks.parse_csv(
+        "#domain,#severity,#reject_media,#reject_reports,#public_comment,#obfuscate\n"
+        "a.example,silence,true,false,noisy,false\nb.example,suspend,false,false,,true\n"
+        "bad name,suspend\n"
+    )
+    assert [(r.domain, r.severity, r.reject_media, r.obfuscate) for r in rows] == [
+        ("a.example", "silence", True, False), ("b.example", "suspend", False, True)]  # fmt: skip
+    assert [r.domain for r in blocks.parse_csv("c.example\nd.example\n")] == [
+        "c.example",
+        "d.example",
+    ]
+    assert blocks.parse_csv(blocks.to_csv([])) == []
+
+    b = Bucket(per_minute=60, burst=2)
+    assert b.take("k", now=0) == 0 and b.take("k", now=0) == 0
+    assert b.take("k", now=0) == pytest.approx(1.0)
+    assert b.take("k", now=1.0) == 0  # one a second comes back
+    assert b.take("other", now=1.0) == 0
+
+
+def test_comments_from_a_limited_server_show_to_the_owner_the_author_and_followers():
+    from fedisport.db.models import Actor
+    from fedisport.domain import blocks
+    from fedisport.domain.interactions import Reach, _not_limited
+
+    them = Actor(id=5, user_id=None, domain="loud.example")
+    here = Actor(id=6, user_id=1, domain="localhost")
+    old = blocks._rules
+    try:
+        blocks._rules = {"loud.example": blocks.Rule("loud.example", "silence", False)}
+        stranger = Reach(1, "u", set())
+        assert not _not_limited(them, None) and not _not_limited(them, stranger)
+        assert _not_limited(them, Reach(1, "u", set(), owner=True))
+        assert _not_limited(them, Reach(5, "u", set()))  # the author
+        assert _not_limited(them, Reach(1, "u", set(), following=frozenset({5})))
+        assert _not_limited(here, None)  # people here aren't limited
+        blocks._rules = {}
+        assert _not_limited(them, None)
+    finally:
+        blocks._rules = old

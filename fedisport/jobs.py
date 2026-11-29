@@ -349,9 +349,11 @@ async def enqueue_delivery(inbox: str, activity: dict, sender_id: int) -> None:
 
 @app.task(name="federation.sync_activity", queue="federation_out", retry=RETRY)
 async def sync_activity(activity_id: int) -> None:
+    from fedisport.domain import blocks
     from fedisport.federation import notes
 
     async with get_sessionmaker()() as db, db.begin():
+        await blocks.fresh(db)
         await notes.sync(db, activity_id)
 
 
@@ -366,9 +368,11 @@ async def retract_activity(owner_id: int, activity_id: int, visibility: str) -> 
 @app.task(name="federation.backfill", queue="federation_out", retry=RETRY)
 async def backfill(actor_id: int, user_id: int) -> None:
     from fedisport.db.models import Actor, User
+    from fedisport.domain import blocks
     from fedisport.federation import outbox, remote
 
     async with get_sessionmaker()() as db, db.begin():
+        await blocks.fresh(db)
         actor, user = await db.get(Actor, actor_id), await db.get(User, user_id)
         if actor and user:
             await remote.backfill(db, actor, outbox.user_signer(user))
@@ -396,6 +400,23 @@ async def federation_sweep(timestamp: int | None = None) -> None:
     for aid in ids:
         async with get_sessionmaker()() as db, db.begin():
             await notes.sync(db, aid)
+
+
+@app.periodic(cron="41 3 * * *")
+@app.task(name="maintenance.block_lists", queue="maintenance", queueing_lock="blocklists")
+async def sync_block_lists(timestamp: int | None = None) -> None:
+    """Read the block lists this server follows (Admin → Domain blocks)."""
+    from fedisport.db.models import BlockSource
+    from fedisport.domain import blocks
+
+    async with get_sessionmaker()() as db:
+        ids = [s.id for s in await blocks.sources(db)]
+    for sid in ids:
+        async with get_sessionmaker()() as db, db.begin():
+            await blocks.fresh(db, force=True)
+            source = await db.get(BlockSource, sid)
+            if source is not None:
+                await blocks.sync_source(db, source)
 
 
 async def _defer(task, **kwargs) -> None:

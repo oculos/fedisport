@@ -1,0 +1,132 @@
+{% extends "admin_base.html" %}
+{% block admin %}
+{% set f = form if form else ({"domain": edit.domain, "severity": edit.severity, "reject_media": edit.reject_media, "obfuscate": edit.obfuscate, "public_comment": edit.public_comment or "", "private_comment": edit.private_comment or ""} if edit else {}) %}
+<p class="hint">Block a server to limit it or cut it off. A block covers the server and all its subdomains.</p>
+
+{% if suggestions %}
+<section class="card" id="review">
+  <h2 class="card-title">Waiting for you <small class="muted">from the lists you follow</small></h2>
+  <ul class="block-list">
+    {% for s, source, hit in suggestions %}
+    <li>
+      <span><strong>{{ s.domain }}</strong> <em class="rec{% if s.severity == 'suspend' %} rec-warn{% endif %}">{{ severities[s.severity] }}</em>{% if s.reject_media %} <em class="rec">no media</em>{% endif %}
+        <small>{{ source }}{% if s.public_comment %} · “{{ s.public_comment }}”{% endif %}{% if hit.followers or hit.following %} · <span class="alert-text">{{ hit.following }} followed from here, {{ hit.followers }} following people here</span>{% endif %}</small></span>
+      <span class="person-actions">
+        <form method="post" action="/admin/blocks/suggestions/{{ s.id }}/apply"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="linkish" type="submit">Block</button></form>
+        <form method="post" action="/admin/blocks/suggestions/{{ s.id }}/dismiss"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="linkish" type="submit">Dismiss</button></form>
+      </span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% if suggestions|length > 1 %}
+  <form method="post" action="/admin/blocks/suggestions/all" class="inline-actions">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="btn" name="action" value="apply" type="submit">Block all {{ suggestions|length }}</button>
+    <button class="btn btn-quiet" name="action" value="dismiss" type="submit">Dismiss all</button>
+  </form>
+  {% endif %}
+  <p class="hint">Dismissed ones aren't suggested again, unless the list makes them stricter.</p>
+</section>
+{% endif %}
+
+<section class="card" id="add">
+  <h2 class="card-title">{% if edit %}Change the block on {{ edit.domain }}{% else %}Block a server{% endif %}</h2>
+  {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+  {% if confirm %}
+  <div class="alert" role="alert">
+    <p><strong>Suspending {{ f.domain }} removes {{ confirm.accounts }} account{{ "s" if confirm.accounts != 1 }} from there</strong>: {{ confirm.following }} followed by people here, {{ confirm.followers }} following people here. Their follows, comments and likes go too, and nobody is told. This can't be undone by removing the block later.</p>
+  </div>
+  {% endif %}
+  <form method="post" action="/admin/blocks" class="form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% if confirm %}<input type="hidden" name="confirm" value="true">{% endif %}
+    <label>Server <input name="domain" value="{{ f.domain or '' }}" placeholder="spam.example" required {% if edit or confirm %}readonly{% endif %} autocapitalize="off" spellcheck="false"></label>
+    <fieldset class="choice">
+      <legend>What it does</legend>
+      {% for key, label, text in [("silence", "Limit", "Follows from there need approval, their comments show only to you and their followers, and they can only notify people who follow them."), ("suspend", "Suspend", "Nothing comes in or goes out. Everything from there is deleted, follows both ways too."), ("noop", "No limit", "Only for rejecting their media.")] %}
+      <label class="choice-row"><input type="radio" name="severity" value="{{ key }}"{% if (f.severity or "suspend") == key %} checked{% endif %}> <span><strong>{{ label }}</strong> <small>{{ text }}</small></span></label>
+      {% endfor %}
+    </fieldset>
+    <label class="choice-row"><input type="checkbox" name="reject_media" value="true"{% if f.reject_media %} checked{% endif %}><span>Reject media <small>their profile pictures aren't loaded</small></span></label>
+    <label>Public reason <small>optional; shown when the list is public</small><input name="public_comment" value="{{ f.public_comment or '' }}" maxlength="500"></label>
+    <label>Note for admins <small>optional; never shown</small><input name="private_comment" value="{{ f.private_comment or '' }}" maxlength="500"></label>
+    <label class="choice-row"><input type="checkbox" name="obfuscate" value="true"{% if f.obfuscate %} checked{% endif %}><span>Hide part of its name in the public list</span></label>
+    <div class="inline-actions">
+      <button class="btn{% if confirm %} btn-danger{% endif %}" type="submit">{% if confirm %}Suspend and remove them{% elif edit %}Save{% else %}Block{% endif %}</button>
+      {% if edit or confirm %}<a class="btn btn-quiet" href="/admin/blocks">Cancel</a>{% endif %}
+    </div>
+  </form>
+</section>
+
+<section class="card" id="blocked">
+  <h2 class="card-title">Blocked <small class="muted">{{ blocks|length }}</small></h2>
+  {% if blocks %}
+  <ul class="block-list">
+    {% for b, source in blocks %}
+    <li>
+      <span><strong>{{ b.domain }}</strong> <em class="rec{% if b.severity == 'suspend' %} rec-warn{% endif %}">{{ severities[b.severity] }}</em>{% if b.reject_media %} <em class="rec">no media</em>{% endif %}
+        <small>{{ "from " ~ source if source else "by hand" }} · {{ b.updated_at.strftime("%-d %b %Y") }}{% if b.public_comment %} · “{{ b.public_comment }}”{% endif %}{% if b.private_comment %} · <em>{{ b.private_comment }}</em>{% endif %}</small></span>
+      <span class="person-actions">
+        <a class="linkish" href="/admin/blocks?edit={{ b.id }}#add">Change</a>
+        <form method="post" action="/admin/blocks/{{ b.id }}/remove"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="linkish danger" type="submit">Unblock</button></form>
+      </span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}<p class="muted">No server is blocked.</p>{% endif %}
+</section>
+
+<section class="card" id="sources">
+  <h2 class="card-title">Lists you follow</h2>
+  <p class="hint">Follow the block list of a server you trust, such as a well-moderated Mastodon server, or a published list (CSV or JSON). It's read every night. A list never unblocks anything, and never changes a block you made by hand.</p>
+  {% if sources %}
+  <ul class="block-list">
+    {% for s in sources %}
+    <li>
+      <span><strong>{{ s.name }}</strong> <em class="rec">{{ "applied at once" if s.mode == "auto" else "you review" }}</em>
+        <small>{% if s.checked_at %}read {{ s.checked_at.strftime("%-d %b %H:%M") }}{% if s.listed is not none %} · {{ s.listed }} listed{% endif %}{% else %}not read yet{% endif %}{% if s.last_error %} · <span class="alert-text">{{ s.last_error }}</span>{% endif %} · <span class="url">{{ s.url }}</span></small></span>
+      <span class="person-actions">
+        <form method="post" action="/admin/blocks/sources/{{ s.id }}/sync"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="linkish" type="submit">Read now</button></form>
+        <form method="post" action="/admin/blocks/sources/{{ s.id }}/{{ 'review' if s.mode == 'auto' else 'auto' }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="linkish" type="submit">{{ "Review first" if s.mode == "auto" else "Apply at once" }}</button></form>
+        <form method="post" action="/admin/blocks/sources/{{ s.id }}/remove"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="linkish danger" type="submit">Stop following</button></form>
+      </span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  <form method="post" action="/admin/blocks/sources" class="form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Server or list address <input name="url" placeholder="mastodon.example or https://…/blocklist.csv" required autocapitalize="off" spellcheck="false"></label>
+    <label>New blocks from it
+      <select name="mode">
+        <option value="review">Wait for me to review them</option>
+        <option value="auto">Are applied at once</option>
+      </select>
+    </label>
+    <button class="btn" type="submit">Follow the list</button>
+  </form>
+</section>
+
+<section class="card" id="import">
+  <h2 class="card-title">Import and export</h2>
+  <p class="hint">In Mastodon's CSV format, so lists can go both ways. Importing applies the file's blocks as if you'd made them, and never makes a block milder.</p>
+  <form method="post" action="/admin/blocks/import" enctype="multipart/form-data" class="inline-actions">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="file" name="file" accept=".csv,text/csv,text/plain" required>
+    <button class="btn" type="submit">Import</button>
+    <a class="btn btn-quiet" href="/admin/blocks/export.csv">Export</a>
+  </form>
+</section>
+
+<section class="card" id="publish">
+  <h2 class="card-title">Public list</h2>
+  <p class="hint">When public, the list is on <a href="/about">/about</a> and at <code>/api/v1/instance/domain_blocks</code>, where other servers can follow it.</p>
+  <form method="post" action="/admin/blocks/publish" class="inline-actions">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <select name="mode">
+      {% for key, text in [("off", "Not public"), ("domains", "Public, without reasons"), ("reasons", "Public, with the public reasons")] %}<option value="{{ key }}"{% if site.publish_blocks == key %} selected{% endif %}>{{ text }}</option>{% endfor %}
+    </select>
+    <button class="btn" type="submit">Save</button>
+  </form>
+</section>
+{% endblock %}

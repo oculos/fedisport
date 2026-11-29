@@ -24,6 +24,7 @@ from fedisport.ingest.privacy import PrivacyZone, trim
 from fedisport.web import account as account_routes
 from fedisport.web import activities as activity_routes
 from fedisport.web import admin as admin_routes
+from fedisport.web import blocks as block_routes
 from fedisport.web import federation as federation_routes
 from fedisport.web import garmin as garmin_routes
 from fedisport.web import gear as gear_routes
@@ -112,6 +113,7 @@ def create_app(with_queue: bool = True) -> FastAPI:
     app.include_router(garmin_routes.router)
     app.include_router(terms_routes.router)
     app.include_router(move_routes.router)
+    app.include_router(block_routes.router)
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):

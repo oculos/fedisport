@@ -60,6 +60,10 @@ class Settings(BaseSettings):
     cpu_workers: int = -1
     # Strava archives include photos and can be large; only activities are read from them
     max_import_bytes: int = 4 * 1024 * 1024 * 1024
+    # what other servers may send: deliveries per client address (a minute's worth may
+    # come at once), and fetches of keys we don't know yet, per server
+    inbox_per_minute: int = 300
+    key_fetches_per_minute: int = 30
 
 
 @lru_cache

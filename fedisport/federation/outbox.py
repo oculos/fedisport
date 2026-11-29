@@ -65,7 +65,12 @@ def user_signer(user: User):
 
 async def deliver_now(db: AsyncSession, inbox: str, activity: dict, sender_id: int) -> None:
     """Run by the job: sign as the sender and POST. A sender deleted meanwhile: dropped."""
+    from fedisport.domain import blocks
+
     sender = await db.get(User, sender_id)
     if sender is None:
         return
+    await blocks.fresh(db)
+    if blocks.suspended(inbox):
+        return  # blocked since it was queued
     await fetch.post_activity(inbox, activity, user_signer(sender))

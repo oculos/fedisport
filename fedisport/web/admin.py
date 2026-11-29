@@ -16,7 +16,8 @@ from fedisport.web.common import DB, render
 router = APIRouter()
 
 ADMIN_TABS = [("users", "People"), ("invites", "Invites"), ("site", "Site"),
-              ("terms", "Terms & privacy"), ("audit", "Log")]  # fmt: skip
+              ("blocks", "Domain blocks"), ("terms", "Terms & privacy"),
+              ("audit", "Log")]  # fmt: skip
 
 
 async def _me(request: Request, db) -> User:
@@ -153,10 +154,16 @@ async def check_handle(request: Request, db: DB, code: str, handle: str = ""):
 @router.get("/about", response_class=HTMLResponse)
 async def about(request: Request, db: DB):
     me = await oidc.current_user(request, db)
+    from fedisport.domain import blocks
+
     admins = (
         await db.scalars(select(User).where(User.is_admin, User.suspended_at.is_(None)))
     ).all()
-    return render(request, "about.html", {"site": await admin.site(db), "admins": admins}, me)
+    site = await admin.site(db)
+    moderated = blocks.public_list([b for b, _ in await blocks.all_blocks(db)], site.publish_blocks)
+    ctx = {"site": site, "admins": admins, "moderated": moderated,
+           "severities": blocks.SEVERITY_NAMES}  # fmt: skip
+    return render(request, "about.html", ctx, me)
 
 
 # --- admin ----------------------------------------------------------------------------

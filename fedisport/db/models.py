@@ -556,12 +556,79 @@ class InstanceSettings(Base):
     invites_per_user: Mapped[int] = mapped_column(default=5)
     invite_days: Mapped[int] = mapped_column(default=14)
     default_profile_mode: Mapped[str] = mapped_column(Text, default="approval")
+    # the domain blocks on /about and /api/v1/instance/domain_blocks: "off", "domains"
+    # or "reasons" (with their public comments)
+    publish_blocks: Mapped[str] = mapped_column(Text, default="off")
     # the instance actor's keypair (federation/instance.py), private part encrypted with the KEK
     actor_public_key_pem: Mapped[str | None] = mapped_column(Text)
     actor_private_key: Mapped[str | None] = mapped_column(Text)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
+
+
+BLOCK_SEVERITIES = ("noop", "silence", "suspend")
+PUBLISH_BLOCKS = ("off", "domains", "reasons")
+
+
+class DomainBlock(Base):
+    """A server this one limits or cuts off (domain/blocks.py). Covers subdomains."""
+
+    __tablename__ = "domain_blocks"
+    __table_args__ = (_check("severity", BLOCK_SEVERITIES),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    domain: Mapped[str] = mapped_column(Text, unique=True)
+    severity: Mapped[str] = mapped_column(Text)
+    reject_media: Mapped[bool] = mapped_column(default=False)
+    public_comment: Mapped[str | None] = mapped_column(Text)  # shown when blocks are published
+    private_comment: Mapped[str | None] = mapped_column(Text)  # for admins only
+    obfuscate: Mapped[bool] = mapped_column(default=False)  # published half-hidden
+    # the list it came from; None: made (or last changed) by an admin
+    source_id: Mapped[int | None] = mapped_column(
+        ForeignKey("block_sources.id", ondelete="SET NULL")
+    )
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class BlockSource(Base):
+    """Another server's public block list (or a list at a URL) this one follows."""
+
+    __tablename__ = "block_sources"
+    __table_args__ = (_check("mode", ("review", "auto")),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    url: Mapped[str] = mapped_column(Text, unique=True)
+    name: Mapped[str] = mapped_column(Text)
+    mode: Mapped[str] = mapped_column(Text, default="review")  # auto: applied as it comes
+    listed: Mapped[int | None] = mapped_column()  # entries at the last check
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class BlockSuggestion(Base):
+    """A block a followed list has that this server doesn't: waiting for an admin, or
+    dismissed (remembered, so it isn't asked again unless the list gets stricter)."""
+
+    __tablename__ = "block_suggestions"
+    __table_args__ = (
+        UniqueConstraint("source_id", "domain"),
+        _check("severity", BLOCK_SEVERITIES),
+        _check("state", ("pending", "dismissed")),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("block_sources.id", ondelete="CASCADE"))
+    domain: Mapped[str] = mapped_column(Text)
+    severity: Mapped[str] = mapped_column(Text)
+    reject_media: Mapped[bool] = mapped_column(default=False)
+    public_comment: Mapped[str | None] = mapped_column(Text)
+    state: Mapped[str] = mapped_column(Text, default="pending")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class AdminAudit(Base):

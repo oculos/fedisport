@@ -465,7 +465,9 @@ async def receive_follow(db: AsyncSession, sender: Actor, target: str | None, ap
         select(Follow).where(Follow.follower_id == sender.id, Follow.followed_id == me.id)
     )
     if f is None:
-        accepted = owner.profile_mode == "open"
+        from fedisport.domain import blocks
+
+        accepted = owner.profile_mode == "open" and not blocks.silenced(sender.domain)
         f = Follow(
             follower_id=sender.id,
             followed_id=me.id,

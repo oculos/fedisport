@@ -861,3 +861,14 @@ img.avatar { object-fit: cover; padding: 0; background: var(--accent-soft); }
 .terms-box { max-height: 22rem; overflow-y: auto; margin-bottom: 1rem; }
 .terms-editor { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .85rem; }
 .uploads-dismiss { display: flex; justify-content: flex-end; margin-top: .5rem; }
+
+/* domain blocks */
+.block-list { list-style: none; padding: 0; margin: .5rem 0; display: grid; gap: .1rem; }
+.block-list li { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .55rem 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.block-list li:last-child { border-bottom: 0; }
+.block-list li > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.block-list small { display: block; color: var(--ink-3); }
+.block-list .url { font-size: .8rem; }
+.inline-actions { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin-top: .75rem; }
+.inline-actions form { margin: 0; }
+.alert-text { color: var(--warm); }

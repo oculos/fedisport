@@ -446,9 +446,11 @@ async def remote_avatar(db: DB, actor_id: int, uid: int = oidc.RequireUser):
         return Response(
             cached[1], media_type=cached[2], headers={"Cache-Control": "private, max-age=3600"}
         )
+    from fedisport.domain import blocks
+
     actor = await db.get(Actor, actor_id)
     url = lookup._first((actor.data or {}).get("icon")) if actor and actor.user_id is None else None
-    if not url:
+    if not url or blocks.rejects_media(actor.domain):
         raise HTTPException(404)
     try:
         data, ctype = await fetch.get_image(url)
