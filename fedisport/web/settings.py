@@ -14,6 +14,7 @@ from fedisport.domain.account import latest_export
 from fedisport.domain.localtime import all_timezones, valid_timezone
 from fedisport.domain.photos import MAX_INPUT_BYTES, PhotoError
 from fedisport.web.common import DB, THEME_COOKIE, THEMES, render, safe_back
+from fedisport.web.garmin import garmin_settings
 
 router = APIRouter()
 
@@ -95,7 +96,7 @@ async def sign_in_methods(user: User):
 
 @router.get("/settings", response_class=HTMLResponse)
 async def settings_page(request: Request, db: DB, uid: int = oidc.RequireUser):
-    user = await db.get(User, uid)
+    user = await oidc.current_user(request, db)  # with the nav counts
     zones = (
         await db.execute(
             select(ZoneRow.id, ZoneRow.label, ZoneRow.radius_m, ZoneRow.hidden)
@@ -118,6 +119,8 @@ async def settings_page(request: Request, db: DB, uid: int = oidc.RequireUser):
             "radius_choices": privacy.RADIUS_CHOICES,
             "saved": request.query_params.get("saved"),
             "methods": await sign_in_methods(user),
+            **await garmin_settings(db, uid),
+            "garmin_flash": request.session.pop("garmin_flash", []),
             "account_signing_in": account_signing_in(),
             "flash": request.session.pop("flash", []),
             "export": await latest_export(db, uid),
@@ -247,7 +250,7 @@ async def add_zone(
     back = safe_back(request, "/settings")
     if back in ("/", "/you"):
         return RedirectResponse("/you", status_code=303)  # stay on the feed
-    return RedirectResponse("/settings?saved=zones#privacy", status_code=303)
+    return RedirectResponse("/settings?saved=zones#places", status_code=303)
 
 
 @router.post("/settings/zones/{zone_id:int}/delete")
@@ -261,7 +264,7 @@ async def delete_zone(
     oidc.check_csrf(request, csrf)
     await db.execute(delete(ZoneRow).where(ZoneRow.id == zone_id, ZoneRow.user_id == uid))
     await _apply_privacy(db, uid)
-    return RedirectResponse("/settings?saved=zones#privacy", status_code=303)
+    return RedirectResponse("/settings?saved=zones#places", status_code=303)
 
 
 @router.post("/settings/zones/{zone_id:int}")
@@ -286,7 +289,7 @@ async def edit_zone(
         await db.flush()
         await _apply_privacy(db, uid)  # cutting starts or stops on every route
     await db.commit()
-    return RedirectResponse("/settings?saved=zones#privacy", status_code=303)
+    return RedirectResponse("/settings?saved=zones#places", status_code=303)
 
 
 @router.post("/settings/zones/leave-visible")
@@ -300,4 +303,4 @@ async def leave_all_visible(
         label = f"Visible place ({s.period})" if s.period else "Visible place"
         await privacy.add_zone(db, uid, s.lat, s.lon, 400, label, hidden=False)
     await db.commit()  # visible places don't change any route: no re-trim needed
-    return RedirectResponse("/settings?saved=zones#privacy", status_code=303)
+    return RedirectResponse("/settings?saved=zones#places", status_code=303)

@@ -71,54 +71,75 @@
     <button class="btn btn-quiet" type="submit">Save</button>
   </form>
 
-  <h3 class="sub-title">Places</h3>
-  <p class="hint">Routes are cut where they enter a <strong>hidden</strong> place, plus a little extra so the edge doesn't give the centre away. <strong>Visible</strong> places are ones you chose not to hide; they just aren't suggested again. Switching either way updates everything you've already uploaded.</p>
-  {% if zones %}
-  <ul class="zone-list">
-    {% for z in zones %}
-    <li class="zone-row{% if not z.hidden %} zone-visible{% endif %}">
-      <span class="zone-dot{% if not z.hidden %} zone-dot-off{% endif %}" aria-hidden="true"></span>
-      <form method="post" action="/settings/zones/{{ z.id }}" class="zone-rename">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <input name="label" value="{{ z.label }}" maxlength="40" aria-label="Name of this place">
-        <button class="linkish" type="submit">Rename</button>
-      </form>
-      <span class="zone-chip">{{ "Hidden" if z.hidden else "Visible" }} · {{ z.radius_m|int }} m</span>
-      <form method="post" action="/settings/zones/{{ z.id }}" class="inline">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <input type="hidden" name="hidden" value="{{ '0' if z.hidden else '1' }}">
-        <button class="linkish" type="submit">{{ "Show routes here" if z.hidden else "Hide routes here" }}</button>
-      </form>
-      <form method="post" action="/settings/zones/{{ z.id }}/delete" class="inline">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <button class="linkish danger" type="submit">Remove</button>
-      </form>
-    </li>
-    {% endfor %}
-  </ul>
-  {% else %}
-  <p class="muted">No private areas yet.</p>
-  {% endif %}
-
-  {% if suggestions %}
-  <div class="suggestions-head">
-    <h3 class="sub-title">Suggested ({{ suggestions|length }})</h3>
-    {% if suggestions|length > 1 %}
-    <form method="post" action="/settings/zones/leave-visible" class="inline">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="btn btn-quiet btn-small" type="submit">Leave all of these visible</button>
-    </form>
+  <details class="places" id="places"{% if suggestions or saved == "zones" %} open{% endif %}>
+    <summary><span class="sub-title">Places</span>
+      {% set hidden_n = zones|selectattr("hidden")|list|length %}
+      <small>{% if zones %}{{ hidden_n }} hidden · {{ zones|length - hidden_n }} visible{% else %}none yet{% endif %}{% if suggestions %} · <strong>{{ suggestions|length }} waiting for you</strong>{% endif %}</small>
+    </summary>
+    <p class="hint">Routes are cut where they enter a <strong>hidden</strong> place, plus a little extra so the edge doesn't give the centre away. <strong>Visible</strong> places are ones you chose not to hide; they just aren't suggested again. Switching either way updates everything you've already uploaded.</p>
+    {% if zones %}
+    <ul class="zone-list">
+      {% for z in zones %}
+      <li class="zone-row{% if not z.hidden %} zone-visible{% endif %}">
+        <span class="zone-dot{% if not z.hidden %} zone-dot-off{% endif %}" aria-hidden="true"></span>
+        <form method="post" action="/settings/zones/{{ z.id }}" class="zone-rename">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input name="label" value="{{ z.label }}" maxlength="40" aria-label="Name of this place">
+          <button class="linkish" type="submit">Rename</button>
+        </form>
+        <span class="zone-chip">{{ "Hidden" if z.hidden else "Visible" }} · {{ z.radius_m|int }} m</span>
+        <form method="post" action="/settings/zones/{{ z.id }}" class="inline">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="hidden" value="{{ '0' if z.hidden else '1' }}">
+          <button class="linkish" type="submit">{{ "Show routes here" if z.hidden else "Hide routes here" }}</button>
+        </form>
+        <form method="post" action="/settings/zones/{{ z.id }}/delete" class="inline">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="linkish danger" type="submit">Remove</button>
+        </form>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="muted">No private areas yet.</p>
     {% endif %}
-  </div>
-  <p class="hint">Places where at least three of your activities start or end. Hide the ones that matter (home, work); leave the rest visible. You can change your mind for any of them later.</p>
-  {% for s, sk in suggestions %}
-  {% include "_zone_suggestion.html" %}
-  {% endfor %}
-  {% endif %}
+
+    {% if suggestions %}
+    <div class="suggestions-head">
+      <h3 class="sub-title">Suggested ({{ suggestions|length }})</h3>
+      {% if suggestions|length > 1 %}
+      <form method="post" action="/settings/zones/leave-visible" class="inline">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn btn-quiet btn-small" type="submit">Leave all of these visible</button>
+      </form>
+      {% endif %}
+    </div>
+    <p class="hint">Places where at least three of your activities start or end. Hide the ones that matter (home, work); leave the rest visible. You can change your mind for any of them later.</p>
+    {% for s, sk in suggestions %}
+    {% include "_zone_suggestion.html" %}
+    {% endfor %}
+    {% endif %}
+  </details>
 
   {% if not suggestions and not zones %}
   <p class="hint">Upload a few activities and Fedisport will suggest places you often start from, or use "Hide this start" on any activity.</p>
   {% endif %}
+</section>
+
+<section class="card settings-section" id="heart-rate">
+  <h2 class="section-title">Heart rate</h2>
+  {% if saved == "heart" %}<p class="saved" role="status">Saved</p>{% endif %}
+  <p class="hint">Heart rate is health data. It's stored only with your consent, shown only to you, and never sent to other servers. <a href="/terms">Terms and privacy</a>.</p>
+  <form method="post" action="/settings/heart-rate" class="form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% if user.hr_consent %}
+    <p>You've agreed to store your heart rate.</p>
+    <button class="btn btn-quiet" type="submit" name="keep" value="no">Withdraw, and delete all my heart-rate data</button>
+    {% else %}
+    <p>Heart rate isn't stored: it's dropped from every file you upload.</p>
+    <button class="btn btn-quiet" type="submit" name="keep" value="yes">Store heart rate from now on</button>
+    {% endif %}
+  </form>
 </section>
 
 <section class="card settings-section" id="sign-in">
@@ -156,6 +177,32 @@
     {% if account_signing_in %}<a class="btn btn-small btn-quiet" href="{{ account_signing_in }}" rel="noopener">All sign-in options</a>{% endif %}
   </p>
   <p class="hint">A passkey signs you in with your fingerprint, face or device PIN, no password needed. An authenticator app adds a code after your password. Forgot your password? Sign out, and the sign-in page can email you a link.</p>
+  {% endif %}
+</section>
+
+<section class="card settings-section" id="garmin">
+  <h2 class="section-title">Garmin Connect</h2>
+  {% for msg in garmin_flash %}<p class="success" role="status">{{ msg }}</p>{% endfor %}
+  {% if garmin and garmin.status == "ok" %}
+  <p>Connected. Fedisport looks for new activities when you use it{% if garmin.checked_at %} (last look {{ fmt.ago(garmin.checked_at) }}){% endif %}; new ones wait for your notes and photos.</p>
+  <p><a class="btn btn-small" href="/garmin">From Garmin{% if garmin_new %} ({{ garmin_new }} new){% endif %}</a></p>
+  {% if garmin.last_error %}<p class="hint">Last try: {{ garmin.last_error }}</p>{% endif %}
+  {% else %}
+  {% if garmin %}<p class="alert" role="alert">Garmin stopped accepting your key: it may have expired, or be invalid. Paste a new one below.</p>{% endif %}
+  <p class="hint">Make a personal API key in Garmin Connect (Settings → Personal API key) and paste it here. Fedisport only reads your activities with it, and keeps it encrypted.</p>
+  {% endif %}
+  <form method="post" action="/settings/garmin" class="form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>{{ "Replace the key" if garmin else "Personal API key" }}
+      <input name="key" type="password" autocomplete="off" spellcheck="false" required>
+    </label>
+    <button class="btn btn-quiet" type="submit">{{ "Use this key" if garmin else "Connect" }}</button>
+  </form>
+  {% if garmin %}
+  <form method="post" action="/settings/garmin/disconnect" class="inline">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="linkish danger" type="submit">Disconnect Garmin</button>
+  </form>
   {% endif %}
 </section>
 

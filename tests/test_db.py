@@ -95,6 +95,8 @@ async def make_user(db, username="francis"):
         display_name=username.title(),
         public_key_pem=keys.public_pem,
         encrypted_private_key=keys.encrypted_private,
+        terms_version=1,  # agreed to the terms, and to heart rate (the tests read HR)
+        hr_consent=True,
     )
     db.add(u)
     await db.flush()
@@ -1907,7 +1909,12 @@ def test_the_sign_in_name_is_the_handle_and_the_form_cant_change_it(web):
     assert "Welcome, @kimlogin" in page and 'name="username"' not in page
     r = web.post(
         "/welcome",
-        data={"csrf": token, "invite": anyio.run(_invite_code), "username": "sneaky"},
+        data={
+            "csrf": token,
+            "invite": anyio.run(_invite_code),
+            "username": "sneaky",
+            "accept_terms": "1",
+        },
         follow_redirects=False,
     )
     assert r.status_code == 303
@@ -1918,7 +1925,12 @@ def test_the_sign_in_name_is_the_handle_and_the_form_cant_change_it(web):
     assert "Pick your handle" in page and re.search(r'name="username"[^>]*', page)
     r = web.post(
         "/welcome",
-        data={"csrf": token, "invite": anyio.run(_invite_code), "username": "kim_dot"},
+        data={
+            "csrf": token,
+            "invite": anyio.run(_invite_code),
+            "username": "kim_dot",
+            "accept_terms": "1",
+        },
         follow_redirects=False,
     )
     assert r.status_code == 303 and web.get("/@kim_dot").status_code == 200
@@ -2251,7 +2263,7 @@ def test_invites_accounts_admin_and_suspension(web, monkeypatch):
     assert r.status_code == 400 and "accept the rules" in r.text
     r = web.post(
         "/welcome",
-        data={"csrf": token, "invite": code, "accept_rules": "1"},
+        data={"csrf": token, "invite": code, "accept_rules": "1", "accept_terms": "1"},
         follow_redirects=False,
     )
     assert r.status_code == 303
@@ -4075,3 +4087,226 @@ def test_replies_are_forwarded_to_the_rest_of_the_conversation(web, monkeypatch)
     far.post(web, "/inbox", {"id": "https://masto.example/c/fw5", "type": "Create",
                              "actor": far.masto["id"], "object": answer})  # fmt: skip
     assert "Private-ish answer" in web.get(f"/activities/{acts['pub']}").text
+
+
+def test_garmin_new_activities_wait_for_notes_and_history_is_compared_first(web, monkeypatch):
+    import re
+    from datetime import UTC, datetime, timedelta
+
+    import anyio
+    from sqlalchemy import select as _select
+
+    from fedisport import db as dbmod
+    from fedisport import jobs
+    from fedisport.db.models import Activity, GarminActivity, GarminLink, SourceFile
+    from fedisport.domain import garmin
+
+    now = datetime.now(UTC)
+
+    async def seed():
+        async with dbmod.get_sessionmaker()() as s:
+            u = await make_user(s, "garmin_gus")
+            s.add(Activity(user_id=u.id, source="manual", sport="run", title="Strava run",
+                           start_time=now - timedelta(days=40), elapsed_s=3000, moving_s=2900,
+                           distance_m=10000, visibility="followers"))  # fmt: skip
+            s.add(Activity(user_id=u.id, source="manual", sport="run", title="Treadmill fixed",
+                           start_time=now - timedelta(days=50), elapsed_s=3000, moving_s=3000,
+                           distance_m=10200, visibility="followers"))  # fmt: skip
+            await s.commit()
+            return u.id
+
+    uid = anyio.run(seed)
+    old_run = now - timedelta(days=40) + timedelta(seconds=40)  # the same run, on Garmin
+
+    def item(gid, name, start, kind, dist, dur):  # as Garmin lists them
+        return {"activityId": gid, "activityName": name,
+                "startTimeGMT": start.strftime("%Y-%m-%d %H:%M:%S"),
+                "activityType": {"typeKey": kind}, "distance": dist, "duration": dur}  # fmt: skip
+
+    listing = [
+        item(11, "Morning Run", old_run, "running", 10080.0, 3010.0),
+        item(12, "Old Swim", now - timedelta(days=90), "lap_swimming", 1500.0, 1800.0),
+        # a treadmill run whose distance was corrected afterwards: same start, same time
+        item(14, "Treadmill", now - timedelta(days=50), "treadmill_running", 9000.0, 3000.0),
+    ]
+    keys = {"good-key"}
+
+    async def exchange(key):
+        if key not in keys:
+            raise garmin.KeyRejected(
+                "Garmin didn't accept this key: it may have expired, or been revoked"
+            )
+        return "tok", now + timedelta(hours=24)
+
+    async def list_page(token, start, limit=100, since=None):
+        return listing if start == 0 else []
+
+    async def download(token, gid):
+        return f"garmin-{gid}.fit", b"FIT" + str(gid).encode() * 50
+
+    monkeypatch.setattr(garmin, "exchange", exchange)
+    monkeypatch.setattr(garmin, "list_page", list_page)
+    monkeypatch.setattr(garmin, "download", download)
+    queued = []
+
+    async def q_check(u):
+        queued.append(("check", u))
+
+    async def q_fetch(r):
+        queued.append(("fetch", r))
+
+    async def q_survey(u):
+        queued.append(("survey", u))
+
+    monkeypatch.setattr(jobs, "enqueue_garmin_check", q_check)
+    monkeypatch.setattr(jobs, "enqueue_garmin_fetch", q_fetch)
+    monkeypatch.setattr(jobs, "enqueue_garmin_survey", q_survey)
+
+    login_as(web, uid)
+    token = lambda: web.get("/settings").text.split('name="csrf" value="', 1)[1].split('"', 1)[0]  # noqa: E731
+    r = web.post("/settings/garmin", data={"csrf": token(), "key": "bad-key"})
+    assert "didn&#39;t accept this key" in r.text or "didn't accept this key" in r.text
+    r = web.post("/settings/garmin", data={"csrf": token(), "key": "good-key"})
+    assert "Connected to Garmin" in r.text
+    web.get("/")
+    assert ("check", uid) in queued  # using the site is what makes it look
+
+    async def run(fn, *a):
+        async with dbmod.get_sessionmaker()() as s, s.begin():
+            return await fn(s, *a)
+
+    # the dry run: the Strava copy is matched, the swim is only on Garmin; nothing imported
+    web.post("/settings/garmin/survey", data={"csrf": token()})
+    assert ("survey", uid) in queued
+    assert anyio.run(run, garmin.survey, uid) == {"matched": 2, "missing": 1}
+    page = web.get("/garmin").text
+    assert "<strong>2</strong> already in your log" in page and "Old Swim" in page
+    assert "Comparing your Garmin history" not in page  # done: no spinner, no polling
+    assert "already in your log" in web.get("/garmin/history").text
+    assert "Strava run" in page  # the match, to check by eye
+
+    # a new run shows up when they next use the site, and waits for notes
+    listing.append(item(13, "Evening Run", now + timedelta(minutes=5), "running", 5000.0, 1500.0))
+    assert anyio.run(run, garmin.check, uid) == 1
+    assert "1 new activity from Garmin" in web.get("/settings").text
+    page = web.get("/garmin").text
+    new_id = int(re.search(r"/garmin/(\d+)/save", page).group(1))
+    form = {"csrf": token(), "title": "Easy 5k", "notes": "Legs felt fresh", "visibility": "public"}
+    photo = ("photos", ("view.jpg", b"not really a jpeg", "image/jpeg"))
+    r = web.post(f"/garmin/{new_id}/save", data=form, files=[photo])
+    assert r.status_code == 200 and ("fetch", new_id) in queued
+
+    async def fetch(s, row_id):
+        row = await s.get(GarminActivity, row_id)
+        sid = await garmin.fetch_and_queue(s, row)
+        sf = await s.get(SourceFile, sid)
+        return row.state, sf.import_meta
+
+    state, meta = anyio.run(run, fetch, new_id)
+    assert state == "saved" and meta["title"] == "Easy 5k" and meta["notes"] == "Legs felt fresh"
+    assert meta["visibility"] == "public" and len(meta["photos"]) == 1 and "source" not in meta
+
+    # history import: as imported_from garmin (never posted as new)
+    web.post("/garmin/history", data={"csrf": token(), "action": "import", "visibility": "private"})
+
+    async def missing_meta(s):
+        q = _select(GarminActivity).where(GarminActivity.garmin_id == 12)
+        row = await s.scalar(q.where(GarminActivity.user_id == uid))
+        return row.state, row.meta
+
+    assert anyio.run(run, missing_meta) == ("saving", {"source": "garmin", "visibility": "private",
+                                                       "title": "Old Swim"})  # fmt: skip
+
+    # the key stops working: one notification, and Settings asks for a new one
+    keys.clear()
+
+    async def expire(s):
+        link = await s.get(GarminLink, uid)
+        link.token_expires_at = now  # the cached token is used up too
+        await garmin.check(s, uid)
+        await garmin.check(s, uid)  # told once, not every time
+        return link.status
+
+    assert anyio.run(run, expire) == "rejected"
+    notes = web.get("/notifications").text
+    assert notes.count("stopped accepting your key") == 1
+    assert "Paste a new one below" in web.get("/settings").text
+
+
+def test_terms_are_agreed_to_and_heart_rate_needs_its_own_consent(web):
+    from datetime import UTC, datetime
+
+    import anyio
+
+    from fedisport import db as dbmod
+    from fedisport.db.models import Activity, User
+
+    async def seed():
+        async with dbmod.get_sessionmaker()() as s:
+            boss = await make_user(s, "terms_boss")
+            boss.is_admin = True
+            old = await make_user(s, "terms_old")
+            old.terms_version, old.hr_consent = None, None  # from before consent existed
+            a = Activity(user_id=old.id, source="manual", sport="run", title="With HR",
+                         start_time=datetime.now(UTC), elapsed_s=600, moving_s=600,
+                         distance_m=2000, visibility="private", avg_hr=150, max_hr=171,
+                         streams={"t": [0, 1], "hr": [140, 150]},
+                         laps=[{"elapsed": 300, "m": 1000, "hr": 148, "max_hr": 160}])  # fmt: skip
+            s.add(a)
+            await s.commit()
+            return boss.id, old.id, a.id
+
+    boss, old, aid = anyio.run(seed)
+    page = web.get("/terms").text
+    assert "Who is responsible" in page and "art. 9" in page  # anyone can read them
+
+    # someone who hasn't agreed: every page leads to the consent screen, but their data
+    # (Settings: export, delete) stays reachable
+    login_as(web, old)
+    r = web.get("/", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/consent"
+    assert web.get("/settings", follow_redirects=False).status_code == 200
+    consent = web.get("/consent").text
+    assert "Before you go on" in consent and "heart rate already stored is deleted" in consent
+    token = consent.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+    web.post("/consent", data={"csrf": token})  # not agreeing: still asked
+    assert web.get("/", follow_redirects=False).status_code == 303
+    web.post("/consent", data={"csrf": token, "agree": "1"})  # agree, no heart rate
+    assert web.get("/", follow_redirects=False).status_code == 200
+
+    async def state():
+        async with dbmod.get_sessionmaker()() as s:
+            u, a = await s.get(User, old), await s.get(Activity, aid)
+            return u.terms_version, u.hr_consent, a.avg_hr, a.max_hr, a.streams, a.laps
+
+    version, hr, avg, mx, streams, laps = anyio.run(state)
+    assert version == 1 and hr is False and avg is None and mx is None
+    assert "hr" not in streams and streams["t"] == [0, 1]
+    assert laps == [{"elapsed": 300, "m": 1000}]  # the laps stay, without heart rate
+
+    # the admin changes the terms: a new version, and everyone is asked again
+    login_as(web, boss)
+    editor = web.get("/admin/terms").text
+    assert "[OPERATOR:" in editor and "Fill in what only you know" in editor
+    token = editor.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+    body = editor.split('class="terms-editor">', 1)[1].split("</textarea>", 1)[0]
+    import html as _html
+
+    new = _html.unescape(body).replace("[OPERATOR: your name or organisation, and postal address]",
+                                       "Kim Test, Storgata 1, Oslo")  # fmt: skip
+    web.post("/admin/terms", data={"csrf": token, "body": new})
+    assert "Version 2" in web.get("/terms").text and "Kim Test" in web.get("/terms").text
+    assert web.get("/", follow_redirects=False).headers.get("location") == "/consent"
+    login_as(web, old)
+    consent = web.get("/consent").text
+    assert "The terms have changed" in consent
+
+    # heart rate, given later in Settings, then withdrawn
+    token = consent.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+    web.post("/consent", data={"csrf": token, "agree": "1", "heart_rate": "yes"})
+    assert anyio.run(state)[1] is True
+    settings = web.get("/settings").text
+    assert "Withdraw, and delete all my heart-rate data" in settings
+    token = settings.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+    web.post("/settings/heart-rate", data={"csrf": token, "keep": "no"})
+    assert anyio.run(state)[1] is False

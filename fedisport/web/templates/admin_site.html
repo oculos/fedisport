@@ -1,6 +1,6 @@
 {% extends "admin_base.html" %}
 {% block admin %}
-{% if saved %}<p class="alert" role="status">Saved.</p>{% endif %}
+{% if saved %}<p class="success" role="status">Saved.</p>{% endif %}
 <form method="post" action="/admin/site" class="form card">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <label>Name <input name="name" value="{{ site.name }}" maxlength="60" required></label>

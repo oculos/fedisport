@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Terms and privacy · {{ site.name }}{% endblock %}
+{% block content %}
+<section class="narrow">
+  <h1 class="page-title">{% if changed %}The terms have changed{% else %}Before you go on{% endif %}</h1>
+  {% for msg in request.session.pop("flash", []) %}<p class="alert" role="alert">{{ msg }}</p>{% endfor %}
+  <p class="lede">{% if changed %}{{ site.name }} updated its terms and privacy notice. Please read them and agree to keep using it.{% else %}Please read how {{ site.name }} handles your data, and choose about heart rate.{% endif %}</p>
+  <div class="card terms-box terms-doc" tabindex="0" aria-label="Terms and privacy notice">{{ body }}</div>
+  <form method="post" action="/consent" class="form card">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label class="choice-row"><input type="checkbox" name="agree" value="1" required{% if terms_ok %} checked{% endif %}><span>I agree to the terms and privacy notice</span></label>
+    <label class="choice-row"><input type="checkbox" name="heart_rate" value="yes"{% if user.hr_consent %} checked{% endif %}><span><strong>Optional:</strong> store the heart rate from my files. It's health data, kept only with this consent, shown only to me, and never sent to other servers.{% if user.hr_consent is none %} If you leave this unticked, the heart rate already stored is deleted.{% elif not user.hr_consent %}{% else %} Unticking it deletes the heart rate already stored.{% endif %}</span></label>
+    <button class="btn" type="submit">Continue</button>
+  </form>
+  <p class="hint">Don't agree? You can still <a href="/settings#data">export your data and delete your account</a>.</p>
+</section>
+{% endblock %}

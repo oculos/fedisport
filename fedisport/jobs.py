@@ -455,3 +455,65 @@ async def welcome_follower(owner_id: int, follower_actor_id: int) -> None:
 
 async def enqueue_welcome(owner_id: int, follower_actor_id: int) -> None:
     await _defer(welcome_follower, owner_id=owner_id, follower_actor_id=follower_actor_id)
+
+
+# --- Garmin Connect (someone's own key) ------------------------------------------------
+
+
+@app.task(name="garmin.check", queue="import", retry=RETRY)
+async def garmin_check(user_id: int) -> None:
+    from fedisport.domain import garmin
+
+    async with get_sessionmaker()() as db, db.begin():
+        found = await garmin.check(db, user_id)
+    if found:
+        log.info("garmin: %s new for user %s", found, user_id)
+
+
+async def enqueue_garmin_check(user_id: int) -> None:
+    with contextlib.suppress(procrastinate.exceptions.AlreadyEnqueued):
+        await _defer(garmin_check.configure(queueing_lock=f"garmin-{user_id}"), user_id=user_id)
+
+
+@app.task(name="garmin.survey", queue="import", lock="garmin-survey")
+async def garmin_survey(user_id: int) -> None:
+    from fedisport.domain import garmin
+
+    async with get_sessionmaker()() as db:
+        try:
+            await garmin.survey(db, user_id, commit=True)
+        except garmin.GarminError as exc:
+            await db.rollback()
+            from fedisport.db.models import GarminLink
+
+            link = await db.get(GarminLink, user_id)
+            if link is not None:
+                link.last_error = str(exc)
+        await db.commit()
+
+
+async def enqueue_garmin_survey(user_id: int) -> None:
+    with contextlib.suppress(procrastinate.exceptions.AlreadyEnqueued):
+        await _defer(garmin_survey.configure(queueing_lock=f"garmin-survey-{user_id}"),
+                     user_id=user_id)  # fmt: skip
+
+
+@app.task(name="garmin.fetch", queue="import", retry=RETRY)
+async def garmin_fetch(row_id: int) -> None:
+    """Download one Garmin activity the person saved (or imported as history) and
+    process it like an upload."""
+    from fedisport.db.models import GarminActivity
+    from fedisport.domain import garmin
+
+    async with get_sessionmaker()() as db, db.begin():
+        row = await db.get(GarminActivity, row_id, with_for_update=True)
+        if row is None or row.state != "saving":
+            return
+        sid = await garmin.fetch_and_queue(db, row)
+    if sid:
+        await enqueue_upload(sid)
+
+
+async def enqueue_garmin_fetch(row_id: int) -> None:
+    with contextlib.suppress(procrastinate.exceptions.AlreadyEnqueued):
+        await _defer(garmin_fetch.configure(queueing_lock=f"garmin-fetch-{row_id}"), row_id=row_id)

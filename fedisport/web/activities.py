@@ -57,7 +57,7 @@ async def _form_ctx(db, user: User, sport: str, values: dict, error: str | None)
 
 @router.get("/activities/new", response_class=HTMLResponse)
 async def new_activity(request: Request, db: DB, sport: str = "run", uid: int = oidc.RequireUser):
-    user = await db.get(User, uid)
+    user = await oidc.current_user(request, db)  # with the nav counts
     ctx = await _form_ctx(db, user, sport if sport in sports.SPORTS else "run", {}, None)
     if _is_htmx(request):  # sport changed: swap just the sport-specific fields
         return render(request, "_manual_fields.html", ctx, user)
@@ -126,7 +126,7 @@ async def create_activity(
 @router.get("/activities/{activity_id}/edit", response_class=HTMLResponse)
 async def edit_activity(request: Request, db: DB, activity_id: int, uid: int = oidc.RequireUser):
     a = await _owned(db, activity_id, uid)
-    user = await db.get(User, uid)
+    user = await oidc.current_user(request, db)  # with the nav counts
     ctx = {
         "a": a,
         "error": None,

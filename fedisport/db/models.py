@@ -77,6 +77,12 @@ class User(Base):
     # set by an admin: can't sign in, and their profile and activities vanish for others
     suspended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     rules_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # the terms and privacy notice they agreed to (instance_settings.terms_version)
+    terms_version: Mapped[int | None] = mapped_column()
+    terms_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # heart rate is health data (GDPR art. 9): kept only with explicit consent. None: not
+    # asked yet (accounts from before consent existed), asked at their next visit
+    hr_consent: Mapped[bool | None] = mapped_column()
 
     activities: Mapped[list["Activity"]] = relationship(back_populates="user")
 
@@ -435,7 +441,15 @@ class Follow(Base):
     accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-NOTIFICATION_KINDS = ("follow", "follow_accepted", "like", "comment", "reply", "comment_like")
+NOTIFICATION_KINDS = (
+    "follow",
+    "follow_accepted",
+    "like",
+    "comment",
+    "reply",
+    "comment_like",
+    "garmin_key",  # Garmin refused the key: expired or revoked
+)
 
 
 class Like(Base):
@@ -525,6 +539,11 @@ class InstanceSettings(Base):
     about: Mapped[str | None] = mapped_column(Text)  # longer, on /about
     contact_email: Mapped[str | None] = mapped_column(Text)
     rules: Mapped[list] = mapped_column(JSONB, default=list)  # short lines, in order
+    # terms of use and privacy notice; None: the built-in GDPR-based draft. A change of
+    # text bumps the version, and everyone agrees again at their next visit
+    terms: Mapped[str | None] = mapped_column(Text)
+    terms_version: Mapped[int] = mapped_column(default=1)
+    terms_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # "invite": members may invite friends (admins always can); "closed": admins only
     signups: Mapped[str] = mapped_column(Text, default="invite")
     invites_per_user: Mapped[int] = mapped_column(default=5)
@@ -639,3 +658,61 @@ class RemoteActivity(Base):
         DateTime(timezone=True), server_default=func.now()
     )
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+GARMIN_STATES = ("new", "matched", "missing", "saving", "saved", "skipped", "failed")
+
+
+class GarminLink(Base):
+    """Someone's Garmin Connect Personal API key (their own data only). The key is
+    Fernet-encrypted like the actor keys; so is the 24 h bearer token cached from it."""
+
+    __tablename__ = "garmin_links"
+    __table_args__ = (_check("status", ("ok", "rejected")),)
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    encrypted_key: Mapped[str] = mapped_column(Text)
+    encrypted_token: Mapped[str | None] = mapped_column(Text)
+    token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(Text, default="ok")
+    # activities that started after this are "new" (offered for review); older ones
+    # are history, compared with the log only when asked
+    since: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    surveyed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class GarminActivity(Base):
+    """One activity on Garmin, as listed (nothing downloaded until it's saved): new
+    ones wait for a title, notes and photos; history is matched against the log."""
+
+    __tablename__ = "garmin_activities"
+    __table_args__ = (
+        UniqueConstraint("user_id", "garmin_id", name="garmin_activities_once"),
+        _check("state", GARMIN_STATES),
+        Index("garmin_activities_user_state", "user_id", "state"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    garmin_id: Mapped[int] = mapped_column(BigInteger)
+    start_time: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    kind: Mapped[str | None] = mapped_column(Text)  # Garmin's activity type key
+    name: Mapped[str | None] = mapped_column(Text)
+    distance_m: Mapped[float | None] = mapped_column(Float)
+    duration_s: Mapped[float | None] = mapped_column(Float)
+    state: Mapped[str] = mapped_column(Text)
+    # matched: the activity already in the log; saved: the one made from it
+    activity_id: Mapped[int | None] = mapped_column(
+        ForeignKey("activities.id", ondelete="SET NULL")
+    )
+    source_file_id: Mapped[int | None] = mapped_column(
+        ForeignKey("source_files.id", ondelete="SET NULL")
+    )
+    meta: Mapped[dict | None] = mapped_column(JSONB)  # what to save it with
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

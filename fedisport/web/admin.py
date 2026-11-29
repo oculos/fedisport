@@ -15,7 +15,8 @@ from fedisport.web.common import DB, render
 
 router = APIRouter()
 
-ADMIN_TABS = [("users", "People"), ("invites", "Invites"), ("site", "Site"), ("audit", "Log")]
+ADMIN_TABS = [("users", "People"), ("invites", "Invites"), ("site", "Site"),
+              ("terms", "Terms & privacy"), ("audit", "Log")]  # fmt: skip
 
 
 async def _me(request: Request, db) -> User:

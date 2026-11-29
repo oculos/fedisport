@@ -1,0 +1,60 @@
+{% set vis_label = {"public": "Everyone", "followers": "Followers", "private": "Only me"} %}
+<div id="garmin-history">
+  {% if surveying %}
+  <div class="garmin-progress" role="status" hx-get="/garmin/history" hx-trigger="every 3s" hx-target="#garmin-history" hx-swap="outerHTML">
+    <span class="spinner" aria-hidden="true"></span>
+    <span>Comparing your Garmin history with your log… {% if listed %}<strong>{{ listed }}</strong> Garmin activities listed so far.{% else %}starting.{% endif %} Nothing is imported.</span>
+  </div>
+  {% elif link.surveyed_at is none and not (by_state.get("missing") or by_state.get("matched")) %}
+  <p class="hint">Compare everything on Garmin with your log first: nothing is imported, you just see what's already here and what's missing.</p>
+  <form method="post" action="/settings/garmin/survey">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="btn btn-quiet" type="submit">Compare with my log</button>
+  </form>
+  {% if link.last_error %}<p class="alert" role="alert">{{ link.last_error }}</p>{% endif %}
+  {% else %}
+  {% set matched = by_state.get("matched", []) %}
+  {% set missing = by_state.get("missing", []) %}
+  <p><strong>{{ matched|length }}</strong> already in your log · <strong>{{ missing|length }}</strong> only on Garmin · compared {{ fmt.ago(link.surveyed_at) }}</p>
+
+  {% if missing %}
+  <details class="card" open>
+    <summary>Only on Garmin ({{ missing|length }})</summary>
+    <ul class="garmin-list">
+      {% for r in missing %}
+      <li><span>{{ r.start_time.strftime("%-d %b %Y %H:%M") }} · {{ r.name or r.kind }}{% if r.distance_m %} · {{ "%.2f"|format(r.distance_m / 1000) }} km{% endif %}</span>
+        <form method="post" action="/garmin/{{ r.id }}/skip" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="linkish" type="submit">Ignore</button></form></li>
+      {% endfor %}
+    </ul>
+    <form method="post" action="/garmin/history" class="form garmin-bulk">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>Import them as history, visible to
+        <select name="visibility">{% for v in visibilities %}<option value="{{ v }}"{% if v == "followers" %} selected{% endif %}>{{ vis_label[v] }}</option>{% endfor %}</select>
+      </label>
+      <p class="hint">Like a Strava import: they go in your log, but nobody is sent a new post for them.</p>
+      <div class="garmin-actions">
+        <button class="btn" type="submit" name="action" value="import">Import {{ missing|length }}</button>
+        <button class="btn btn-quiet" type="submit" name="action" value="ignore">Ignore all</button>
+      </div>
+    </form>
+  </details>
+  {% endif %}
+
+  {% if matched %}
+  <details class="card">
+    <summary>Already in your log ({{ matched|length }}): check a few</summary>
+    <ul class="garmin-list">
+      {% for r in matched[:200] %}
+      <li><span>{{ r.start_time.strftime("%-d %b %Y %H:%M") }} · {{ r.name or r.kind }}{% if r.distance_m %} · {{ "%.2f"|format(r.distance_m / 1000) }} km{% endif %}</span>
+        <span>= {% if r.activity_id %}<a href="/activities/{{ r.activity_id }}">{{ titles.get(r.activity_id, "your activity") }}</a>{% else %}(removed){% endif %}</span></li>
+      {% endfor %}
+    </ul>
+    {% if matched|length > 200 %}<p class="hint">and {{ matched|length - 200 }} more.</p>{% endif %}
+  </details>
+  {% endif %}
+  <form method="post" action="/settings/garmin/survey">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="linkish" type="submit">Compare again</button>
+  </form>
+  {% endif %}
+</div>

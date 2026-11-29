@@ -214,7 +214,7 @@ a.nav-user:hover { color: var(--accent); text-decoration: none; }
 .section-title { font-size: 1.15rem; margin: 0 0 .25rem; letter-spacing: -.01em; }
 .sub-title { font-size: .95rem; margin: 1.5rem 0 .25rem; }
 .hint { color: var(--ink-2); font-size: .9rem; margin: .25rem 0 .75rem; font-weight: 400; }
-.saved { color: var(--accent); font-weight: 600; font-size: .9rem; margin: 0 0 .5rem; }
+.saved, .success { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); color: var(--ink); border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); padding: .55rem 1rem; border-radius: var(--radius-sm); font-weight: 600; font-size: .9rem; margin: 0 0 .75rem; }
 .form textarea, .form select, .suggestion input, .suggestion select, .hide-start select {
   font: inherit; font-weight: 400; padding: .55rem .7rem; border-radius: var(--radius-sm);
   border: 1px solid var(--line); background: var(--paper); color: var(--ink); width: 100%;
@@ -377,6 +377,11 @@ a.nav-user:hover { color: var(--accent); text-decoration: none; }
 /* Danger zone */
 .danger-zone { margin-top: 1.5rem; border: 1px solid var(--line); border-radius: var(--radius); padding: .8rem 1.1rem; }
 .danger-zone summary { cursor: pointer; color: var(--ink-2); font-weight: 600; }
+.places { margin-top: 1.25rem; border-top: 1px solid var(--line); padding-top: .75rem; }
+.places > summary { cursor: pointer; display: flex; align-items: baseline; gap: .6rem; flex-wrap: wrap; }
+.places > summary .sub-title { margin: 0; }
+.places > summary small { color: var(--ink-2); }
+.places > summary strong { color: var(--warm); }
 .btn-danger { background: var(--warm); color: var(--surface); }
 
 /* Feed head + Add activity menu */
@@ -834,3 +839,24 @@ img.avatar { object-fit: cover; padding: 0; background: var(--accent-soft); }
 
 .comment-like { color: var(--ink-2); }
 .comment-like.on { color: var(--warm); }
+
+/* Garmin */
+.garmin-banner { margin: 0; padding: .5rem 1rem; text-align: center; font-weight: 600; background: color-mix(in srgb, var(--accent) 12%, var(--surface)); border-bottom: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); }
+.garmin-new { margin-bottom: 1rem; }
+.garmin-head { display: flex; flex-direction: column; gap: .15rem; margin-bottom: .75rem; }
+.garmin-head small { color: var(--ink-2); }
+.garmin-actions { display: flex; gap: .6rem; flex-wrap: wrap; }
+.garmin-list { list-style: none; padding: 0; margin: .5rem 0; }
+.garmin-list li { display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; padding: .35rem 0; border-bottom: 1px solid var(--line); font-size: .92rem; }
+.garmin-bulk { margin-top: .75rem; }
+.garmin-progress { display: flex; align-items: center; gap: .75rem; padding: .8rem 1rem; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--accent) 10%, var(--surface)); border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); }
+.spinner { flex: none; width: 1.1rem; height: 1.1rem; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--accent) 25%, transparent); border-top-color: var(--accent); animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
+
+/* terms */
+.terms-doc h2 { font-size: 1.15rem; margin: 1.5rem 0 .5rem; }
+.terms-doc ul { padding-left: 1.2rem; }
+.terms-doc li { margin: .35rem 0; }
+.terms-box { max-height: 22rem; overflow-y: auto; margin-bottom: 1rem; }
+.terms-editor { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .85rem; }

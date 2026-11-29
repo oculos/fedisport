@@ -48,6 +48,12 @@
           <span class="sr-only">People</span>
           {% if follow_requests %}<span class="nav-badge">{{ follow_requests }}<span class="sr-only"> waiting</span></span>{% endif %}
         </a>
+        {% if user.is_admin %}
+        <a href="/admin" class="nav-icon{% if path.startswith('/admin') %} current{% endif %}" title="Admin">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5c0 4.4 3 8.3 7 9.5 4-1.2 7-5.1 7-9.5V6z" /><path d="m9 12 2 2 4-4" /></svg>
+          <span class="sr-only">Admin</span>
+        </a>
+        {% endif %}
         <a href="/settings" class="nav-icon{% if path == '/settings' %} current{% endif %}" title="Settings">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>
           <span class="sr-only">Settings</span>
@@ -62,10 +68,13 @@
       {% endif %}
     </nav>
   </header>
+  {% if garmin_waiting and not path.startswith("/garmin") %}
+  <p class="garmin-banner" role="status"><a href="/garmin">{{ garmin_waiting }} new {{ "activity" if garmin_waiting == 1 else "activities" }} from Garmin: add notes and photos</a></p>
+  {% endif %}
   <main class="page">{% block content %}{% endblock %}</main>
   {% block scripts %}{% endblock %}
   <footer class="foot">Your data, your server. Federated with ActivityPub.
-    <nav class="foot-links"><a href="/about">About</a>{% if user %} · <a href="/invites">Invite a friend</a>{% if user.is_admin %} · <a href="/admin">Admin</a>{% endif %}{% endif %}</nav>
+    <nav class="foot-links"><a href="/about">About</a> · <a href="/terms">Terms &amp; privacy</a>{% if user %} · <a href="/invites">Invite a friend</a>{% endif %}</nav>
   </footer>
 </body>
 </html>

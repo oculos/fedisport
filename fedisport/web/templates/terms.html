@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Terms and privacy · {{ site.name }}{% endblock %}
+{% block content %}
+<article class="narrow terms-doc">
+  <h1 class="page-title">Terms and privacy</h1>
+  <p class="hint">Version {{ site.terms_version }}{% if site.terms_updated_at %}, updated {{ site.terms_updated_at.strftime("%-d %B %Y") }}{% endif %}</p>
+  {{ body }}
+</article>
+{% endblock %}

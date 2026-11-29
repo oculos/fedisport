@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}From Garmin · Fedisport{% endblock %}
+{% block content %}
+{% set vis_label = {"public": "Everyone", "followers": "Followers", "private": "Only me"} %}
+<section class="narrow">
+  <h1 class="page-title">From Garmin</h1>
+  {% for msg in flash %}<p class="success" role="status">{{ msg }}</p>{% endfor %}
+  {% if link.status != "ok" %}<p class="alert" role="alert">Garmin stopped accepting your key: it may have expired, or be invalid. <a href="/settings#garmin">Paste a new one in Settings</a>.</p>{% endif %}
+
+  {% set new = by_state.get("new", []) + by_state.get("failed", []) %}
+  <h2 class="section-title" id="new">New activities</h2>
+  {% if new %}
+  <p class="hint">Add a title, a few words and photos, then save: it's published like an upload, to whoever you choose.</p>
+  {% for r in new %}
+  <article class="card garmin-new">
+    <header class="garmin-head">
+      <strong>{{ r.name or (r.kind or "Activity")|replace("_", " ")|capitalize }}</strong>
+      <small>{{ r.start_time.strftime("%a %-d %b %Y · %H:%M") }} UTC{% if r.distance_m %} · {{ "%.2f"|format(r.distance_m / 1000) }} km{% endif %}{% if r.duration_s %} · {{ fmt.duration(r.duration_s) }}{% endif %}</small>
+    </header>
+    {% if r.state == "failed" %}<p class="alert" role="alert">Couldn't save it: {{ r.error }}. Try again.</p>{% endif %}
+    <form method="post" action="/garmin/{{ r.id }}/save" enctype="multipart/form-data" class="form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>Title <input name="title" maxlength="120" value="{{ r.name or '' }}"></label>
+      <label>Notes <textarea name="notes" rows="3" maxlength="5000" placeholder="How did it go?"></textarea></label>
+      <label>Photos <small>optional, up to 10</small> <input type="file" name="photos" accept="image/*" multiple></label>
+      <label>Who sees it
+        <select name="visibility">
+          {% for v in visibilities %}<option value="{{ v }}"{% if v == "followers" %} selected{% endif %}>{{ vis_label[v] }}</option>{% endfor %}
+        </select>
+      </label>
+      <div class="garmin-actions">
+        <button class="btn" type="submit">Save</button>
+      </div>
+    </form>
+    <form method="post" action="/garmin/{{ r.id }}/skip" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="linkish" type="submit">Don't import this one</button>
+    </form>
+  </article>
+  {% endfor %}
+  {% else %}
+  <p class="muted">Nothing waiting. Fedisport looks at Garmin when you use it (at most every 10 minutes).</p>
+  {% endif %}
+
+  {% set saving = by_state.get("saving", []) %}
+  {% if saving %}<p class="hint">{{ saving|length }} being fetched from Garmin…</p>{% endif %}
+
+  <h2 class="section-title" id="history">Your Garmin history</h2>
+  {% include "_garmin_history.html" %}
+</section>
+{% endblock %}

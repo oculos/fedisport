@@ -70,7 +70,26 @@ async def current_user(request: Request, db: AsyncSession) -> User | None:
 
         request.state.follow_requests = await pending_count(db, user.id)
         request.state.notifications = await unread_count(db, user.id)
+        from fedisport.domain import garmin
+
+        request.state.garmin_waiting = await garmin.maybe_check(db, user.id)
+        await _consent_gate(request, db, user)
     return user
+
+
+CONSENT_FREE = ("/consent", "/terms", "/about", "/auth/", "/settings", "/goodbye", "/static/")
+
+
+async def _consent_gate(request: Request, db: AsyncSession, user: User) -> None:
+    """Terms changed (or never agreed to): ask before anything else. Their data stays
+    theirs meanwhile: Settings (export, delete the account) is always reachable."""
+    if request.method != "GET" or request.url.path.startswith(CONSENT_FREE):
+        return
+    from fedisport.domain import terms
+    from fedisport.domain.admin import site as site_settings
+
+    if terms.needs_consent(user, await site_settings(db)):
+        raise HTTPException(status_code=303, headers={"Location": "/consent"})
 
 
 # --- invites -----------------------------------------------------------------------
@@ -137,6 +156,8 @@ async def complete_onboarding(
     privacy_trim_m: float = 500.0,
     tz: str = "UTC",
     accepted_rules: bool = False,
+    accepted_terms: bool = True,
+    hr_consent: bool = False,
 ) -> User:
     username = username.strip().lower()
     if not USERNAME_RE.match(username) or username in RESERVED:
@@ -162,6 +183,8 @@ async def complete_onboarding(
     site = await site_settings(db)
     if site.rules and not accepted_rules:
         raise OnboardingError("Please read and accept the rules")
+    if not accepted_terms:
+        raise OnboardingError("Please read and agree to the terms and privacy notice")
 
     first_user = not await db.scalar(select(func.count(User.id)))
     keys = generate_actor_keypair(get_settings().key_encryption_key.get_secret_value())
@@ -177,6 +200,9 @@ async def complete_onboarding(
         timezone=tz if valid_timezone(tz) else "UTC",
         profile_mode=site.default_profile_mode,
         rules_accepted_at=datetime.now(UTC) if site.rules else None,
+        terms_version=site.terms_version,
+        terms_accepted_at=datetime.now(UTC),
+        hr_consent=hr_consent,
     )
     db.add(user)
     await db.flush()

@@ -54,6 +54,12 @@
       <label class="choice-row"><input type="checkbox" name="accept_rules" value="1" required><span>I'll follow these rules</span></label>
     </fieldset>
     {% endif %}
+    <fieldset class="choice">
+      <legend>Terms and privacy</legend>
+      <p class="hint">How {{ site.name }} stores and shares your data, and your rights: <a href="/terms" target="_blank" rel="noopener">read the terms and privacy notice</a>.</p>
+      <label class="choice-row"><input type="checkbox" name="accept_terms" value="1" required><span>I agree to the terms and privacy notice</span></label>
+      <label class="choice-row"><input type="checkbox" name="heart_rate" value="yes"><span><strong>Optional:</strong> store the heart rate from my files. It's health data, kept only with this consent, shown only to me, and never sent to other servers. You can withdraw it in Settings, which deletes it.</span></label>
+    </fieldset>
     <button class="btn" type="submit">Create my profile</button>
   </form>
 </section>

@@ -21,6 +21,7 @@ from fedisport.domain.laps import to_rows as lap_rows
 from fedisport.domain.localtime import default_title, local_start
 from fedisport.domain.photos import attach_pending_photos
 from fedisport.domain.privacy import linestring, public_route, user_zones
+from fedisport.domain.terms import drop_heart_rate
 from fedisport.ingest.metrics import cumulative_distance, downsample, summarize
 from fedisport.ingest.model import ParseError, Sample
 from fedisport.ingest.parsers import parse
@@ -105,6 +106,8 @@ async def process_source_file(db: AsyncSession, source_file_id: int) -> Activity
         sf.status, sf.error = "failed", "This file needs too much memory to read"
         return None
 
+    if await db.scalar(select(User.hr_consent).where(User.id == sf.user_id)) is False:
+        drop_heart_rate(parsed.samples, parsed.laps)  # no consent: never stored
     s = summarize(parsed.samples, device=parsed.device)
     meta = sf.import_meta or {}
     if meta.get("sport"):  # the type chosen in the source app beats the file's guess
@@ -202,8 +205,10 @@ async def reprocess_activity(db: AsyncSession, activity: Activity) -> bool:
         return False
     sf = await db.get(SourceFile, activity.source_file_id)
     parsed = await run_cpu(parse, sf.filename, storage.get(sf.storage_key))
-    s = summarize(parsed.samples, device=parsed.device)
     user = await db.get(User, activity.user_id)
+    if user.hr_consent is False:
+        drop_heart_rate(parsed.samples, parsed.laps)
+    s = summarize(parsed.samples, device=parsed.device)
     zones = await user_zones(db, activity.user_id)
     route = None if parsed.indoor else linestring(parsed.samples)
     local = local_start(s.start_time, parsed.utc_offset_min, user.timezone)
@@ -263,6 +268,12 @@ async def backfill_laps(db: AsyncSession, batch: int = 25) -> int:
 
     # the whole batch at once: the CPU pool bounds how many parse in parallel
     results = await asyncio.gather(*(read(sf) for _, sf in rows))
+    owners = {a.user_id for a, _ in rows}
+    no_hr = set(
+        await db.scalars(select(User.id).where(User.id.in_(owners), User.hr_consent.is_(False)))
+    ) if owners else set()  # fmt: skip
     for (activity, _), laps in zip(rows, results, strict=True):
+        if activity.user_id in no_hr:
+            laps = [{k: v for k, v in lap.items() if k not in ("hr", "max_hr")} for lap in laps]
         activity.laps = laps
     return len(rows)

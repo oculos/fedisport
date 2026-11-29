@@ -1,0 +1,15 @@
+{% extends "admin_base.html" %}
+{% block admin %}
+{% if saved %}<p class="success" role="status">Saved. Version {{ site.terms_version }}: everyone is asked to agree at their next visit.</p>{% endif %}
+{% if missing %}<p class="alert" role="alert">Fill in what only you know before inviting people: {{ missing|join(", ") }}</p>{% endif %}
+<p class="hint">Version {{ site.terms_version }}{% if not site.terms %} (the built-in draft){% endif %}. Saving a different text makes a new version, and everyone is asked to agree again. Use <code>## </code> for headings, <code>- </code> for lists and <code>**bold**</code>. This draft follows how Fedisport works, but it isn't legal advice: have it checked for your situation.</p>
+<form method="post" action="/admin/terms" class="form card">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Terms and privacy notice <textarea name="body" rows="30" class="terms-editor">{{ body }}</textarea></label>
+  <div class="garmin-actions">
+    <button class="btn" type="submit">Save</button>
+    {% if site.terms %}<button class="btn btn-quiet" type="submit" name="reset" value="1">Back to the built-in draft</button>{% endif %}
+  </div>
+</form>
+<p><a href="/terms">See it as people do</a></p>
+{% endblock %}

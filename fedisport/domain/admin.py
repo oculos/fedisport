@@ -94,6 +94,22 @@ async def save_site(
         await audit(db, admin, "site_settings", fields=changed)
 
 
+async def save_terms(db: AsyncSession, admin: User, body: str, domain: str) -> None:
+    """A different text is a new version: everyone agrees again at their next visit.
+    Empty, or the built-in draft: back to the draft (kept up to date with the site)."""
+    from fedisport.domain import terms
+
+    _need_admin(admin)
+    s = await site(db)
+    body = body.replace("\r\n", "\n").strip()[:50_000]
+    before = terms.current(s, domain).strip()
+    new = None if not body or body == terms.default_terms(s, domain).strip() else body
+    if (new or terms.default_terms(s, domain).strip()) == before:
+        return
+    s.terms, s.terms_version, s.terms_updated_at = new, s.terms_version + 1, datetime.now(UTC)
+    await audit(db, admin, "terms", version=s.terms_version)
+
+
 # --- people ---------------------------------------------------------------------------
 
 

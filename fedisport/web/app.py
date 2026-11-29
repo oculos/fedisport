@@ -25,6 +25,7 @@ from fedisport.web import account as account_routes
 from fedisport.web import activities as activity_routes
 from fedisport.web import admin as admin_routes
 from fedisport.web import federation as federation_routes
+from fedisport.web import garmin as garmin_routes
 from fedisport.web import gear as gear_routes
 from fedisport.web import imports as import_routes
 from fedisport.web import interactions as interaction_routes
@@ -36,6 +37,7 @@ from fedisport.web import remote as remote_routes
 from fedisport.web import search as search_routes
 from fedisport.web import settings as settings_routes
 from fedisport.web import social as social_routes
+from fedisport.web import terms as terms_routes
 from fedisport.web.common import DB, HERE, render
 from fedisport.web.feed import feed_page
 from fedisport.web.filters import Filters, filter_bar, sport_chips
@@ -106,6 +108,8 @@ def create_app(with_queue: bool = True) -> FastAPI:
     app.include_router(search_routes.router)
     app.include_router(remote_routes.router)
     app.include_router(federation_routes.router)
+    app.include_router(garmin_routes.router)
+    app.include_router(terms_routes.router)
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
@@ -227,6 +231,8 @@ def create_app(with_queue: bool = True) -> FastAPI:
         privacy_trim_m: Annotated[int, Form()] = 500,
         timezone: Annotated[str, Form()] = "UTC",
         accept_rules: Annotated[str, Form()] = "",
+        accept_terms: Annotated[str, Form()] = "",
+        heart_rate: Annotated[str, Form()] = "",
     ):
         oidc.check_csrf(request, csrf)
         pending = request.session.get("pending")
@@ -244,6 +250,8 @@ def create_app(with_queue: bool = True) -> FastAPI:
                 privacy_trim_m,
                 timezone,
                 accepted_rules=bool(accept_rules),
+                accepted_terms=bool(accept_terms),
+                hr_consent=heart_rate == "yes",
             )
             await db.commit()
         except oidc.OnboardingError as exc:

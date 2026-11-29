@@ -108,6 +108,15 @@ class KeycloakAdmin:
             realm = (await c.get("")).json()
             can_email = bool(email) and bool((realm.get("smtpServer") or {}).get("host"))
             password = None if can_email else _one_time_password()
+            # say which one is taken (Keycloak answers 409 for either)
+            for field, value, why in (
+                ("username", username, "That handle is taken"),
+                ("email", email, "That email address already has an account here: sign in instead"),
+            ):
+                if value:
+                    found = await c.get("/users", params={field: value, "exact": "true", "max": 1})
+                    if found.status_code == 200 and found.json():
+                        raise IdpError(why)
             body = {
                 "username": username,
                 "enabled": True,
