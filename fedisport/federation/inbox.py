@@ -92,6 +92,8 @@ async def receive_forwarded(db: AsyncSession, forwarder: Actor, activity: dict) 
     there. Never forwarded again. False if it isn't something we take forwarded."""
     kind, obj = activity.get("type"), activity.get("object")
     author_uri, oid = activity.get("actor"), _first(obj)
+    if kind in ("Like", "Undo"):
+        return await _forwarded_like(db, forwarder, activity)
     if kind not in ("Create", "Update") or not isinstance(author_uri, str) or not oid:
         return False
     if isinstance(obj, dict) and obj.get("type") not in (None, "Note"):
@@ -101,12 +103,16 @@ async def receive_forwarded(db: AsyncSession, forwarder: Actor, activity: dict) 
         return True
     sign = await instance.signer(db)
     try:
-        doc, came_from = await fetch.get_json(oid, signer=sign)
+        if await _vouched(db, forwarder, obj, author_uri):
+            doc = obj  # a reply to the forwarder's own comment: it got it, signed
+        else:
+            doc, came_from = await fetch.get_json(oid, signer=sign)
+            if (urlsplit(came_from).hostname or "").lower() != host:
+                return True
         if (
             doc.get("id") != oid
             or doc.get("type") != "Note"
             or _first(doc.get("attributedTo")) != author_uri
-            or (urlsplit(came_from).hostname or "").lower() != host
         ):
             return True
         author = await db.scalar(
@@ -122,7 +128,64 @@ async def receive_forwarded(db: AsyncSession, forwarder: Actor, activity: dict) 
     return True
 
 
+async def _vouched(db: AsyncSession, forwarder: Actor, obj, author_uri: str) -> bool:
+    """Is obj (embedded) a reply to a comment in one of our threads that is from the
+    forwarder's server? Then that server received it, signed by its author, and may pass
+    it on: a followers-only reply can't be fetched from its author's server to check."""
+    from fedisport.db.models import Comment
+
+    if not isinstance(obj, dict) or _first(obj.get("attributedTo")) != author_uri:
+        return False
+    target = _first(obj.get("inReplyTo"))
+    c = await db.scalar(select(Comment).where(Comment.ap_id == target)) if target else None
+    fwd = (urlsplit(forwarder.uri).hostname or "").lower()
+    return c is not None and (urlsplit(c.ap_id).hostname or "").lower() == fwd
+
+
+async def _forwarded_like(db: AsyncSession, forwarder: Actor, activity: dict) -> bool:
+    """A like (or its undo) of a comment in one of our threads, forwarded by the server
+    the comment is from: it got the like (Mastodon sends likes to the author only), and
+    only it may vouch for likes of its own comment. False if it isn't such a thing."""
+    from fedisport.db.models import Comment
+
+    kind, liker_uri = activity.get("type"), activity.get("actor")
+    like = activity if kind == "Like" else activity.get("object")
+    if not isinstance(like, dict) or like.get("type") != "Like" or not isinstance(liker_uri, str):
+        return False
+    if like.get("actor") not in (None, liker_uri):
+        return True
+    target = _first(like.get("object"))
+    c = await db.scalar(select(Comment).where(Comment.ap_id == target)) if target else None
+    fwd_host = (urlsplit(forwarder.uri).hostname or "").lower()
+    if c is None or (urlsplit(c.ap_id).hostname or "").lower() != fwd_host:
+        return True
+    liker = await db.scalar(select(Actor).where(Actor.uri == liker_uri, Actor.user_id.is_(None)))
+    if liker is None:
+        try:
+            sign = await instance.signer(db)
+            adoc, uri = await lookup._actor_doc(liker_uri, signer=sign)
+            liker = await lookup.remember(db, adoc, uri)
+        except FetchError as e:
+            log.info("forwarded like by %s: %s", liker_uri, e)
+            return True
+    if kind == "Like":
+        await replies.receive_like(db, liker, like if like is activity else activity)
+    else:
+        await replies.receive_undo_like(db, liker, like)
+    return True
+
+
 async def receive(db: AsyncSession, sender: Actor, activity: dict) -> None:
+    obj = activity.get("object")
+    log.info(
+        "inbox: %s %s from %s%s",
+        activity.get("type"),
+        activity.get("id"),
+        sender.uri,
+        f" (object {obj.get('type')} {obj.get('id')}, in reply to {obj.get('inReplyTo')})"
+        if isinstance(obj, dict)
+        else f" (object {obj})",
+    )
     if activity.get("actor") != sender.uri:
         if await receive_forwarded(db, sender, activity):
             return
@@ -150,7 +213,9 @@ async def receive(db: AsyncSession, sender: Actor, activity: dict) -> None:
         elif isinstance(obj, str) and not await replies.receive_undo_like(db, sender, obj):
             await social.receive_undo_follow(db, sender, {"id": obj})
     elif kind in ("Create", "Update") and isinstance(obj, dict) and obj.get("type") == "Note":
-        handled, ours = await replies.receive_reply(db, sender, obj, update=kind == "Update")
+        handled, ours = await replies.receive_reply(
+            db, sender, obj, update=kind == "Update", activity=activity
+        )
         if ours:
             from fedisport.federation import conversation
 

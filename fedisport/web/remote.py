@@ -340,6 +340,35 @@ async def remote_comment(
     return RedirectResponse(f"/remote/{ra_id}#comments", status_code=303)
 
 
+@router.post("/remote/{ra_id:int}/comments/like")
+async def remote_comment_like(
+    request: Request, db: DB, ra_id: int, csrf: Annotated[str, Form()],
+    note: Annotated[str, Form()], author: Annotated[str | None, Form()] = None,
+    on: Annotated[bool, Form()] = False, uid: int = oidc.RequireUser,
+):  # fmt: skip
+    """Like (or unlike) a comment in a thread elsewhere: told to the thread's server, and
+    to the commenter's when that's yet another one we know (Mastodon: a favourite)."""
+    oidc.check_csrf(request, csrf)
+    me = await db.get(User, uid)
+    ra, actor = await _one(db, ra_id, me)
+    why = _like_rule(me, ra)
+    if why:
+        raise HTTPException(400, why)
+    if not note.startswith("https://") or author == social.actor_uri(me.username):
+        raise HTTPException(400, "You can't like your own comment")
+    activity = conversation.remote_comment_like(me, note, on)
+    theirs = None
+    if author and author != actor.uri:
+        theirs = await db.scalar(select(Actor).where(Actor.uri == author, Actor.user_id.is_(None)))
+    await db.commit()
+    origin = actor.shared_inbox or actor.inbox
+    ok = await conversation.send_now(origin, activity, me)
+    if theirs is not None and (theirs.shared_inbox or theirs.inbox) != origin:
+        ok = await conversation.send_now(theirs.shared_inbox or theirs.inbox, activity, me) and ok
+    await _sent(request, ok, actor.domain)
+    return RedirectResponse(f"/remote/{ra_id}#comments", status_code=303)
+
+
 @router.post("/remote/{ra_id:int}/comments/delete")
 async def remote_uncomment(
     request: Request, db: DB, ra_id: int, csrf: Annotated[str, Form()],

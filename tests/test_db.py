@@ -3619,7 +3619,9 @@ def test_comments_here_reach_the_servers_in_the_conversation(web, monkeypatch):
 def test_likes_and_comments_on_a_workout_elsewhere(web, monkeypatch):
     import anyio
 
+    from fedisport import jobs
     from fedisport.config import get_settings
+    from fedisport.crypto import load_private_key
     from fedisport.federation import fetch
 
     ids = anyio.run(_seed_fed)
@@ -3676,8 +3678,18 @@ def test_likes_and_comments_on_a_workout_elsewhere(web, monkeypatch):
                                                    "preferredUsername": "fed_open"}}]}  # fmt: skip
     social = web.get(path + "/social").text
     assert "Thanks for coming" in social and "Brutal hills!" in social
-    assert "@rita@far.example" in social and social.count('name="note"') == 1  # only ours
-    assert "♥ 3" in social
+    assert "@rita@far.example" in social and social.count("/comments/delete") == 1  # only ours
+    assert "♥ 3" in social and social.count("/comments/like") == 1  # rita's, not ours
+    web.post(path + "/comments/like", data={"csrf": token, "note": rita_c, "author": far.uri})
+    inbox, cl = posted.pop()
+    assert inbox == "https://far.example/inbox" and cl["type"] == "Like" and cl["object"] == rita_c
+    far.extra[n["replies"]]["orderedItems"][0]["likes"] = {"totalItems": 1, "items": [me_uri]}
+    social = web.get(path + "/social").text
+    assert 'class="linkish comment-like on"' in social and 'name="on" value="true"' in social
+    web.post(path + "/comments/like", data={"csrf": token, "note": rita_c, "author": far.uri,
+                                            "on": "true"})  # fmt: skip
+    undo_cl = posted.pop()[1]
+    assert undo_cl["type"] == "Undo" and undo_cl["object"]["object"] == rita_c
 
     web.post(path + "/comments", data={"csrf": token, "body": "Again soon", "reply_to": rita_c})
     assert posted.pop()[1]["object"]["inReplyTo"] == rita_c
@@ -3697,8 +3709,24 @@ def test_likes_and_comments_on_a_workout_elsewhere(web, monkeypatch):
     note_path = c["id"].split("://", 1)[1].split("/", 1)[1]
     assert web.get("/" + note_path, headers=AP).json()["content"] == c["content"]
     assert "_body" not in c
-    mlike = {"id": "https://far.example/l/rc", "type": "Like", "actor": far.uri, "object": c["id"]}
-    assert far.post(web, "/inbox", mlike).status_code == 202
+    queued = []
+
+    async def queue(inbox, activity, sender_id):
+        queued.append((inbox, activity))
+
+    monkeypatch.setattr(jobs, "enqueue_delivery", queue)
+    mlike = {"id": "https://masto.example/l/rc", "type": "Like", "actor": far.masto["id"],
+             "object": c["id"]}  # fmt: skip
+    kek, _, other = _FarServer._keys
+    mkey, mid = load_private_key(kek, other.encrypted_private), far.masto["publicKey"]["id"]
+    assert far.post(web, "/inbox", mlike, key=mkey, key_id=mid).status_code == 202
+    assert queued == [("https://far.example/inbox", mlike)]  # forwarded to the thread's
+    mreply = {"id": "https://masto.example/n/rc", "type": "Note", "attributedTo": far.masto["id"],
+              "inReplyTo": c["id"], "content": "<p>Thanks</p>"}  # fmt: skip
+    mcreate = {"id": "https://masto.example/c/rc", "type": "Create", "actor": far.masto["id"],
+               "object": mreply}  # fmt: skip
+    far.post(web, "/inbox", mcreate, key=mkey, key_id=mid)
+    assert queued[-1] == ("https://far.example/inbox", mcreate)  # the reply too
     notes_page = web.get("/notifications").text
     assert "liked your comment on <em>Hill reps</em>" in notes_page and path in notes_page
     web.post(path + "/comments/delete", data={"csrf": token, "note": c["id"]})
@@ -3770,6 +3798,7 @@ def test_comments_can_be_liked_here_and_from_elsewhere(web, monkeypatch):
     replies = web.get(page_url + "/replies", headers={"Accept": "application/activity+json"})
     by = {i["id"]: i for i in replies.json()["orderedItems"]}
     assert by[f"{base}/comments/{mine}"]["likes"]["totalItems"] == 1
+    assert by[f"{base}/comments/{mine}"]["likes"]["items"] == [far.uri]
     far.post(web, "/inbox", {"id": "https://far.example/u/cl", "type": "Undo", "actor": far.uri,
                              "object": like})  # fmt: skip
     assert "♥ 1" not in web.get(page_url).text
@@ -3785,6 +3814,23 @@ def test_comments_can_be_liked_here_and_from_elsewhere(web, monkeypatch):
     web.post(f"/comments/{ritas}/like", data={"csrf": _token(web)})
     undo = sent.pop()[1]
     assert undo["type"] == "Undo" and undo["object"]["id"] == sent_like["id"]
+
+    # max (Mastodon) likes rita's comment: his server tells hers, hers forwards it here
+    from fedisport.crypto import load_private_key
+
+    mlike = {"id": "https://masto.example/l/fwd", "type": "Like", "actor": far.masto["id"],
+             "object": reply["id"]}  # fmt: skip
+    assert far.post(web, "/inbox", mlike).status_code == 202  # signed by far.example
+    assert "♥ 1" in web.get(page_url).text
+    far.post(web, "/inbox", {"id": "https://masto.example/u/fwd", "type": "Undo",
+                             "actor": far.masto["id"], "object": mlike})  # fmt: skip
+    assert "♥ 1" not in web.get(page_url).text
+    # ...but max's server can't vouch for likes of rita's comment
+    kek, _, other = _FarServer._keys
+    mkey, mid = load_private_key(kek, other.encrypted_private), far.masto["publicKey"]["id"]
+    fake = {**mlike, "id": "https://masto.example/l/fake", "actor": far.uri}
+    far.post(web, "/inbox", fake, key=mkey, key_id=mid)
+    assert "♥ 1" not in web.get(page_url).text
 
 
 def test_replies_are_forwarded_to_the_rest_of_the_conversation(web, monkeypatch):
@@ -3859,3 +3905,24 @@ def test_replies_are_forwarded_to_the_rest_of_the_conversation(web, monkeypatch)
     far.post(web, "/inbox", {**create, "id": "https://far.example/c/fw4", "object": fake},
              key=mkey, key_id=mid)  # fmt: skip
     assert "Made up" not in web.get(f"/activities/{acts['pub']}").text
+
+    far.post(
+        web,
+        "/inbox",
+        {
+            "id": "https://masto.example/f/fw",
+            "type": "Follow",
+            "actor": far.masto["id"],
+            "object": f"{base}/users/fed_open",
+        },
+        key=mkey,
+        key_id=mid,
+    )  # fmt: skip  (comments here are for followers)
+    # max answers rita's comment (followers-only: nobody else can fetch it); his server
+    # sends it to hers, and hers, which got it signed, forwards it here
+    answer = {"id": "https://masto.example/n/fw5", "type": "Note", "attributedTo": far.masto["id"],
+              "inReplyTo": reply["id"], "to": [far.masto["id"] + "/followers"],
+              "content": "<p>Private-ish answer</p>"}  # fmt: skip
+    far.post(web, "/inbox", {"id": "https://masto.example/c/fw5", "type": "Create",
+                             "actor": far.masto["id"], "object": answer})  # fmt: skip
+    assert "Private-ish answer" in web.get(f"/activities/{acts['pub']}").text

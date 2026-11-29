@@ -6,6 +6,7 @@ comment setting decides who may comment (everyone, followers, nobody). Comments 
 kept as plain text.
 """
 
+import logging
 import re
 from datetime import UTC, datetime
 
@@ -17,6 +18,7 @@ from fedisport.db.models import Activity, Actor, Comment, CommentLike, Follow, L
 from fedisport.domain.interactions import MAX_COMMENT, notify
 from fedisport.federation import lookup, notes
 
+log = logging.getLogger(__name__)
 _LEADING_MENTIONS = re.compile(r"^(?:@[\w.-]+(?:@[\w.-]+)?[\s,:]*)+")
 
 
@@ -77,7 +79,7 @@ async def _receive_comment_like(db: AsyncSession, sender: Actor, activity: dict)
     target = lookup._first(activity.get("object"))
     c = await _comment(db, target)
     if c is None:
-        await _about_remote_comment(db, sender, target, "comment_like")
+        await _about_remote_comment(db, sender, target, "comment_like", activity)
         return
     if c.deleted_at is not None or c.author_id == sender.id:
         return
@@ -100,9 +102,12 @@ async def _receive_comment_like(db: AsyncSession, sender: Actor, activity: dict)
         await notify(db, author.user_id, "comment_like", sender, activity_id=a.id, comment_id=c.id)
 
 
-async def _about_remote_comment(db: AsyncSession, sender: Actor, target, kind: str) -> bool:
+async def _about_remote_comment(
+    db: AsyncSession, sender: Actor, target, kind: str, activity: dict | None = None
+) -> bool:
     """A like of (or reply to) a comment of ours on a workout elsewhere: we keep no
-    count (its thread is on that server), but its author hears of it."""
+    count, but its author hears of it, and a like is forwarded to the thread's server,
+    which keeps the count (Mastodon sends a like only to the comment's author)."""
     from fedisport.db.models import Notification
     from fedisport.federation.conversation import remote_comment_for
 
@@ -119,7 +124,19 @@ async def _about_remote_comment(db: AsyncSession, sender: Actor, target, kind: s
     )
     if not told or kind == "reply":
         await notify(db, rc.user_id, kind, sender, remote_activity_id=rc.remote_activity_id)
+    if activity is not None:  # the thread's server keeps the count, and the thread
+        await _to_thread_server(db, rc, activity)
     return True
+
+
+async def _to_thread_server(db: AsyncSession, rc, activity: dict) -> None:
+    from fedisport import jobs
+    from fedisport.db.models import RemoteActivity
+
+    ra = await db.get(RemoteActivity, rc.remote_activity_id)
+    owner = await db.get(Actor, ra.actor_id) if ra else None
+    if owner is not None:
+        await jobs.enqueue_delivery(owner.shared_inbox or owner.inbox, activity, rc.user_id)
 
 
 async def receive_undo_like(db: AsyncSession, sender: Actor, obj) -> bool:
@@ -143,6 +160,15 @@ async def receive_undo_like(db: AsyncSession, sender: Actor, obj) -> bool:
                 delete(Like).where(Like.activity_id == found[0].id, Like.actor_id == sender.id)
             )
             return True
+        from fedisport.federation.conversation import remote_comment_for
+
+        rc = await remote_comment_for(db, lookup._first(obj.get("object")))
+        if rc is not None:  # their like of our comment elsewhere: the thread's server
+            undo_id = f"{lookup._first(obj.get('id')) or sender.uri}#undo"
+            undo = {"@context": "https://www.w3.org/ns/activitystreams", "id": undo_id,
+                    "type": "Undo", "actor": sender.uri, "object": obj}  # fmt: skip
+            await _to_thread_server(db, rc, undo)
+            return True
         c = await _comment(db, lookup._first(obj.get("object")))
         if c is not None:
             await db.execute(
@@ -163,7 +189,7 @@ def _body(obj: dict) -> str:
 
 
 async def receive_reply(
-    db: AsyncSession, sender: Actor, obj: dict, update: bool
+    db: AsyncSession, sender: Actor, obj: dict, update: bool, activity: dict | None = None
 ) -> tuple[bool, int | None]:
     """A Note answering one of our activities (or a comment on one). Returns (it was such
     a reply, whether or not we kept it; the activity whose conversation should hear of it
@@ -188,7 +214,7 @@ async def receive_reply(
         if parent is None and (local := notes.local_comment(target)):
             parent = await db.get(Comment, local)
         if parent is None:
-            if not update and await _about_remote_comment(db, sender, target, "reply"):
+            if not update and await _about_remote_comment(db, sender, target, "reply", activity):
                 return True, None  # answers our comment on a workout elsewhere
             return False, None  # a reply to something that isn't ours
         a = await db.get(Activity, parent.activity_id)
@@ -197,12 +223,15 @@ async def receive_reply(
     if existing is not None:
         return True, None
     if not await notes.may_fetch(db, a, owner, sender):
+        log.info("reply %s: %s may not see activity %s", oid, sender.uri, a.id)
         return True, None
     policy = a.comment_policy
     if policy == "nobody" or (policy == "followers" and not await _follows(db, sender, owner)):
+        log.info("reply %s: comments on activity %s are %s", oid, a.id, policy)
         return True, None
     body = _body(obj)
     if not body:
+        log.info("reply %s: nothing left after the mentions", oid)
         return True, None
     c = Comment(
         activity_id=a.id,

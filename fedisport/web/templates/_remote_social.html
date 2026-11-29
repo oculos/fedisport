@@ -9,7 +9,16 @@
   </div>
   <div class="comment-body">{{ c.body }}</div>
   <div class="comment-actions">
-    {% if c.likes %}<span class="comment-like" title="{{ c.likes }} {{ 'like' if c.likes == 1 else 'likes' }}">♥ {{ c.likes }}</span>{% endif %}
+    {% if like_rule is none and not c.author.mine %}
+    <form method="post" action="/remote/{{ ra_id }}/comments/like">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="note" value="{{ c.id }}">
+      <input type="hidden" name="author" value="{{ c.author.uri }}">
+      {% if c.liked %}<input type="hidden" name="on" value="true">{% endif %}
+      <button class="linkish comment-like{% if c.liked %} on{% endif %}" type="submit" aria-pressed="{{ 'true' if c.liked else 'false' }}" aria-label="{{ 'Unlike' if c.liked else 'Like' }} this comment">♥{% if c.likes %} {{ c.likes }}{% endif %}</button>
+    </form>
+    {% elif c.likes %}<span class="comment-like" title="{{ c.likes }} {{ 'like' if c.likes == 1 else 'likes' }}">♥ {{ c.likes }}</span>
+    {% endif %}
     {% if comment_rule is none %}
     <details class="comment-reply-form">
       <summary>Reply</summary>

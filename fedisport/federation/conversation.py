@@ -244,6 +244,20 @@ async def replies_collection(db: AsyncSession, a: Activity) -> dict:
     from fedisport.domain.interactions import comment_like_counts
 
     counts = await comment_like_counts(db, by_id)
+    likers: dict[int, list[str]] = {}
+    if by_id:
+        from fedisport.db.models import CommentLike
+
+        for cid, uri, username in (
+            await db.execute(
+                select(CommentLike.comment_id, Actor.uri, User.username)
+                .join(Actor, Actor.id == CommentLike.actor_id)
+                .outerjoin(User, User.id == Actor.user_id)
+                .where(CommentLike.comment_id.in_(list(by_id)))
+                .order_by(CommentLike.created_at)
+            )
+        ).all():
+            likers.setdefault(cid, []).append(social.actor_uri(username) if username else uri)
     items = []
     for c, actor, user in rows:
         if user is not None and not publish.published(user):
@@ -259,7 +273,12 @@ async def replies_collection(db: AsyncSession, a: Activity) -> dict:
                 "inReplyTo": notes.comment_id(parent) if parent else notes.note_id(a),
                 "published": _iso(c.created_at),
                 "content": html(c.body),
-                "likes": {"type": "Collection", "totalItems": counts.get(c.id, 0)},
+                # who: so another server can show its own people whether they liked it
+                "likes": {
+                    "type": "Collection",
+                    "totalItems": counts.get(c.id, 0),
+                    "items": likers.get(c.id, [])[:100],
+                },  # fmt: skip
             }
         )
     return {
@@ -373,6 +392,8 @@ async def remote_thread(ra: RemoteActivity, me_uri: str, signer, db=None) -> dic
             continue
         likes = it.get("likes")
         n = likes.get("totalItems") if isinstance(likes, dict) else None
+        who = likes.get("items") if isinstance(likes, dict) else None
+        liked = isinstance(who, list) and me_uri in who
         rows.append(
             SimpleNamespace(
                 id=it["id"],
@@ -382,6 +403,7 @@ async def remote_thread(ra: RemoteActivity, me_uri: str, signer, db=None) -> dic
                 when=_time(it.get("published")),
                 replying_to=None,
                 likes=n if isinstance(n, int) and n > 0 else 0,
+                liked=liked,
             )
         )
     by_id = {r.id: r for r in rows}
@@ -554,3 +576,16 @@ async def remote_comment_for(db: AsyncSession, url) -> RemoteComment | None:
     return await db.scalar(
         select(RemoteComment).where(RemoteComment.ap_id == url, RemoteComment.deleted_at.is_(None))
     )
+
+
+def remote_comment_like(me: User, note_id: str, on: bool) -> dict:
+    """A Like of a comment in a thread elsewhere, or (on: liked already) its Undo, which
+    names the like by what it liked: we don't keep these here, the thread's server does."""
+    from fedisport.federation import outbox
+
+    me_uri = social.actor_uri(me.username)
+    like = {"type": "Like", "actor": me_uri, "object": note_id}
+    if not on:
+        return {"@context": AS, "id": outbox.new_id(me_uri, "like"), **like}
+    return {"@context": AS, "id": outbox.new_id(me_uri, "undo"), "type": "Undo",
+            "actor": me_uri, "object": like}  # fmt: skip
