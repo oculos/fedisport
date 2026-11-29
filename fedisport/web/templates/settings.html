@@ -153,6 +153,7 @@
   <p>
     <a class="btn btn-small" href="/auth/action/passkey">Add a passkey</a>
     {% if not otps %}<a class="btn btn-small btn-quiet" href="/auth/action/otp">Set up an authenticator app</a>{% endif %}
+    {% if account_signing_in %}<a class="btn btn-small btn-quiet" href="{{ account_signing_in }}" rel="noopener">All sign-in options</a>{% endif %}
   </p>
   <p class="hint">A passkey signs you in with your fingerprint, face or device PIN, no password needed. An authenticator app adds a code after your password. Forgot your password? Sign out, and the sign-in page can email you a link.</p>
   {% endif %}

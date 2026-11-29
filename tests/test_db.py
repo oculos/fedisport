@@ -2135,6 +2135,7 @@ def test_settings_show_how_you_sign_in(web, monkeypatch):
     assert "<strong>Passkey</strong> <small>MacBook · added" in page
     assert "/auth/action/remove?credential=pk-1" in page  # a password is left
     assert "/auth/action/passkey" in page and "/auth/action/otp" in page
+    # (the account page link needs FEDISPORT_IDP_ADMIN=keycloak, which tests don't set)
     assert "Change</a>" in page
 
     # Keycloak can't be reached: Settings still opens, with the plain password link

@@ -69,6 +69,17 @@ async def set_theme(
 # --- settings page -------------------------------------------------------------------
 
 
+def account_signing_in() -> str | None:
+    """Keycloak's own page for every sign-in method (recovery codes and security keys
+    too), when that's the provider: its issuer is the realm's URL."""
+    from fedisport.config import get_settings
+
+    st = get_settings()
+    if st.idp_admin != "keycloak" or not st.oidc_issuer:
+        return None
+    return f"{st.oidc_issuer.rstrip('/')}/account/account-security/signing-in"
+
+
 async def sign_in_methods(user: User):
     """(how they sign in, or None when the provider can't tell us)."""
     from fedisport.auth.idp_admin import get_idp_admin
@@ -107,6 +118,7 @@ async def settings_page(request: Request, db: DB, uid: int = oidc.RequireUser):
             "radius_choices": privacy.RADIUS_CHOICES,
             "saved": request.query_params.get("saved"),
             "methods": await sign_in_methods(user),
+            "account_signing_in": account_signing_in(),
             "flash": request.session.pop("flash", []),
             "export": await latest_export(db, uid),
             "data_flash": request.session.pop("data_flash", []),
