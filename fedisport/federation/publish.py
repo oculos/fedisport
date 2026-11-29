@@ -79,6 +79,10 @@ def person(user: User) -> dict:
         "discoverable": False,
         "publicKey": {"id": f"{uri}#main-key", "owner": uri, "publicKeyPem": user.public_key_pem},
     }
+    if user.also_known_as:
+        doc["alsoKnownAs"] = list(user.also_known_as)
+    if user.moved_to:
+        doc["movedTo"] = user.moved_to
     if user.created_at:
         doc["published"] = user.created_at.isoformat().replace("+00:00", "Z")
     if avatar_url(user):

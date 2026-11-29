@@ -206,6 +206,44 @@
   {% endif %}
 </section>
 
+<section class="card settings-section" id="moving">
+  <h2 class="section-title">Moving accounts</h2>
+  {% for ok, msg in move_flash %}<p class="{{ 'success' if ok else 'alert' }}" role="status">{{ msg }}</p>{% endfor %}
+
+  {% if user.moved_to %}
+  <p><strong>This account has moved</strong> to <a href="{{ user.moved_to }}" rel="noopener">{{ user.moved_to }}</a>{% if user.moved_at %} ({{ user.moved_at.strftime("%-d %b %Y") }}){% endif %}. Your profile says so, and nobody new can follow it. Your activities stay here until you delete them.</p>
+  <form method="post" action="/settings/move/cancel" class="inline">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="linkish" type="submit">Undo: this profile no longer says it moved</button>
+  </form>
+  {% else %}
+  <h3 class="sub-title">Moving here from another account</h3>
+  <p class="hint">Add your old account (Mastodon, another Fedisport…) as an alias. Then start the move on the old server: its followers come along to this account. To bring your activities, export them there and import them here.</p>
+  {% if aliases %}
+  <ul class="garmin-list">
+    {% for uri in aliases %}
+    <li><span>{{ uri }}</span>
+      <form method="post" action="/settings/aliases/remove" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="uri" value="{{ uri }}"><button class="linkish" type="submit">Remove</button></form></li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  <form method="post" action="/settings/aliases" class="form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Your old account <input name="account" placeholder="@you@mastodon.social" autocomplete="off" spellcheck="false" required></label>
+    <button class="btn btn-quiet" type="submit">Add as an alias</button>
+  </form>
+
+  <h3 class="sub-title">Moving this account somewhere else</h3>
+  <p class="hint">First, on your new account, add this one (<strong>@{{ user.username }}@{{ domain }}</strong>) as an alias. Then name the new account here: your followers' servers are told, and they follow the new one instead. Export your activities first (Your data) if you want to take them along.</p>
+  <form method="post" action="/settings/move" class="form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Your new account <input name="account" placeholder="@you@fedisport.eu" autocomplete="off" spellcheck="false" required></label>
+    <label class="choice-row"><input type="checkbox" name="confirm" value="1" required><span>Move my followers there. This profile will say it has moved, and can't be followed any more.</span></label>
+    <button class="btn btn-danger" type="submit">Move my account</button>
+  </form>
+  {% endif %}
+</section>
+
 <section class="card settings-section" id="data">
   <h2 class="section-title">Your data</h2>
   {% for msg in data_flash %}<p class="alert" role="alert">{{ msg }}</p>{% endfor %}

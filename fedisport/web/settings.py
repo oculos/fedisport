@@ -7,6 +7,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import delete, func, select
 
 from fedisport.auth import oidc
+from fedisport.config import get_settings
 from fedisport.db.models import Activity, User
 from fedisport.db.models import PrivacyZone as ZoneRow
 from fedisport.domain import avatars, privacy, social
@@ -123,6 +124,9 @@ async def settings_page(request: Request, db: DB, uid: int = oidc.RequireUser):
             "methods": await sign_in_methods(user),
             **await garmin_settings(db, uid),
             "garmin_flash": request.session.pop("garmin_flash", []),
+            "move_flash": request.session.pop("move_flash", []),
+            "aliases": list(user.also_known_as or []),
+            "domain": get_settings().domain,
             "account_signing_in": account_signing_in(),
             "flash": request.session.pop("flash", []),
             "export": await latest_export(db, uid),

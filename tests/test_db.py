@@ -4415,3 +4415,213 @@ def test_upload_notes_can_be_dismissed(web):
     token = page.split('name="csrf" value="', 1)[1].split('"', 1)[0]
     web.post("/uploads/dismiss", data={"csrf": token})
     assert "broken.fit" not in web.get("/you").text
+
+
+def test_accounts_move_in_and_out_with_their_followers(web, monkeypatch):
+    import anyio
+    from sqlalchemy import select as _select
+
+    from fedisport import db as dbmod
+    from fedisport import jobs
+    from fedisport.config import get_settings
+    from fedisport.db.models import Actor, Follow, Notification, User
+    from fedisport.federation import fetch
+
+    far = _FarServer()
+    monkeypatch.setattr(fetch, "get_json", far.get_json)
+    sent = []
+
+    async def capture(inbox, activity, sender_id):
+        sent.append((inbox, activity))
+
+    async def nothing(*a, **kw):
+        return None
+
+    monkeypatch.setattr(jobs, "enqueue_delivery", capture)
+    monkeypatch.setattr(jobs, "enqueue_welcome", nothing)
+    monkeypatch.setattr(jobs, "enqueue_backfill", nothing)
+    base = get_settings().public_url
+
+    async def seed():
+        async with dbmod.get_sessionmaker()() as s:
+            ids = {}
+            for name, mode in (("mv_kim", "open"), ("mv_fan", "open"), ("mv_out", "open")):
+                u = await make_user(s, name)
+                u.profile_mode = mode
+                ids[name] = u.id
+            await s.commit()
+            return ids
+
+    ids = anyio.run(seed)
+
+    def token():
+        return web.get("/settings").text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+
+    # --- moving in: rita (another Fedisport server) moves to mv_kim here --------------
+    login_as(web, ids["mv_fan"])  # mv_fan follows rita there
+
+    async def fan_follows_rita():
+        from fedisport.domain import social
+        from fedisport.federation import lookup
+
+        async with dbmod.get_sessionmaker()() as s:
+            rita = await lookup.find_account(s, "rita", "far.example")
+            await social.follow_remote(s, await s.get(User, ids["mv_fan"]), rita)
+            fan = await s.scalar(_select(Actor.id).where(Actor.user_id == ids["mv_fan"]))
+            q = _select(Follow).where(Follow.followed_id == rita.id, Follow.follower_id == fan)
+            f = await s.scalar(q)
+            f.state = "accepted"
+            await s.commit()
+
+    anyio.run(fan_follows_rita)
+    login_as(web, ids["mv_kim"])
+    r = web.post("/settings/aliases", data={"csrf": token(), "account": "@rita@far.example"})
+    assert "Added @rita@far.example" in r.text
+    doc = web.get(f"{base}/users/mv_kim", headers={"Accept": "application/activity+json"}).json()
+    assert doc["alsoKnownAs"] == [far.uri]
+
+    move = {
+        "id": "https://far.example/m/1",
+        "type": "Move",
+        "actor": far.uri,
+        "object": far.uri,
+        "target": f"{base}/users/mv_kim",
+    }
+    far.post(web, "/inbox", move)  # rita's own profile doesn't say she moved yet: nothing
+
+    async def fan_follows():
+        async with dbmod.get_sessionmaker()() as s:
+            fan = await s.scalar(_select(Actor.id).where(Actor.user_id == ids["mv_fan"]))
+            rows = await s.execute(
+                _select(Actor.uri, Follow.state)
+                .join(Follow, Follow.followed_id == Actor.id)
+                .where(Follow.follower_id == fan)
+            )
+            told = await s.scalar(
+                _select(Notification.id).where(
+                    Notification.user_id == ids["mv_fan"], Notification.kind == "moved"
+                )
+            )
+            return dict(rows.all()), told is not None
+
+    assert anyio.run(fan_follows) == ({far.uri: "accepted"}, False)
+    far.doc["movedTo"] = f"{base}/users/mv_kim"
+    far.post(web, "/inbox", {**move, "id": "https://far.example/m/2"})
+    follows, told = anyio.run(fan_follows)
+    assert follows == {f"{base}/users/mv_kim": "accepted"} and told  # moved, and told
+    assert any(a["type"] == "Undo" and a["object"]["object"] == far.uri for _, a in sent)
+    login_as(web, ids["mv_fan"])
+    assert "is the new account of someone you followed" in web.get("/notifications").text
+
+    # --- moving out: mv_out moves to max on Mastodon ---------------------------------
+    far.post(
+        web,
+        "/inbox",
+        {
+            "id": "https://far.example/f/mv",
+            "type": "Follow",
+            "actor": far.uri,
+            "object": f"{base}/users/mv_out",
+        },
+    )
+    login_as(web, ids["mv_out"])
+    data = {"csrf": token(), "account": "@max@masto.example", "confirm": "1"}
+    r = web.post("/settings/move", data=data)
+    assert "First add this account as an alias" in r.text  # max doesn't name us yet
+    far.masto["alsoKnownAs"] = [f"{base}/users/mv_out"]
+    sent.clear()
+    r = web.post("/settings/move", data={**data, "csrf": token()})
+    assert "Moved to @max@masto.example" in r.text
+    moves = [(i, a) for i, a in sent if a["type"] == "Move"]
+    assert (
+        moves
+        and moves[0][1]["target"] == far.masto["id"]
+        and moves[0][0].startswith("https://far.example")
+    )
+    doc = web.get(f"{base}/users/mv_out", headers={"Accept": "application/activity+json"}).json()
+    assert doc["movedTo"] == far.masto["id"]
+    assert "has moved to" in web.get("/@mv_out").text
+    login_as(web, ids["mv_fan"])
+    page = web.get("/@mv_out").text
+    assert "has moved to" in page and "/@mv_out/follow" not in page  # no follow button
+
+    # and undoing it: the profile no longer says it moved
+    login_as(web, ids["mv_out"])
+    web.post("/settings/move/cancel", data={"csrf": token()})
+    assert (
+        "movedTo"
+        not in web.get(
+            f"{base}/users/mv_out", headers={"Accept": "application/activity+json"}
+        ).json()
+    )
+
+
+async def test_a_fedisport_export_imports_into_another_account(db, tmp_path):
+    import io
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import select as _select
+
+    from fedisport import storage
+    from fedisport.db.models import Activity, Gear, Import, PrivacyZone, SourceFile
+    from fedisport.domain import account, privacy
+    from fedisport.domain.gear import set_activity_gear
+    from fedisport.domain.strava_import import run_import
+
+    old = await make_user(db, "exp_old")
+    new = await make_user(db, "exp_new")
+    await privacy.add_zone(db, old.id, 59.91, 10.75, 400, "Home")
+    shoes = Gear(user_id=old.id, type="shoes", name="Trail shoes", default_for_sports=["run"])
+    db.add(shoes)
+    when = datetime.now(UTC).replace(microsecond=0) - timedelta(days=3)
+    manual = Activity(user_id=old.id, source="manual", sport="run", title="Long hike-run",
+                      notes="Muddy!", effort=6, start_time=when, elapsed_s=3600, moving_s=3500,
+                      distance_m=9000, visibility="public", totals_source="manual")  # fmt: skip
+    db.add(manual)
+    await db.flush()
+    await set_activity_gear(db, old.id, manual, [shoes.id])
+    key = f"{old.id}/exportfixture"
+    storage.put(key, b"FIT-ORIGINAL-BYTES")
+    sf = SourceFile(user_id=old.id, sha256="e" * 64, filename="morning.fit", size_bytes=18,
+                    storage_key=key, status="parsed")  # fmt: skip
+    db.add(sf)
+    await db.flush()
+    db.add(Activity(user_id=old.id, source="file", source_file_id=sf.id, sport="run",
+                    title="Track session", start_time=when - timedelta(days=1), elapsed_s=1800,
+                    moving_s=1700, distance_m=6000, visibility="private"))  # fmt: skip
+    await db.flush()
+
+    buf = io.BytesIO()
+    await account.build_export(db, old, buf)
+    path = tmp_path / "export.zip"
+    path.write_bytes(buf.getvalue())
+
+    imp = Import(user_id=new.id, filename="export.zip", archive_path=str(path))
+    db.add(imp)
+    await db.flush()
+    queued = await run_import(db, imp)
+    assert imp.kind == "fedisport" and len(queued) == 1
+    assert imp.totals["manual"] == 1 and imp.totals["gear"] == 1 and imp.totals["zones"] == 1
+
+    zone = await db.scalar(_select(PrivacyZone).where(PrivacyZone.user_id == new.id))
+    assert zone.label == "Home" and zone.radius_m == 400
+    a = await db.scalar(_select(Activity).where(Activity.user_id == new.id))
+    gear = [g.name for g in await a.awaitable_attrs.gear]
+    assert (a.title, a.notes, a.effort, a.visibility, a.distance_m) == (
+        "Long hike-run", "Muddy!", 6, "public", 9000)  # fmt: skip
+    assert gear == ["Trail shoes"] and a.extra["imported_from"] == "fedisport"
+    assert a.start_time == when
+    up = await db.get(SourceFile, queued[0])
+    assert up.import_meta["title"] == "Track session" and up.import_meta["visibility"] == "private"
+    assert (
+        up.import_meta["source"] == "fedisport"
+        and storage.get(up.storage_key) == b"FIT-ORIGINAL-BYTES"
+    )
+
+    # importing it again: nothing twice
+    path.write_bytes(buf.getvalue())
+    imp2 = Import(user_id=new.id, filename="export.zip", archive_path=str(path))
+    db.add(imp2)
+    await db.flush()
+    assert await run_import(db, imp2) == []
+    assert imp2.totals["manual"] == 0 and imp2.totals["zones"] == 0 and imp2.totals["gear"] == 0

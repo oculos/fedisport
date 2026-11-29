@@ -1,4 +1,4 @@
-"""Import a Strava archive: upload, then watch it fill your log."""
+"""Import a Strava archive or a Fedisport export: upload, then watch it fill your log."""
 
 import secrets
 from pathlib import Path
@@ -68,7 +68,7 @@ async def start_import(
     with path.open("wb") as out:  # streamed: archives can be gigabytes
         while chunk := await archive.read(CHUNK):
             if size == 0 and not chunk.startswith(b"PK"):
-                error = "That isn't a zip file. Upload the archive Strava emailed you, unchanged."
+                error = "That isn't a zip file. Upload the archive or export unchanged."
                 break
             size += len(chunk)
             if size > settings.max_import_bytes:

@@ -1,5 +1,6 @@
 {# On someone else's profile: Follow / Requested / Following. #}
-{% if user and not is_owner %}
+{% if owner.moved_to %}
+{% elif user and not is_owner %}
 <form method="post" action="/@{{ owner.username }}/{{ 'unfollow' if follow_state else 'follow' }}" class="profile-edit follow-form">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   {% if follow_state == "accepted" %}

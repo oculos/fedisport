@@ -107,4 +107,4 @@ with `pg_restore -d fedisport --clean --if-exists` and `stage/keycloak.dump` wit
 (Snapshots from before the move off `start-dev` have `keycloak-data.tar` instead:
 untar it into the `keycloak-data` volume.)
 
-License: CC0 1.0.
+License: MIT (see LICENSE). The font (Inter, OFL) and map libraries (MapLibre, Protomaps, go-pmtiles; BSD) fetched by scripts/fetch_map_assets.py keep their own licences, and their licence files come along with them.

@@ -218,6 +218,8 @@ async def follow(db: AsyncSession, viewer: User, owner: User) -> str:
         raise SocialError("This profile isn't available")
     if owner.profile_mode == "private":
         raise SocialError("This profile is private")
+    if owner.moved_to:
+        raise SocialError("This account has moved")
     existing = await db.scalar(_follow_between(viewer.id, owner.id))
     if existing:
         return existing.state
@@ -452,8 +454,8 @@ async def receive_follow(db: AsyncSession, sender: Actor, target: str | None, ap
 
     owner = await local_user_for_uri(db, target)
     ap_id = ap_id if isinstance(ap_id, str) else None
-    if owner is None or not profile_exists(owner, Access()):
-        if owner is not None:  # private or suspended: say no
+    if owner is None or not profile_exists(owner, Access()) or owner.moved_to:
+        if owner is not None:  # private, suspended or moved: say no
             await outbox.send(
                 owner, sender, outbox.answer("Reject", actor_uri(owner.username), sender.uri, ap_id)
             )

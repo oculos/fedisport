@@ -83,6 +83,11 @@ class User(Base):
     # heart rate is health data (GDPR art. 9): kept only with explicit consent. None: not
     # asked yet (accounts from before consent existed), asked at their next visit
     hr_consent: Mapped[bool | None] = mapped_column()
+    # account moves (ActivityPub Move): accounts elsewhere that are also this person,
+    # and where this one has moved to (its followers were told)
+    also_known_as: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
+    moved_to: Mapped[str | None] = mapped_column(Text)
+    moved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     activities: Mapped[list["Activity"]] = relationship(back_populates="user")
 
@@ -450,6 +455,7 @@ NOTIFICATION_KINDS = (
     "reply",
     "comment_like",
     "garmin_key",  # Garmin refused the key: expired or revoked
+    "moved",  # someone they followed moved, and the follow went along
 )
 
 

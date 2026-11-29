@@ -25,6 +25,7 @@
           {% elif n.kind == "comment" %}commented on <em>{{ n.activity_title }}</em>
           {% elif n.kind == "reply" %}replied to your comment on <em>{{ n.activity_title }}</em>
           {% elif n.kind == "comment_like" %}liked your comment on <em>{{ n.activity_title }}</em>
+          {% elif n.kind == "moved" %}is the new account of someone you followed: you follow it now
           {% endif %}
           {% if n.comment %}<span class="note-quote">“{{ n.comment|truncate(140) }}”</span>{% endif %}
           <time datetime="{{ n.when.isoformat() }}">{{ fmt.ago(n.when) }}</time>

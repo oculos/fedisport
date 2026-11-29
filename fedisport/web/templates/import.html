@@ -1,14 +1,15 @@
 {% extends "base.html" %}
-{% block title %}Import from Strava · Fedisport{% endblock %}
+{% block title %}Import your history · Fedisport{% endblock %}
 {% block content %}
 <section class="narrow wide">
   <p class="eyebrow">Bring your history</p>
-  <h1 class="page-title">Import from Strava</h1>
+  <h1 class="page-title">Import from Strava or another Fedisport</h1>
 
   {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
 
   {% include "_imports.html" %}
 
+  <p class="hint">Moving from another Fedisport server? Export your data there (Settings → Your data), and upload that zip here: activities with their files, titles, notes, photos and gear come along, each with the visibility it had, and your private places too. To bring your followers, see Settings → Moving accounts. From Strava:</p>
   <ol class="steps card">
     <li><strong>Ask Strava for your archive.</strong> On strava.com: Settings → My Account →
       “Download or Delete Your Account” → <em>Request your archive</em>.</li>
@@ -21,11 +22,11 @@
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label class="drop-zone">
       <span class="drop-ico" aria-hidden="true"></span>
-      <strong data-file-summary>Choose your Strava archive (.zip)</strong>
+      <strong data-file-summary>Choose your Strava archive or Fedisport export (.zip)</strong>
       <small>It can be large because of photos; only activities and their photos are read</small>
       <input type="file" name="archive" accept=".zip,application/zip" required data-file-input>
     </label>
-    <label class="import-vis">Imported activities are visible to
+    <label class="import-vis">Imported Strava activities are visible to
       <select name="visibility">
         <option value="followers" selected>Followers</option>
         <option value="private">Only me</option>
@@ -36,9 +37,9 @@
   </form>
   <ul class="hint-list">
     <li>Activities already in your log (same sport, same start time) are skipped, so it's safe to import after uploading from your watch, or to import twice.</li>
-    <li>Imported activities get only the gear Strava recorded, never your current defaults.</li>
+    <li>Imported activities get only the gear the archive recorded, never your current defaults.</li>
     <li>Your privacy zones and start/end trimming apply to every imported route.</li>
-    <li>Once federation is on, imported history won't be sent to your followers as new posts.</li>
+    <li>Imported history isn't sent to your followers as new posts.</li>
   </ul>
 </section>
 {% endblock %}

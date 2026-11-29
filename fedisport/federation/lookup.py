@@ -157,7 +157,18 @@ async def remember(db: AsyncSession, doc: dict, uri: str) -> Actor:
     actor.is_fedisport = actor.software == "fedisport"
     actor.data = {
         k: doc.get(k)
-        for k in ("id", "type", "preferredUsername", "name", "summary", "url", "icon", "outbox")
+        for k in (
+            "id",
+            "type",
+            "preferredUsername",
+            "name",
+            "summary",
+            "url",
+            "icon",
+            "outbox",
+            "alsoKnownAs",
+            "movedTo",
+        )  # fmt: skip
         if k in doc
     }
     actor.fetched_at = datetime.now(UTC)

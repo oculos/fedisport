@@ -333,6 +333,10 @@ async def run_import(db: AsyncSession, imp: Import, on_progress=None) -> list[in
     except (OSError, zipfile.BadZipFile) as exc:
         raise ArchiveError("That isn't a readable zip file") from exc
     with zf:
+        from fedisport.domain import fedisport_import
+
+        if fedisport_import.is_export(set(zf.namelist())):  # moving here from a Fedisport
+            return await fedisport_import.run(db, imp, zf, on_progress)
         archive = read_archive(zf)
         totals["rows"] = len(archive.rows)
         before = await db.scalar(select(func.count(Gear.id)).where(Gear.user_id == imp.user_id))

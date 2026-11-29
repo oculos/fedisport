@@ -30,6 +30,7 @@ from fedisport.web import gear as gear_routes
 from fedisport.web import imports as import_routes
 from fedisport.web import interactions as interaction_routes
 from fedisport.web import maps as map_routes
+from fedisport.web import moves as move_routes
 from fedisport.web import photos as photo_routes
 from fedisport.web import picture as picture_routes
 from fedisport.web import profile, routeviz
@@ -110,6 +111,7 @@ def create_app(with_queue: bool = True) -> FastAPI:
     app.include_router(federation_routes.router)
     app.include_router(garmin_routes.router)
     app.include_router(terms_routes.router)
+    app.include_router(move_routes.router)
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):

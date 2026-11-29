@@ -231,6 +231,13 @@ async def receive(db: AsyncSession, sender: Actor, activity: dict) -> None:
             from fedisport.federation import conversation
 
             await conversation.forward(db, ours, activity, sender)
+    elif kind == "Move":
+        from fedisport.domain import moves
+        from fedisport.federation import instance
+
+        n = await moves.receive_move(db, sender, activity, await instance.signer(db))
+        log.info("inbox: %s moved to %s; %s follows here moved", sender.uri,
+                 activity.get("target"), n)  # fmt: skip
     elif kind == "Update" and isinstance(obj, dict) and obj.get("id") == sender.uri:
         if obj.get("type") in lookup.ACTOR_TYPES:
             await lookup.remember(db, obj, sender.uri)
