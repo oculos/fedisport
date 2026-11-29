@@ -659,6 +659,8 @@ class Export(Base):
     status: Mapped[str] = mapped_column(Text, default="pending")
     storage_key: Mapped[str | None] = mapped_column(Text)
     size_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    # what went in: {"activities": 12, "originals": 10, "photos": 3, ...}
+    contents: Mapped[dict | None] = mapped_column(JSONB)
     error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

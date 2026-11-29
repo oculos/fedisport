@@ -251,6 +251,9 @@
   {% if export and export.status in ("pending", "building") %}
   <p class="export-state"><span class="import-banner-dot" aria-hidden="true"></span> Making your export. This can take a few minutes for a long history; refresh to check.</p>
   {% elif export and export.status == "ready" %}
+  {% if export.contents is not none %}
+  <p class="export-contents">Ready, with {{ export_contents|join(", ") }}.{% if export.contents.missing %} <span class="alert-text">{{ export.contents.missing }} original file{{ "s" if export.contents.missing != 1 }} couldn't be read and {{ "are" if export.contents.missing != 1 else "is" }} listed by name only.</span>{% endif %}</p>
+  {% endif %}
   <p><a class="btn" href="/settings/export/{{ export.id }}.zip" download>Download your data</a>
     <small class="muted">{{ "{:,.0f}".format(export.size_bytes / 1000000) if export.size_bytes >= 10000000 else "{:,.1f}".format(export.size_bytes / 1000000) }} MB · until {{ export.expires_at.strftime("%-d %B") }}</small></p>
   {% elif export and export.status == "failed" %}

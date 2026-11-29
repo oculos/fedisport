@@ -873,7 +873,7 @@ def test_import_page_rejects_non_zip_uploads(web):
         "/import", data={"csrf": csrf}, files={"archive": ("export.zip", b"not really a zip")}
     )
     assert r.status_code == 400 and "a zip file" in r.text  # (the apostrophe is HTML-escaped)
-    assert "Import from Strava" in web.get("/you").text  # in the Add activity menu
+    assert "Import from another server" in web.get("/you").text  # in the Add activity menu
     web.cookies.clear()
 
 
@@ -2438,6 +2438,9 @@ def test_export_everything_then_delete_the_account(web, monkeypatch):
     anyio.run(_run_export_job, queued[0])
     page = web.get("/settings").text
     url = re.search(r'href="(/settings/export/\d+\.zip)"', page).group(1)
+    # what's inside is said before downloading
+    assert "Ready, with 1 activity, 1 original file, 0 photos," in page
+    assert "1 private place, 1 follower, 0 accounts followed, 0 likes, 0 comments." in page
     r = web.get(url)
     assert r.status_code == 200 and r.headers["content-type"] == "application/zip"
     z = zipfile.ZipFile(io.BytesIO(r.content))

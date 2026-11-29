@@ -83,9 +83,12 @@ Everything here was yours on {site} on {when}.
 """
 
 
-async def build_export(db: AsyncSession, user: User, out) -> None:
-    """Write the zip to `out` (a file-like, e.g. storage.EncryptedWriter)."""
+async def build_export(db: AsyncSession, user: User, out) -> dict:
+    """Write the zip to `out` (a file-like, e.g. storage.EncryptedWriter). Returns what
+    went in, counted, so the person can see it before downloading."""
     settings = get_settings()
+    n = dict.fromkeys(("activities", "originals", "missing", "photos", "gear", "places",
+                       "followers", "following", "likes", "comments"), 0)  # fmt: skip
     with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
 
         async def put(name: str, data: bytes, stored: bool = False) -> None:
@@ -131,6 +134,7 @@ async def build_export(db: AsyncSession, user: User, out) -> None:
             ).all()
         }
         zone_rows = [_plain(z) | {"center_lat_lon": centers.get(z.id)} for z in zones]
+        n["gear"], n["places"] = len(gear), len(zone_rows)
         await put("privacy_zones.json", _json(zone_rows))
 
         photos: dict[int, list[ActivityPhoto]] = {}
@@ -162,14 +166,17 @@ async def build_export(db: AsyncSession, user: User, out) -> None:
                 try:
                     await put(name, await asyncio.to_thread(storage.get, sf.storage_key))
                     files["original"] = name
+                    n["originals"] += 1
                 except FileNotFoundError:
                     files["original_missing"] = sf.filename
+                    n["missing"] += 1
             pics = []
             for ph in sorted(photos.get(a.id, []), key=lambda p: p.position):
                 name = f"photos/{a.id}/{ph.id}.webp"
                 try:
                     await put(name, await asyncio.to_thread(storage.get, ph.display_key), True)
                     pics.append({"file": name, "alt": ph.alt, "taken_at": ph.taken_at})
+                    n["photos"] += 1
                 except FileNotFoundError:
                     pass
             if pics:
@@ -191,7 +198,12 @@ async def build_export(db: AsyncSession, user: User, out) -> None:
             summary = {k: row[k] for k in row if k not in ("streams", "splits", "laps")}
             index.append(summary | {"files": files})
         await put("activities.json", _json(index))
-        await put("social.json", _json(await _social(db, user)))
+        social = await _social(db, user)
+        await put("social.json", _json(social))
+    n["activities"] = len(index)
+    for k in ("followers", "following", "likes", "comments"):
+        n[k] = len(social[k])
+    return n
 
 
 async def _social(db: AsyncSession, user: User) -> dict:
@@ -288,7 +300,7 @@ async def run_export(db: AsyncSession, export_id: int) -> None:
     key = f"exports/{user.id}/{e.id}.zip.enc"
     out = storage.EncryptedWriter(key)
     try:
-        await build_export(db, user, out)
+        contents = await build_export(db, user, out)
         size = await asyncio.to_thread(out.close)
     except Exception:
         out.abort()
@@ -296,9 +308,28 @@ async def run_export(db: AsyncSession, export_id: int) -> None:
         await db.commit()
         raise
     now = datetime.now(UTC)
-    e.status, e.storage_key, e.size_bytes = "ready", key, size
+    e.status, e.storage_key, e.size_bytes, e.contents = "ready", key, size, contents
     e.finished_at, e.expires_at = now, now + timedelta(days=EXPORT_DAYS)
     await db.commit()
+
+
+def describe(contents: dict | None) -> list[str]:
+    """For the download button: "12 activities", "10 original files", …"""
+    if contents is None:
+        return []
+    names = [
+        ("activities", "activity", "activities"),
+        ("originals", "original file", "original files"),
+        ("photos", "photo", "photos"),
+        ("gear", "piece of gear", "pieces of gear"),
+        ("places", "private place", "private places"),
+        ("followers", "follower", "followers"),
+        ("following", "account followed", "accounts followed"),
+        ("likes", "like", "likes"),
+        ("comments", "comment", "comments"),
+    ]
+    return [f"{contents.get(k, 0):,} {one if contents.get(k, 0) == 1 else many}"
+            for k, one, many in names]  # fmt: skip
 
 
 async def expire_exports(db: AsyncSession) -> int:

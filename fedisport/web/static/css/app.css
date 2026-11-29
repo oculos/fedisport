@@ -872,3 +872,4 @@ img.avatar { object-fit: cover; padding: 0; background: var(--accent-soft); }
 .inline-actions { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin-top: .75rem; }
 .inline-actions form { margin: 0; }
 .alert-text { color: var(--warm); }
+.export-contents { color: var(--ink-2); font-size: .92rem; margin: .25rem 0 .6rem; }
