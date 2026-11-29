@@ -71,6 +71,27 @@
     <button class="btn btn-quiet" type="submit">Save</button>
   </form>
 
+  <form method="post" action="/settings/map-sharing" class="form" id="map-sharing">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% if saved == "maps" %}<p class="saved" role="status">Saved{% if user.map_audience == "owner" %} · only you see your maps now{% endif %}</p>{% endif %}
+    <fieldset class="choice">
+      <legend>Who sees your maps <small>the route, its map and the place name, on the activities they may see</small></legend>
+      <label class="choice-row">
+        <input type="radio" name="audience" value="everyone"{% if user.map_audience == "everyone" %} checked{% endif %}>
+        <span>Everyone who sees the activity <small>here and on other servers: Mastodon and others get a picture of the route, other Fedisport servers the route itself, with the hidden start and end left out</small></span>
+      </label>
+      <label class="choice-row">
+        <input type="radio" name="audience" value="server"{% if user.map_audience == "server" %} checked{% endif %}>
+        <span>People on this server <small>other servers get the numbers, splits and photos, without a map or place name</small></span>
+      </label>
+      <label class="choice-row">
+        <input type="radio" name="audience" value="owner"{% if user.map_audience == "owner" %} checked{% endif %}>
+        <span>Only me <small>everyone else sees the numbers, splits and photos, without a map or place name, here and elsewhere</small></span>
+      </label>
+    </fieldset>
+    <button class="btn btn-quiet" type="submit">Save</button>
+  </form>
+
   <details class="places" id="places"{% if suggestions or saved == "zones" %} open{% endif %}>
     <summary><span class="sub-title">Places</span>
       {% set hidden_n = zones|selectattr("hidden")|list|length %}

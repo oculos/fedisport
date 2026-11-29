@@ -5170,3 +5170,115 @@ async def _seed_brand_stranger():
         out = u.id
     await engine.dispose()
     return out
+
+
+async def _seed_mapper():
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from fedisport.config import get_settings
+    from fedisport.domain.ingest import accept_upload, process_source_file
+
+    from .conftest import to_gpx
+
+    engine = create_async_engine(get_settings().database_url)
+    async with async_sessionmaker(engine, expire_on_commit=False)() as s:
+        u = await make_user(s, "map_keeper")
+        u.profile_mode = "open"
+        other = await make_user(s, "map_neighbour")
+        up = await accept_upload(s, u.id, "loop.gpx", to_gpx(_run_samples(6, 300, 4.0)))
+        await s.commit()
+        run = await process_source_file(s, up.source_file.id)
+        run.visibility = "public"
+        run.federated_visibility = "public"  # as if already sent
+        run.location_name = "Frognerkilen, Oslo"
+        await s.commit()
+        out = {"user": u.id, "run": run.id, "other": other.id}
+    await engine.dispose()
+    return out
+
+
+def test_maps_can_be_kept_off_other_servers(web, monkeypatch):
+    import anyio
+
+    from fedisport import jobs
+    from fedisport.federation import notes
+
+    ids = anyio.run(_seed_mapper)
+    queued = []
+
+    async def fake_sync(activity_id):
+        queued.append(activity_id)
+
+    monkeypatch.setattr(jobs, "enqueue_sync", fake_sync)
+
+    async def outgoing():
+        from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+        from fedisport.config import get_settings
+        from fedisport.db.models import Activity, User
+
+        engine = create_async_engine(get_settings().database_url)
+        async with async_sessionmaker(engine)() as s:
+            a, u = await s.get(Activity, ids["run"]), await s.get(User, ids["user"])
+            note, detail, url = notes.note(a, u), await notes.detail(s, a, u), notes.map_url(a)
+        await engine.dispose()
+        return note, detail, url
+
+    # by default the map goes: a picture in the Note, the route in the detail
+    note, detail, url = anyio.run(outgoing)
+    assert any("/map/" in (x.get("url") or "") for x in note["attachment"])
+    assert "route" in detail and "splits" in detail
+    path = url.split("://", 1)[1].split("/", 1)[1]
+    assert web.get("/" + path).status_code == 200
+
+    # kept here: no picture, no route, no place name; the link stops working; the
+    # servers that have the run get it again, without
+    login_as(web, ids["user"])
+    token = web.get("/settings").text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+    r = web.post("/settings/map-sharing", data={"csrf": token, "audience": "server"},
+                 follow_redirects=False)  # fmt: skip
+    assert r.status_code == 303 and queued == [ids["run"]]
+    assert "Saved" in web.get(r.headers["location"]).text
+    note, detail, _ = anyio.run(outgoing)
+    assert not any("/map/" in (x.get("url") or "") for x in note["attachment"])
+    assert "route" not in detail and "splits" in detail
+    assert web.get("/" + path).status_code == 404
+    assert "Your maps stay on this server" in web.get(f"/activities/{ids['run']}").text
+
+    # people here still see it all
+    login_as(web, ids["other"])
+    page = web.get(f"/activities/{ids['run']}").text
+    assert "route-casing" in page and "Frognerkilen" in page
+    login_as(web, ids["user"])
+
+    # only me: other servers get nothing new (no resend: they already lack the map), and
+    # nobody here sees the route, the place, the picture, or finds it by place
+    token = web.get("/settings").text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+    web.post("/settings/map-sharing", data={"csrf": token, "audience": "owner"})
+    assert queued == [ids["run"]]
+    assert "Only you see this map" in web.get(f"/activities/{ids['run']}").text
+    assert "Frognerkilen" in web.get("/you").text  # the owner sees everything
+    login_as(web, ids["other"])
+    page = web.get(f"/activities/{ids['run']}").text
+    assert "route-casing" not in page and "Frognerkilen" not in page
+    assert "keeps their maps private" in page
+    profile = web.get("/@map_keeper").text
+    assert "Frognerkilen" not in profile and "route-casing" not in profile
+    assert web.get(f"/activities/{ids['run']}/picture.png").status_code == 404
+    found = web.get("/@map_keeper?q=Frognerkilen").text  # (the box echoes the query)
+    assert f'href="/activities/{ids["run"]}" class="feed-card"' not in found
+    assert f'href="/activities/{ids["run"]}" class="feed-card"' in web.get("/@map_keeper").text
+    note, detail, _ = anyio.run(outgoing)
+    assert "route" not in detail
+    assert not any("/map/" in (x.get("url") or "") for x in note["attachment"])
+
+    # back to everyone: servers get it again, with the map
+    login_as(web, ids["user"])
+    token = web.get("/settings").text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+    web.post("/settings/map-sharing", data={"csrf": token, "audience": "everyone"})
+    assert queued == [ids["run"], ids["run"]]
+    assert web.get("/" + path).status_code == 200
+    token = web.get("/settings").text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+    assert (
+        web.post("/settings/map-sharing", data={"csrf": token, "audience": "x"}).status_code == 400
+    )

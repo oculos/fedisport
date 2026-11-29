@@ -107,6 +107,7 @@ async def profile(request: Request, db: DB, username: str):
             cond & f.where(tz, full_route=is_owner),
             tz,
             before=request.query_params.get("before"),
+            viewer_id=viewer.id if viewer else None,
         )
         if request.query_params.get("before") and request.headers.get("hx-request") == "true":
             ctx = {

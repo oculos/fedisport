@@ -52,6 +52,7 @@ class User(Base):
         _check("profile_mode", PROFILE_MODES),
         _check("theme", ("auto", "light", "dark")),
         CheckConstraint("privacy_trim_m BETWEEN 0 AND 2000", name="privacy_trim_range"),
+        _check("map_audience", ("everyone", "server", "owner")),
         CheckConstraint("username ~ '^[a-z0-9_]{1,30}$'", name="username_format"),
     )
 
@@ -83,6 +84,16 @@ class User(Base):
     # heart rate is health data (GDPR art. 9): kept only with explicit consent. None: not
     # asked yet (accounts from before consent existed), asked at their next visit
     hr_consent: Mapped[bool | None] = mapped_column()
+    # who sees the maps (route, map picture, place name) of their activities, within
+    # what each activity's visibility allows: "everyone" (here and on other servers),
+    # "server" (people here only: other servers get the numbers, splits and photos) or
+    # "owner" (nobody else, anywhere). See domain/social.py shows_map / federates_map.
+    map_audience: Mapped[str] = mapped_column(Text, default="everyone", server_default="everyone")
+
+    @property
+    def federate_map(self) -> bool:
+        return self.map_audience == "everyone"
+
     # account moves (ActivityPub Move): accounts elsewhere that are also this person,
     # and where this one has moved to (its followers were told)
     also_known_as: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)

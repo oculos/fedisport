@@ -243,7 +243,7 @@ async def activity_detail(request: Request, db: DB, activity_id: int):
         return Response(status_code=401)
     if not await notes.may_fetch(db, a, owner, signer):
         raise HTTPException(404)
-    return ap(await notes.detail(db, a), "private, no-store")
+    return ap(await notes.detail(db, a, owner), "private, no-store")
 
 
 @router.get("/activities/{activity_id:int}/replies")
@@ -347,8 +347,10 @@ async def activity_map(request: Request, db: DB, activity_id: int, token: str):
     from fedisport.web.picture import card_spec
 
     a, owner = await _shared(db, activity_id)
-    if notes.shared_visibility(a, owner) is None or not hmac.compare_digest(
-        token, notes.map_token(a)
+    if (
+        notes.shared_visibility(a, owner) is None
+        or not owner.federate_map
+        or not hmac.compare_digest(token, notes.map_token(a))
     ):
         raise HTTPException(404)
     spec = await card_spec(db, a, owner)

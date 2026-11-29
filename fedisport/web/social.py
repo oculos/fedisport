@@ -146,7 +146,12 @@ async def everyone_response(request: Request, db, me: User):
     until you follow someone."""
     before = request.query_params.get("before")
     page = await feed_page(
-        db, social.everyone_condition(me), me.timezone, before=before, authors=True
+        db,
+        social.everyone_condition(me),
+        me.timezone,
+        before=before,
+        authors=True,
+        viewer_id=me.id,
     )
     from fedisport.web.remote import merge_following
 
@@ -162,7 +167,12 @@ async def following_response(request: Request, db, me: User):
     """Also the signed-in home page, once you follow someone."""
     before = request.query_params.get("before")
     page = await feed_page(
-        db, social.following_condition(me), me.timezone, before=before, authors=True
+        db,
+        social.following_condition(me),
+        me.timezone,
+        before=before,
+        authors=True,
+        viewer_id=me.id,
     )
     from fedisport.web.remote import merge_following
 

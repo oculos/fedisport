@@ -29,6 +29,20 @@ uv run uvicorn fedisport.web.app:app --reload   # then open /preview/activity
   followers who are allowed to see it. Raw tracks never federate.
 - **Privacy zones** trim the start and end of every route before anything is rendered.
 
+## A new instance
+
+```sh
+docker build -t fedisport:dev .   # (compose needs the .env this makes)
+docker run --rm fedisport:dev fedisport new-env --domain run.example --name "Run Club" > .env
+chmod 600 .env   # then fill in the email settings, and copy the key-encryption key somewhere safe
+docker compose up -d   # Fedisport, Postgres, Keycloak; keycloak-setup creates the realm
+docker compose exec web fedisport invite --note me   # the first account becomes admin
+```
+
+`new-env` writes every setting with fresh secrets; `.env.example` explains each one.
+Point `run.example` and `auth.run.example` at your reverse proxy (TLS there), proxied to
+`FEDISPORT_BIND_ADDR` ports 8000 and 8080.
+
 ## Keycloak
 
 Fedisport needs an OpenID Connect provider for sign-in, and nothing more. With
@@ -52,20 +66,25 @@ Set up:
   Set `KEYCLOAK_DB_PASSWORD` in `.env` before the first `docker compose up`, and the
   database is created with the server's data directory
   (`deploy/postgres-init/20-keycloak-db.sh`).
-- **The realm** (`deploy/keycloak/fedisport-realm.json`) is imported on first start
-  only; later edits to the file aren't re-applied. It turns on passkeys, password
-  reset, sign-in by email, and brute-force protection, and uses the `fedisport` sign-in
-  theme (`deploy/keycloak/themes/fedisport`). People can't rename themselves: **the
-  Keycloak username is the Fedisport handle**, so nobody has two names.
-- **One thing by hand**, because the realm file can't carry it: Realm settings → User
-  profile → username, set the length to 3–30, and add a *pattern* validator
-  `^[a-z0-9_]+$`.
-- **The admin client:** a confidential client `fedisport-admin` with only *Service
-  accounts* enabled (no sign-in flows). Give its service account the realm-management
-  roles `manage-users`, `view-users`, `query-users` and `view-realm`, and put its
-  secret in `FEDISPORT_IDP_ADMIN_CLIENT_SECRET`.
-- **Email** (Realm settings → Email): without SMTP, "Forgot password" can't send
-  anything, and invited friends get a one-time password on screen instead of a link.
+- **The realm comes from the settings.** `fedisport setup-keycloak` signs in as
+  Keycloak's bootstrap admin and creates or updates the `fedisport` realm from `.env` and
+  the server's name (Admin → Site): passkeys, password reset, sign-in by email, no
+  self-registration, the `fedisport` theme (`deploy/keycloak/themes/fedisport`), the
+  sign-in client with its redirect URIs, the `fedisport-admin` service account with only
+  `manage-users`, `view-users`, `query-users` and `view-realm`, and the username rules
+  (3–30 characters, `a-z 0-9 _`: **the Keycloak username is the Fedisport handle**, and
+  people can't rename themselves). On creation it also sets the password policy and
+  brute-force protection; after that those are yours to tune in the console. The
+  `keycloak-setup` service runs it on every `docker compose up`, so a changed setting
+  or server name reaches Keycloak with the next deploy. `--check` only says what would
+  change; nothing secret is printed.
+- **Email:** set `KEYCLOAK_SMTP_HOST`, `_PORT`, `_SECURITY` (starttls, ssl or none),
+  `_FROM`, `_USER` and `_PASSWORD`, and setup-keycloak configures it (the server's name
+  is the sender's). Left empty, whatever is set in the console stays. Without email,
+  "Forgot password" can't send anything, and invited friends get a one-time password on
+  screen instead of a link.
+- **The logo** from Admin → Site shows on Keycloak's pages too: Fedisport writes it into
+  `brand/` in the uploads volume, which Keycloak's theme mounts.
 - **The admin console** isn't on the public host: it lives at `KEYCLOAK_ADMIN_URL`
   (LAN only, or through an SSH tunnel).
 

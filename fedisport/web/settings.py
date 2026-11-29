@@ -208,6 +208,31 @@ async def save_privacy(
     return RedirectResponse("/settings?saved=privacy#privacy", status_code=303)
 
 
+@router.post("/settings/map-sharing")
+async def save_map_sharing(
+    request: Request, db: DB, csrf: Annotated[str, Form()],
+    audience: Annotated[str, Form()] = "everyone", uid: int = oidc.RequireUser,
+):  # fmt: skip
+    """Who sees the maps. When that changes what other servers get, what they already
+    have is sent again (an Update, with or without the map)."""
+    from fedisport.domain import social
+
+    oidc.check_csrf(request, csrf)
+    if audience not in social.MAP_AUDIENCES:
+        raise HTTPException(400)
+    user = await db.get(User, uid)
+    federated_before = user.federate_map
+    user.map_audience = audience
+    await db.commit()
+    if user.federate_map != federated_before:
+        from fedisport import jobs
+        from fedisport.federation import notes
+
+        for aid in await notes.recently_sent(db, user):
+            await jobs.enqueue_sync(aid)
+    return RedirectResponse("/settings?saved=maps#map-sharing", status_code=303)
+
+
 @router.post("/settings/zones")
 async def add_zone(
     request: Request,

@@ -154,17 +154,20 @@ async def store(
         try:
             doc, _ = await fetch.get_json(ra.detail_url, signer=signer)
             wkt, times = _route_wkt(doc)
+            data = {k: v for k, v in (ra.data or {}).items() if k not in ("t", "splits")}
+            if splits := _splits(doc):
+                data["splits"] = splits
             if wkt:
                 from geoalchemy2.elements import WKTElement
 
                 ra.route = WKTElement(wkt, srid=4326)
-                data = {k: v for k, v in (ra.data or {}).items() if k not in ("t", "splits")}
                 if times:
                     data["t"] = times
-                if splits := _splits(doc):
-                    data["splits"] = splits
-                ra.data = data or None
-                await db.flush()
+            else:
+                ra.route = None  # its owner doesn't share maps (any more): forget it
+            ra.data = data or None
+            await db.flush()
+            if wkt:
                 from fedisport import jobs
 
                 await jobs.enqueue_map_regions_soon()  # a basemap under it, when there's room

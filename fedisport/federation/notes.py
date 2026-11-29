@@ -176,8 +176,8 @@ def note(a: Activity, owner: User, photos: tuple = ()) -> dict:
         elapsed_s=a.elapsed_s or 0.0,
         elevation_gain_m=a.elevation_gain_m or 0.0,
         caption=a.notes,
-        map_png_url=map_url(a) if a.route_public is not None else None,
-        map_alt=map_alt(a, owner),
+        map_png_url=map_url(a) if a.route_public is not None and owner.federate_map else None,
+        map_alt=map_alt(a, owner) if owner.federate_map else None,
         title=a.title,
         photos=photos,
         start_time=a.start_time,
@@ -274,6 +274,21 @@ async def sync(db: AsyncSession, activity_id: int) -> str | None:
     return sent
 
 
+async def recently_sent(db: AsyncSession, owner: User, limit: int = 100) -> list[int]:
+    """The owner's latest activities that other servers have: what a change of their map
+    setting is sent again for (as an Update: nothing is posted anew)."""
+    return list(
+        (
+            await db.scalars(
+                select(Activity.id)
+                .where(Activity.user_id == owner.id, Activity.federated_visibility.is_not(None))
+                .order_by(Activity.start_time.desc())
+                .limit(limit)
+            )
+        ).all()
+    )
+
+
 async def retract(db: AsyncSession, owner_id: int, activity_id: int, visibility: str) -> None:
     """An activity that was sent is gone: tell the same servers."""
     owner = await db.get(User, owner_id)
@@ -303,7 +318,10 @@ async def may_fetch(db: AsyncSession, a: Activity, owner: User, signer: Actor | 
     )
 
 
-async def detail(db: AsyncSession, a: Activity) -> dict:
+async def detail(db: AsyncSession, a: Activity, owner: User | None = None) -> dict:
+    """The privacy-trimmed route and the splits, for Fedisport servers. No route when its
+    owner keeps maps to this server."""
+    owner = owner or await db.get(User, a.user_id)
     full_wkt, simple_wkt = (
         await db.execute(
             select(
@@ -327,7 +345,7 @@ async def detail(db: AsyncSession, a: Activity) -> dict:
         "type": "fedisport:WorkoutDetail",
         "workout": note_id(a),
     }
-    if len(coords) >= 2:
+    if len(coords) >= 2 and owner.federate_map:
         doc["route"] = {"type": "LineString", "coordinates": coords}
     splits = [
         {"m": round(sp["m"], 1), "s": round(sp["s"], 1)}

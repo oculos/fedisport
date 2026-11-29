@@ -159,6 +159,15 @@ def can_see(activity: Activity, owner: User, acc: Access) -> bool:
     return activity.visibility in (SEEN_BY_FOLLOWERS if acc.follower else ("public",))
 
 
+MAP_AUDIENCES = ("everyone", "server", "owner")
+
+
+def shows_map(owner: User, viewer_id: int | None) -> bool:
+    """May this viewer (here) see the route, map and place of owner's activities they can
+    see at all? Not when the owner keeps maps to themselves."""
+    return owner.map_audience != "owner" or viewer_id == owner.id
+
+
 def cacheable_publicly(activity: Activity, owner: User) -> bool:
     """Whether a shared cache may keep its pictures: only what strangers may see."""
     return can_see(activity, owner, Access())

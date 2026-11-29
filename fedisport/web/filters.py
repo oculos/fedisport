@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import and_, func, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fedisport.db.models import Activity
+from fedisport.db.models import Activity, User
 from fedisport.domain import sports
 
 Month = tuple[int, int]  # (year, month)
@@ -117,18 +117,25 @@ class Filters:
             clauses.append(Activity.sport == self.sport)
         if self.month:
             clauses.append(Activity.start_time < _month_end(self.month, tz))
+        # someone who keeps maps to themselves can't be found by place, except by themselves
+        maps_shown = (
+            true()
+            if full_route
+            else Activity.user_id.not_in(select(User.id).where(User.map_audience == "owner"))
+        )
         if self.q:
             pattern = _like(self.q)
             clauses.append(
                 or_(
                     Activity.title.ilike(pattern, escape="\\"),
-                    Activity.location_name.ilike(pattern, escape="\\"),
+                    and_(maps_shown, Activity.location_name.ilike(pattern, escape="\\")),
                 )
             )
         if self.near:
             clauses.append(
-                _passes(self.near, Activity.route if full_route else Activity.route_public)
-            )
+                and_(maps_shown,
+                     _passes(self.near, Activity.route if full_route else Activity.route_public))
+            )  # fmt: skip
         return and_(true(), *clauses)
 
 

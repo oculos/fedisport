@@ -327,7 +327,7 @@ def create_app(with_queue: bool = True) -> FastAPI:
         f = Filters.from_query(request.query_params)
         mine = Activity.user_id == user.id
         cond = mine & f.where(user.timezone, full_route=True)
-        page = await feed_page(db, cond, user.timezone, before=before)
+        page = await feed_page(db, cond, user.timezone, before=before, viewer_id=user.id)
         paging = {
             "page": page,
             "more_base": f.url("/you"),
@@ -500,6 +500,9 @@ def create_app(with_queue: bool = True) -> FastAPI:
         """example: the instance's chosen activity on the public example page, shown as
         a stranger would see it if it were public, minus notes and photos."""
         a, owner, full_wkt, public_wkt, n_full, n_public = row
+        map_shown = social.shows_map(owner, viewer.id if viewer and not example else None)
+        if not map_shown:  # the owner keeps maps to themselves: no route, no place
+            full_wkt = public_wkt = None
         public = parse_linestring_m(public_wkt)
         route = routeviz.build(
             public,
@@ -526,7 +529,7 @@ def create_app(with_queue: bool = True) -> FastAPI:
             splits=a.splits or [],
             laps=a.laps,
             show_health=is_owner,
-            indoor=a.indoor or not public,
+            indoor=a.indoor or (not public and map_shown),
             visibility=a.visibility,
             source_note="Entered manually" if a.source == "manual" else "Recorded on a device",
             # honest about privacy: only claim trimming when points were actually removed
@@ -580,7 +583,8 @@ def create_app(with_queue: bool = True) -> FastAPI:
                 "notes": None if example else a.notes,
                 "example": example,
                 "badges": badges,
-                "location": a.location_name,
+                "location": a.location_name if map_shown else None,
+                "map_withheld": not map_shown,
                 "location_source": a.location_source,
                 "photos": [] if example else await photos_for(db, a.id),
                 "basemap": basemap,

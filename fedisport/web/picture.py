@@ -90,7 +90,9 @@ async def picture(request: Request, db: DB, activity_id: int):
     a, owner = row
     acc = await social.access(db, viewer, owner)
     is_owner = acc.is_owner
-    if not social.can_see(a, owner, acc):
+    if not social.can_see(a, owner, acc) or not social.shows_map(
+        owner, viewer.id if viewer else None
+    ):
         raise HTTPException(404)  # same rule as the activity page
     try:
         png = await run_cpu(render, await card_spec(db, a, owner), timeout=30)

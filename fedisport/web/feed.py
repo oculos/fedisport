@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from fedisport.db.models import Activity, ActivityPhoto, User
 from fedisport.domain import sports
@@ -42,6 +43,9 @@ def decode_cursor(cursor: str | None) -> tuple[datetime, int] | None:
         return None  # a bad cursor simply starts from the newest
 
 
+_owner = aliased(User)  # the activity's owner, for their map setting
+
+
 async def feed_page(
     db: AsyncSession,
     condition,
@@ -49,6 +53,7 @@ async def feed_page(
     before: str | None = None,
     limit: int = PAGE_SIZE,
     authors: bool = False,
+    viewer_id: int | None = None,
 ) -> FeedPage:
     """`condition` decides what the viewer may see (see profile.visible_to)."""
     q = (
@@ -56,7 +61,9 @@ async def feed_page(
             Activity,
             # privacy-trimmed route only, simplified in the database (M values are kept)
             func.ST_AsText(func.ST_Simplify(Activity.route_public, THUMB_SIMPLIFY_DEG)),
+            _owner.map_audience,
         )
+        .join(_owner, _owner.id == Activity.user_id)
         .where(condition)
         .order_by(Activity.start_time.desc(), Activity.id.desc())
         .limit(limit + 1)  # one extra tells us whether there's another page
@@ -68,7 +75,12 @@ async def feed_page(
     more = len(rows) > limit
     rows = rows[:limit]
 
-    ids = [a.id for a, _ in rows]
+    # owners who keep maps to themselves: no route and no place on others' cards
+    rows = [
+        (a, wkt if audience != "owner" or a.user_id == viewer_id else None, audience)
+        for a, wkt, audience in rows
+    ]
+    ids = [a.id for a, _, _ in rows]
     first_photo: dict[int, tuple[int, int]] = {}  # activity → (photo id, count)
     if ids:
         for activity_id, photo_id, n in (
@@ -86,7 +98,7 @@ async def feed_page(
 
     people: dict[int, User] = {}
     if authors and ids:  # the Following feed: whose activity each card is
-        uids = {a.user_id for a, _ in rows}
+        uids = {a.user_id for a, _, _ in rows}
         people = {u.id: u for u in await db.scalars(select(User).where(User.id.in_(uids)))}
 
     from fedisport.domain.interactions import counts_for
@@ -94,8 +106,9 @@ async def feed_page(
     social_counts = await counts_for(db, ids)
 
     items = []
-    for a, wkt in rows:
+    for a, wkt, audience in rows:
         public = parse_linestring_m(wkt)
+        place = a.location_name if audience != "owner" or a.user_id == viewer_id else None
         when = local_start(a.start_time, a.utc_offset_min, viewer_tz)
         items.append(
             {
@@ -114,7 +127,7 @@ async def feed_page(
                 if len(public) >= 2
                 else None,
                 "visibility": a.visibility,
-                "location": a.location_name,
+                "location": place,
                 "photo": first_photo.get(a.id),
                 "author": people.get(a.user_id),
                 "social": social_counts.get(a.id, (0, 0)),
