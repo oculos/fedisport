@@ -36,23 +36,23 @@ app = procrastinate.App(
 RETRY = procrastinate.RetryStrategy(max_attempts=3, exponential_wait=10)
 
 
-async def _process(source_file_id: int) -> int | None:
-    """Process one file; returns its import id (if any) so the caller can pump."""
+async def _process(source_file_id: int) -> tuple[int | None, int | None]:
+    """Process one file: (its import id, if any, so the caller can pump; the activity
+    made, if any)."""
     async with get_sessionmaker()() as db, db.begin():
         activity = await process_source_file(db, source_file_id)
         sf = await db.get(SourceFile, source_file_id)
         if sf is not None and sf.status != "pending" and sf.processed_at is None:
             sf.processed_at = datetime.now(UTC)
         import_id = sf.import_id if sf else None
-    log.info("source_file %s -> activity %s", source_file_id, activity.id if activity else None)
-    return import_id
+    aid = activity.id if activity else None
+    log.info("source_file %s -> activity %s", source_file_id, aid)
+    return import_id, aid
 
 
 @app.task(name="ingest.process_upload", queue="ingest", retry=RETRY)
 async def process_upload(source_file_id: int) -> None:
-    await _process(source_file_id)
-    async with get_sessionmaker()() as db:
-        aid = await db.scalar(select(Activity.id).where(Activity.source_file_id == source_file_id))
+    _, aid = await _process(source_file_id)
     if aid:
         await enqueue_sync(aid)  # followers elsewhere hear about a new activity
     await enqueue_fill_locations()  # a place name for the new activity
@@ -62,7 +62,7 @@ async def process_upload(source_file_id: int) -> None:
 
 @app.task(name="import.process_file", queue="import", retry=RETRY)
 async def process_import_file(source_file_id: int) -> None:
-    import_id = await _process(source_file_id)
+    import_id, _ = await _process(source_file_id)
     if import_id is not None:
         await pump_import(import_id)
 
@@ -510,8 +510,12 @@ async def garmin_fetch(row_id: int) -> None:
         if row is None or row.state != "saving":
             return
         sid = await garmin.fetch_and_queue(db, row)
+        made = row.activity_id if row.state == "saved" and not sid else None
     if sid:
         await enqueue_upload(sid)
+    elif made:  # no file: made from Garmin's summary
+        await enqueue_sync(made)
+        await enqueue_analyze()
 
 
 async def enqueue_garmin_fetch(row_id: int) -> None:

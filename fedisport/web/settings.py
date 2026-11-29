@@ -21,10 +21,12 @@ router = APIRouter()
 RECOMPUTE_INLINE_LIMIT = 200  # above this, re-trimming routes goes to the worker
 
 PROFILE_MODES = {
-    "open": ("Open", "Anyone can follow you and see your public activities."),
-    "approval": ("Approve followers", "You decide who follows you. Others see only your name."),
+    "approval": ("Approve followers", "You decide who follows you. Others see only your name "
+                 "and the activities you make public."),
+    "open": ("Open", "Anyone can follow you, here or elsewhere on the fediverse, and see the "
+             "activities you share with followers."),
     "private": ("Private", "Only you. Your profile doesn't exist for anyone else."),
-}
+}  # fmt: skip
 
 
 async def _apply_privacy(db, user_id: int) -> None:

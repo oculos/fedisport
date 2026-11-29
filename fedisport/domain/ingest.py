@@ -97,6 +97,10 @@ async def process_source_file(db: AsyncSession, source_file_id: int) -> Activity
     try:
         parsed = await run_cpu(parse, sf.filename, storage.get(sf.storage_key))
     except ParseError as exc:
+        if (sf.import_meta or {}).get("garmin_row"):  # Garmin knows the totals anyway
+            activity = await _garmin_without_track(db, sf)
+            if activity is not None:
+                return activity
         sf.status, sf.error = "failed", str(exc)
         return None
     except TooSlow:
@@ -194,6 +198,19 @@ async def process_source_file(db: AsyncSession, source_file_id: int) -> Activity
     await db.flush()
     if meta.get("photos"):
         await attach_pending_photos(db, activity, meta["photos"])
+    return activity
+
+
+async def _garmin_without_track(db: AsyncSession, sf: SourceFile) -> Activity | None:
+    from fedisport.db.models import GarminActivity
+    from fedisport.domain.garmin import manual_from_summary
+
+    row = await db.get(GarminActivity, sf.import_meta["garmin_row"])
+    if row is None or row.user_id != sf.user_id:
+        return None
+    activity = await manual_from_summary(db, row)
+    if activity is not None:  # a manual entry: not tied to the file (which has no track)
+        sf.status, sf.error = "parsed", None
     return activity
 
 

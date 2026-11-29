@@ -127,13 +127,30 @@ async def create_activity(
 async def edit_activity(request: Request, db: DB, activity_id: int, uid: int = oidc.RequireUser):
     a = await _owned(db, activity_id, uid)
     user = await oidc.current_user(request, db)  # with the nav counts
+    photos = await photos_for(db, a.id)
     ctx = {
         "a": a,
         "error": None,
-        "photos": await photos_for(db, a.id),
+        "photos": photos,
         "flash": request.session.pop("flash", []),
+        "losing": await _what_goes_with(db, a.id, len(photos)),
     }
     return render(request, "activity_edit.html", ctx, user)
+
+
+async def _what_goes_with(db, activity_id: int, photos: int) -> dict:
+    """What deleting an activity takes along: other people's comments and likes too."""
+    from sqlalchemy import func
+
+    from fedisport.db.models import Comment, Like
+
+    comments = await db.scalar(
+        select(func.count(Comment.id)).where(
+            Comment.activity_id == activity_id, Comment.deleted_at.is_(None)
+        )
+    )
+    likes = await db.scalar(select(func.count(Like.id)).where(Like.activity_id == activity_id))
+    return {"comments": comments, "likes": likes, "photos": photos}
 
 
 @router.post("/activities/{activity_id}/edit", response_class=HTMLResponse)
@@ -181,10 +198,15 @@ async def remove_activity(
     db: DB,
     activity_id: int,
     csrf: Annotated[str, Form()],
+    confirm: Annotated[str, Form()] = "",
     uid: int = oidc.RequireUser,
 ):
     oidc.check_csrf(request, csrf)
     a = await _owned(db, activity_id, uid)
+    losing = await _what_goes_with(db, a.id, 0)
+    if (losing["comments"] or losing["likes"]) and not confirm:
+        request.session["flash"] = ["Tick the box to delete it with its comments and likes"]
+        return RedirectResponse(f"/activities/{a.id}/edit", status_code=303)
     sent = a.federated_visibility
     await delete_activity(db, a)
     await db.commit()

@@ -158,6 +158,7 @@ async def complete_onboarding(
     accepted_rules: bool = False,
     accepted_terms: bool = True,
     hr_consent: bool = False,
+    profile_mode: str | None = None,
 ) -> User:
     username = username.strip().lower()
     if not USERNAME_RE.match(username) or username in RESERVED:
@@ -198,7 +199,9 @@ async def complete_onboarding(
         is_admin=first_user,  # the person who sets up the instance
         privacy_trim_m=privacy_trim_m if privacy_trim_m in TRIM_CHOICES else 500.0,
         timezone=tz if valid_timezone(tz) else "UTC",
-        profile_mode=site.default_profile_mode,
+        profile_mode=profile_mode
+        if profile_mode in ("open", "approval", "private")
+        else site.default_profile_mode,
         rules_accepted_at=datetime.now(UTC) if site.rules else None,
         terms_version=site.terms_version,
         terms_accepted_at=datetime.now(UTC),

@@ -155,6 +155,7 @@ class SourceFile(Base):
     # what the import source knew: title, notes, gear names, visibility (Strava CSV)
     import_meta: Mapped[dict | None] = mapped_column(JSONB)
     processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # for ETA
+    dismissed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # note read
     uploaded_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

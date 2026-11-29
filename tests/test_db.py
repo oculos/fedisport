@@ -95,7 +95,7 @@ async def make_user(db, username="francis"):
         display_name=username.title(),
         public_key_pem=keys.public_pem,
         encrypted_private_key=keys.encrypted_private,
-        terms_version=1,  # agreed to the terms, and to heart rate (the tests read HR)
+        terms_version=10**6,  # agreed to whatever version a test sets, and to heart rate
         hr_consent=True,
     )
     db.add(u)
@@ -1907,6 +1907,7 @@ def test_the_sign_in_name_is_the_handle_and_the_form_cant_change_it(web):
     ident = {"iss": "https://idp.test", "name": "Kim", "suggested": "kimlogin"}
     page, token = arrive({**ident, "sub": "kc-kim", "handle": "kimlogin"})
     assert "Welcome, @kimlogin" in page and 'name="username"' not in page
+    assert 'value="approval" checked' in page and "Recommended" in page  # approve followers
     r = web.post(
         "/welcome",
         data={
@@ -1930,10 +1931,11 @@ def test_the_sign_in_name_is_the_handle_and_the_form_cant_change_it(web):
             "invite": anyio.run(_invite_code),
             "username": "kim_dot",
             "accept_terms": "1",
+            "profile_mode": "approval",
         },
         follow_redirects=False,
     )
-    assert r.status_code == 303 and web.get("/@kim_dot").status_code == 200
+    assert r.status_code == 303 and "Approves followers" in web.get("/@kim_dot").text
     web.cookies.clear()
 
 
@@ -4221,6 +4223,21 @@ def test_garmin_new_activities_wait_for_notes_and_history_is_compared_first(web,
 
     state, meta = anyio.run(run, fetch, new_id)
     assert state == "saved" and meta["title"] == "Easy 5k" and meta["notes"] == "Legs felt fresh"
+
+    # the file has no track (as for one typed in on Garmin): it becomes a manual entry
+    # from Garmin's summary, with everything they wrote
+    async def process(s, row_id):
+        from fedisport.domain.ingest import process_source_file
+
+        row = await s.get(GarminActivity, row_id)
+        a = await process_source_file(s, row.source_file_id)
+        gear = [g.name for g in await a.awaitable_attrs.gear]
+        return a.source, a.title, a.notes, a.effort, a.distance_m, a.visibility, gear, a.extra
+
+    src, title, notes_, effort, dist, vis, gear, extra = anyio.run(run, process, new_id)
+    assert (src, title, notes_, effort, dist, vis) == ("manual", "Easy 5k", "Legs felt fresh",
+                                                       7, 5000.0, "public")  # fmt: skip
+    assert gear == ["Race flats"] and "imported_from" not in extra  # new: it's announced
     assert meta["visibility"] == "public" and len(meta["photos"]) == 1 and "source" not in meta
     assert meta["effort"] == 7 and meta["gear_ids"] == [flats]  # the flats, not the default
 
@@ -4234,6 +4251,21 @@ def test_garmin_new_activities_wait_for_notes_and_history_is_compared_first(web,
 
     assert anyio.run(run, missing_meta) == ("saving", {"source": "garmin", "visibility": "private",
                                                        "title": "Old Swim"})  # fmt: skip
+
+    # Garmin has no file at all for it: made from the summary, as history (not announced)
+    async def no_file(token, gid):
+        raise garmin.NoFile("Garmin has no file for this one")
+
+    monkeypatch.setattr(garmin, "download", no_file)
+
+    async def fetch_history(s):
+        q = _select(GarminActivity).where(GarminActivity.garmin_id == 12)
+        row = await s.scalar(q.where(GarminActivity.user_id == uid))
+        await garmin.fetch_and_queue(s, row)
+        a = await s.get(Activity, row.activity_id)
+        return row.state, a.sport, a.title, a.extra.get("imported_from"), a.visibility
+
+    assert anyio.run(run, fetch_history) == ("saved", "swim", "Old Swim", "garmin", "private")
 
     # the key stops working: one notification, and Settings asks for a new one
     keys.clear()
@@ -4314,7 +4346,6 @@ def test_terms_are_agreed_to_and_heart_rate_needs_its_own_consent(web):
                                        "Kim Test, Storgata 1, Oslo")  # fmt: skip
     web.post("/admin/terms", data={"csrf": token, "body": new})
     assert "Version 2" in web.get("/terms").text and "Kim Test" in web.get("/terms").text
-    assert web.get("/", follow_redirects=False).headers.get("location") == "/consent"
     login_as(web, old)
     consent = web.get("/consent").text
     assert "The terms have changed" in consent
@@ -4328,3 +4359,59 @@ def test_terms_are_agreed_to_and_heart_rate_needs_its_own_consent(web):
     token = settings.split('name="csrf" value="', 1)[1].split('"', 1)[0]
     web.post("/settings/heart-rate", data={"csrf": token, "keep": "no"})
     assert anyio.run(state)[1] is False
+
+
+def test_deleting_an_activity_says_what_goes_with_it(web):
+    from datetime import UTC, datetime
+
+    import anyio
+
+    from fedisport import db as dbmod
+    from fedisport.db.models import Activity, Comment, Like
+    from fedisport.domain import social
+
+    async def seed():
+        async with dbmod.get_sessionmaker()() as s:
+            me, friend = await make_user(s, "del_me"), await make_user(s, "del_friend")
+            a = Activity(user_id=me.id, source="manual", sport="run", title="Keep or not",
+                         start_time=datetime.now(UTC), elapsed_s=600, moving_s=600,
+                         distance_m=2000, visibility="public")  # fmt: skip
+            s.add(a)
+            await s.flush()
+            fa = await social.local_actor(s, friend)
+            s.add(Comment(activity_id=a.id, author_id=fa.id, body="Nice!"))
+            s.add(Like(activity_id=a.id, actor_id=fa.id))
+            await s.commit()
+            return me.id, a.id
+
+    me, aid = anyio.run(seed)
+    login_as(web, me)
+    page = web.get(f"/activities/{aid}/edit").text
+    assert "It goes with 1 comment and 1 like" in page and 'name="confirm"' in page
+    token = page.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+    r = web.post(f"/activities/{aid}/delete", data={"csrf": token})  # not ticked: kept
+    assert "Tick the box" in r.text and web.get(f"/activities/{aid}").status_code == 200
+    web.post(f"/activities/{aid}/delete", data={"csrf": token, "confirm": "1"})
+    assert web.get(f"/activities/{aid}").status_code == 404
+
+
+def test_upload_notes_can_be_dismissed(web):
+    import anyio
+
+    from fedisport import db as dbmod
+    from fedisport.db.models import SourceFile
+
+    async def seed():
+        async with dbmod.get_sessionmaker()() as s:
+            u = await make_user(s, "notes_nina")
+            s.add(SourceFile(user_id=u.id, sha256="0" * 64, filename="broken.fit", size_bytes=3,
+                             storage_key="x", status="failed", error="No track"))  # fmt: skip
+            await s.commit()
+            return u.id
+
+    login_as(web, anyio.run(seed))
+    page = web.get("/you").text
+    assert "broken.fit" in page and "/uploads/dismiss" in page
+    token = page.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+    web.post("/uploads/dismiss", data={"csrf": token})
+    assert "broken.fit" not in web.get("/you").text

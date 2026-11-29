@@ -40,9 +40,17 @@ START_SLACK = timedelta(minutes=2)
 class GarminError(Exception):
     """Shown to the user as is."""
 
+    def __init__(self, msg: str, status: int | None = None):
+        super().__init__(msg)
+        self.status = status
+
 
 class KeyRejected(GarminError):
     pass
+
+
+class NoFile(GarminError):
+    """Garmin has no original for it (typed in by hand, or very old)."""
 
 
 SPORT_OF = {"run": ("running", "treadmill", "track_running", "trail_running", "indoor_running",
@@ -144,7 +152,7 @@ async def _get(token: str, path: str, params=None, accept="application/json") ->
     if r.status_code == 401:
         raise KeyRejected("Garmin stopped accepting this key: it may have expired")
     if r.status_code != 200:
-        raise GarminError(f"Garmin answered HTTP {r.status_code}; try again later")
+        raise GarminError(f"Garmin answered HTTP {r.status_code}; try again later", r.status_code)
     return r
 
 
@@ -188,7 +196,12 @@ def summary(item: dict) -> dict | None:
 async def download(token: str, garmin_id: int) -> tuple[str, bytes]:
     """The original file (Garmin sends a ZIP): (its name, its bytes)."""
     zips = "application/zip, application/x-zip-compressed, application/octet-stream"
-    r = await _get(token, DOWNLOAD_PATH.format(id=garmin_id), accept=zips)
+    try:
+        r = await _get(token, DOWNLOAD_PATH.format(id=garmin_id), accept=zips)
+    except GarminError as exc:
+        if exc.status in (404, 500):  # what Garmin answers for activities without a file
+            raise NoFile("Garmin has no file for this one") from exc
+        raise
     data = r.content
     if len(data) > MAX_FILE:
         raise GarminError("That file is too large")
@@ -198,7 +211,7 @@ async def download(token: str, garmin_id: int) -> tuple[str, bytes]:
         for m in zf.infolist():
             if m.filename.lower().endswith(ACTIVITY_FILES) and m.file_size <= MAX_FILE:
                 return f"garmin-{garmin_id}-{m.filename.rsplit('/', 1)[-1]}"[:200], zf.read(m)
-    raise GarminError("Garmin's download had no activity file in it")
+    raise NoFile("Garmin's download had no activity file in it")
 
 
 # --- matching with the log -------------------------------------------------------------
@@ -324,7 +337,12 @@ async def fetch_and_queue(db: AsyncSession, row: GarminActivity) -> int | None:
     try:
         token = await bearer(db, link)
         name, data = await download(token, row.garmin_id)
-        result = await accept_upload(db, row.user_id, name, data, import_meta=row.meta or {})
+        meta = {**(row.meta or {}), "garmin_row": row.id}  # a file without a track: see ingest
+        result = await accept_upload(db, row.user_id, name, data, import_meta=meta)
+    except NoFile:
+        if await manual_from_summary(db, row) is None:
+            row.state, row.error = "failed", "Garmin has no file for this one"
+        return None
     except (GarminError, UploadRejected) as exc:
         row.state, row.error = "failed", str(exc)
         return None
@@ -360,3 +378,46 @@ async def maybe_check(db: AsyncSession, user_id: int) -> int:
 
         await jobs.enqueue_garmin_check(user_id)
     return await waiting(db, user_id)
+
+
+async def manual_from_summary(db: AsyncSession, row: GarminActivity) -> Activity | None:
+    """An activity with no recording behind it (typed in on Garmin, or too old to have a
+    file): a manual entry from Garmin's own summary, with what they wrote for it."""
+    from fedisport.db.models import Gear
+    from fedisport.domain import sports
+    from fedisport.domain.photos import attach_pending_photos
+
+    if not row.duration_s:
+        return None
+    meta = row.meta or {}
+    sport = sport_of(row.kind)
+    extra = {"garmin_id": row.garmin_id}
+    if meta.get("source"):
+        extra["imported_from"] = meta["source"]  # history: never announced
+    a = Activity(
+        user_id=row.user_id,
+        source="manual",
+        sport=sport,
+        title=(meta.get("title") or row.name or sports.label(sport))[:120],
+        notes=meta.get("notes"),
+        effort=meta.get("effort"),
+        visibility=meta.get("visibility", "followers"),
+        start_time=row.start_time,
+        elapsed_s=row.duration_s,
+        moving_s=row.duration_s,
+        distance_m=row.distance_m if sports.get(sport).distance != "none" else None,
+        totals_source="manual",
+        extra=extra,
+    )
+    ids = meta.get("gear_ids")
+    if ids is None and not meta.get("source"):  # a new one: the sport's default gear
+        ids = list(await db.scalars(select(Gear.id).where(
+            Gear.user_id == row.user_id, Gear.retired_on.is_(None),
+            Gear.default_for_sports.any(sport))))  # fmt: skip
+    a.gear = list((await db.scalars(select(Gear).where(Gear.id.in_(ids or [])))).all())
+    db.add(a)
+    await db.flush()
+    if meta.get("photos"):
+        await attach_pending_photos(db, a, meta["photos"])
+    row.state, row.error, row.activity_id = "saved", None, a.id
+    return a

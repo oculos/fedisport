@@ -6,7 +6,7 @@ from typing import Annotated
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import extract, func, select, text
+from sqlalchemy import extract, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -209,6 +209,7 @@ def create_app(with_queue: bool = True) -> FastAPI:
         request: Request, db, pending: dict, error: str | None, trim_m: int = 500
     ) -> dict:
         from fedisport.domain.admin import site as site_settings
+        from fedisport.web.settings import PROFILE_MODES
 
         return {
             "site": await site_settings(db),
@@ -218,6 +219,7 @@ def create_app(with_queue: bool = True) -> FastAPI:
             "trim_choices": privacy.TRIM_CHOICES,
             "trim_m": trim_m,
             "domain": settings.domain,
+            "modes": PROFILE_MODES,
         }
 
     @app.post("/welcome", response_class=HTMLResponse)
@@ -233,6 +235,7 @@ def create_app(with_queue: bool = True) -> FastAPI:
         accept_rules: Annotated[str, Form()] = "",
         accept_terms: Annotated[str, Form()] = "",
         heart_rate: Annotated[str, Form()] = "",
+        profile_mode: Annotated[str, Form()] = "",
     ):
         oidc.check_csrf(request, csrf)
         pending = request.session.get("pending")
@@ -252,6 +255,7 @@ def create_app(with_queue: bool = True) -> FastAPI:
                 accepted_rules=bool(accept_rules),
                 accepted_terms=bool(accept_terms),
                 hr_consent=heart_rate == "yes",
+                profile_mode=profile_mode or None,
             )
             await db.commit()
         except oidc.OnboardingError as exc:
@@ -369,6 +373,7 @@ def create_app(with_queue: bool = True) -> FastAPI:
                     SourceFile.user_id == user_id,
                     SourceFile.import_id.is_(None),  # imports have their own banner and page
                     SourceFile.status != "parsed",
+                    SourceFile.dismissed_at.is_(None),
                     # skipped/failed notes fade after a day; pending ones always show
                     (SourceFile.status == "pending")
                     | (SourceFile.uploaded_at > datetime.now(UTC) - timedelta(days=1)),
@@ -378,6 +383,24 @@ def create_app(with_queue: bool = True) -> FastAPI:
             )
         ).all()
         return {"uploads": rows, "processing": any(r.status == "pending" for r in rows)}
+
+    @app.post("/uploads/dismiss")
+    async def dismiss_uploads(
+        request: Request, db: DB, csrf: Annotated[str, Form()], uid: int = oidc.RequireUser
+    ):
+        """Read: the skipped and failed notes go (pending ones stay until done)."""
+        oidc.check_csrf(request, csrf)
+        await db.execute(
+            update(SourceFile)
+            .where(
+                SourceFile.user_id == uid,
+                SourceFile.status.in_(("skipped", "failed")),
+                SourceFile.dismissed_at.is_(None),
+            )
+            .values(dismissed_at=datetime.now(UTC))
+        )
+        await db.commit()
+        return RedirectResponse("/you", status_code=303)
 
     @app.get("/uploads/status", response_class=HTMLResponse)
     async def upload_status(request: Request, db: DB, uid: int = oidc.RequireUser):

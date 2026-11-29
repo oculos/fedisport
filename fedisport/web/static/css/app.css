@@ -860,3 +860,4 @@ img.avatar { object-fit: cover; padding: 0; background: var(--accent-soft); }
 .terms-doc li { margin: .35rem 0; }
 .terms-box { max-height: 22rem; overflow-y: auto; margin-bottom: 1rem; }
 .terms-editor { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .85rem; }
+.uploads-dismiss { display: flex; justify-content: flex-end; margin-top: .5rem; }

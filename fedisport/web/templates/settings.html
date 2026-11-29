@@ -36,7 +36,7 @@
       <textarea name="summary" rows="3" maxlength="500" placeholder="Trail runner, slow but stubborn">{{ user.summary or "" }}</textarea>
     </label>
     <fieldset class="choice">
-      <legend>Who can see your profile</legend>
+      <legend>Who can follow you and see your activities</legend>
       {% for key, (title, text) in modes.items() %}
       <label class="choice-row">
         <input type="radio" name="profile_mode" value="{{ key }}"{% if user.profile_mode == key %} checked{% endif %}>

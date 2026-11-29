@@ -47,6 +47,18 @@
       {% endfor %}
     </fieldset>
 
+    <fieldset class="choice">
+      <legend>Who can follow you and see your activities</legend>
+      <p class="hint">Your activities show where you go and when. New ones are shared with your followers only, unless you choose otherwise, so it matters who they are.</p>
+      {% for key, (title, text) in modes.items() %}
+      <label class="choice-row">
+        <input type="radio" name="profile_mode" value="{{ key }}"{% if key == "approval" %} checked{% endif %}>
+        <span><strong>{{ title }}</strong>{% if key == "approval" %} <em class="rec">Recommended</em>{% endif %}<small>{{ text }}</small></span>
+      </label>
+      {% endfor %}
+      <small>You can change this any time in Settings.</small>
+    </fieldset>
+
     {% if site.rules %}
     <fieldset class="choice">
       <legend>{{ site.name }}'s rules</legend>

@@ -89,8 +89,19 @@
     <summary>Delete this activity</summary>
     <p class="hint">This removes the activity{% if a.source == "file" %} and the original file{% endif %} from this server for good.
       Copies that were already sent to other servers can only be asked to delete theirs.</p>
-    <form method="post" action="/activities/{{ a.id }}/delete">
+    {% set l = losing or {} %}
+    {% set parts = [] %}
+    {% if l.comments %}{% set _ = parts.append(l.comments ~ (" comment" if l.comments == 1 else " comments")) %}{% endif %}
+    {% if l.likes %}{% set _ = parts.append(l.likes ~ (" like" if l.likes == 1 else " likes")) %}{% endif %}
+    {% if l.photos %}{% set _ = parts.append(l.photos ~ (" photo" if l.photos == 1 else " photos")) %}{% endif %}
+    {% if parts %}
+    <p class="alert" role="note">It goes with {{ parts[:-1]|join(", ") ~ (" and " if parts|length > 1 else "") ~ parts[-1] }}{% if l.comments or l.likes %}, including what other people wrote and liked: they can't be brought back{% endif %}.</p>
+    {% endif %}
+    <form method="post" action="/activities/{{ a.id }}/delete" class="form">
       <input type="hidden" name="csrf" value="{{ csrf }}">
+      {% if l.comments or l.likes %}
+      <label class="choice-row"><input type="checkbox" name="confirm" value="1" required><span>Yes, delete it with its {{ parts|join(" and ") if parts|length < 3 else parts|join(", ") }}</span></label>
+      {% endif %}
       <button class="btn btn-danger" type="submit">Delete permanently</button>
     </form>
   </details>
