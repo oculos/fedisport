@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Nightly, from cron. One encrypted restic snapshot of everything needed to rebuild the
-# instance: a Postgres dump, the uploaded originals, Keycloak's data and .env.
+# instance: Postgres dumps (Fedisport's and Keycloak's), the uploaded originals and .env.
 # Map tiles aren't included: scripts/fetch_map_assets.py downloads them again.
 #
 #   scripts/backup.sh init    once: create the repository
@@ -20,7 +20,6 @@ esac
 STAGE=$(mktemp -d "$HOME/.fedisport-backup.XXXXXX")
 cleanup() {
   rm -rf "$STAGE"
-  docker compose start keycloak >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 trap 'alert "Fedisport backup FAILED (backup.sh line $LINENO). Check the cron log."' ERR
@@ -29,13 +28,12 @@ trap 'alert "Fedisport backup FAILED (backup.sh line $LINENO). Check the cron lo
 docker compose exec -T db pg_dump -U fedisport -d fedisport -Fc >"$STAGE/fedisport.dump"
 [ "$(stat -c %s "$STAGE/fedisport.dump")" -gt 100000 ] || { echo "dump too small" >&2; false; }
 
-# 2. Keycloak keeps users and passwords in an H2 file that isn't safe to copy while it
-#    runs; it's tiny, so stop it for the copy (sign-ins pause for a few seconds)
-if docker compose ps --status running --services | grep -qx keycloak; then
-  docker compose stop -t 30 keycloak >/dev/null
-  docker run --rm -v "${PROJECT}_keycloak-data:/kc:ro" -v "$STAGE:/out" alpine:3.20 \
-    tar -C /kc -cf /out/keycloak-data.tar .
-  docker compose start keycloak >/dev/null
+# 2. Keycloak's accounts (users, password hashes, passkeys, the realm's keys) live in its
+#    own database on the same server: dumped live, no pause for sign-ins
+if docker compose exec -T db psql -U fedisport -d postgres -Atc \
+  "select 1 from pg_database where datname = 'keycloak'" | grep -q 1; then
+  docker compose exec -T db pg_dump -U fedisport -d keycloak -Fc >"$STAGE/keycloak.dump"
+  [ "$(stat -c %s "$STAGE/keycloak.dump")" -gt 10000 ] || { echo "keycloak dump too small" >&2; false; }
 fi
 
 # 3. the secrets a restore needs (the repository itself is encrypted)

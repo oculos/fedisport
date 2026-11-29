@@ -69,6 +69,19 @@ async def set_theme(
 # --- settings page -------------------------------------------------------------------
 
 
+async def sign_in_methods(user: User):
+    """(how they sign in, or None when the provider can't tell us)."""
+    from fedisport.auth.idp_admin import get_idp_admin
+
+    idp = get_idp_admin()
+    if not idp.supports_invites:
+        return None
+    try:
+        return await idp.credentials(user.oidc_subject)
+    except Exception:  # Keycloak down: Settings still opens
+        return None
+
+
 @router.get("/settings", response_class=HTMLResponse)
 async def settings_page(request: Request, db: DB, uid: int = oidc.RequireUser):
     user = await db.get(User, uid)
@@ -93,6 +106,7 @@ async def settings_page(request: Request, db: DB, uid: int = oidc.RequireUser):
             "trim_choices": privacy.TRIM_CHOICES,
             "radius_choices": privacy.RADIUS_CHOICES,
             "saved": request.query_params.get("saved"),
+            "methods": await sign_in_methods(user),
             "flash": request.session.pop("flash", []),
             "export": await latest_export(db, uid),
             "data_flash": request.session.pop("data_flash", []),

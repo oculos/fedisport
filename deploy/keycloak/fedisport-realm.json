@@ -10,6 +10,10 @@
   "failureFactor": 10,
   "permanentLockout": false,
   "passwordPolicy": "length(12) and notUsername",
+  "webAuthnPolicyPasswordlessPasskeysEnabled": true,
+  "webAuthnPolicyPasswordlessRpEntityName": "Fedisport",
+  "webAuthnPolicyPasswordlessRequireResidentKey": "Yes",
+  "webAuthnPolicyPasswordlessUserVerificationRequirement": "required",
   "sslRequired": "external",
   "clients": [
     {

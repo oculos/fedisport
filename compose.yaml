@@ -46,7 +46,11 @@ services:
       POSTGRES_USER: fedisport
       POSTGRES_DB: fedisport
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
-    volumes: [pgdata:/var/lib/postgresql/data]
+      # read by deploy/postgres-init, on a fresh data directory only
+      KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:-}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/postgres-init/20-keycloak-db.sh:/docker-entrypoint-initdb.d/20-keycloak-db.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U fedisport -d fedisport"]
       interval: 5s
@@ -58,24 +62,35 @@ services:
     image: quay.io/keycloak/keycloak:26.4
     # Browsers reach Keycloak at KEYCLOAK_PUBLIC_URL; containers at http://keycloak:8080.
     # backchannel-dynamic makes discovery return internal token/JWKS URLs to containers
-    # while the issuer and the login page stay on the public URL.
-    command: ["start-dev", "--import-realm",
+    # while the issuer and the login page stay on the public URL. Production mode, with
+    # its data (users, passwords, passkeys) in the `keycloak` database on `db`; plain
+    # HTTP inside, since the reverse proxy in front does TLS.
+    command: ["start", "--import-realm",
               "--hostname=${KEYCLOAK_PUBLIC_URL:-http://localhost:8080}",
               "--hostname-backchannel-dynamic=true",
               "--proxy-headers=xforwarded",
+              "--http-enabled=true",
+              "--health-enabled=true",
+              "--cache=local",
               # admin console on its own URL, so the public proxy can keep /admin blocked
               "--hostname-admin=${KEYCLOAK_ADMIN_URL:-http://localhost:8080}"]
+    depends_on:
+      db: { condition: service_healthy }
     environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://db:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?set KEYCLOAK_DB_PASSWORD in .env}
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set KEYCLOAK_ADMIN_PASSWORD in .env}
       FEDISPORT_OIDC_CLIENT_SECRET: ${FEDISPORT_OIDC_CLIENT_SECRET}
       FEDISPORT_PUBLIC_URL: ${FEDISPORT_PUBLIC_URL:-http://localhost:8000}
     volumes:
-      # start-dev keeps users, credentials and sessions in H2 under /opt/keycloak/data;
-      # without this volume they vanish whenever the container is recreated
+      # the accounts live in Postgres; this keeps Keycloak's build and scratch files
+      # (and, on servers that once ran start-dev, the old H2 data)
       - keycloak-data:/opt/keycloak/data
       - ./deploy/keycloak/fedisport-realm.json:/opt/keycloak/data/import/fedisport-realm.json:ro
-      # Fedisport look for the sign-in pages (start-dev: edits show without a restart)
+      # Fedisport look for the sign-in pages (edits show after a restart)
       - ./deploy/keycloak/themes/fedisport:/opt/keycloak/themes/fedisport:ro
     ports: ["${FEDISPORT_BIND_ADDR:-127.0.0.1}:8080:8080"]
     restart: unless-stopped

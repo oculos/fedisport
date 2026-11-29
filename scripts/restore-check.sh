@@ -42,5 +42,16 @@ echo "activities: restored $restored, live $live; upload files: backup $files_ba
 [ "$restored" -le "$live" ] && [ $((live - restored)) -le 200 ] || fail "activities: restored $restored vs live $live"
 [ "$files_backup" -gt 0 ] && [ $((files_live - files_backup)) -le 400 ] || fail "upload files: backup $files_backup vs live $files_live"
 [ "$age_ok" = true ] || fail "the latest snapshot is more than two days old"
+
+# Keycloak's accounts: the dump must restore and hold the users that sign in here
+KC=$WORK/backup/stage/keycloak.dump
+if [ -s "$KC" ]; then
+  tdb createdb -U fedisport -T template0 restored_kc
+  tdb pg_restore -U fedisport -d restored_kc --no-owner --exit-on-error <"$KC"
+  kc_users=$(tdb psql -U fedisport -d restored_kc -Atc \
+    "select count(*) from user_entity u join realm r on r.id = u.realm_id where r.name = 'fedisport'")
+  echo "keycloak users in the fedisport realm: restored $kc_users"
+  [ "$kc_users" -gt 0 ] || fail "the restored Keycloak database has no users"
+fi
 restic -- check --read-data-subset=5%
 echo "restore drill passed: $(date -Is)"

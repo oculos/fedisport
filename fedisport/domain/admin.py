@@ -194,28 +194,12 @@ class CreatedInvite:
 
 
 async def create_invite(
-    db: AsyncSession,
-    inviter: User,
-    idp: IdpAdmin,
-    *,
-    handle: str = "",
-    email: str = "",
-    note: str = "",
-    public_url: str,
+    db: AsyncSession, inviter: User, *, note: str = "", **_ignored
 ) -> CreatedInvite:
-    """With an identity-provider integration, also makes the friend's sign-in account:
-    the handle is their login name, so it's their Fedisport handle too."""
+    """A link for one person. They choose their own handle when they open it."""
     left = await invites_left(db, inviter)
     if left == 0:
         raise AdminError("You have no invites left")
-    handle, email = handle.strip().lower(), email.strip()
-    if idp.supports_invites:
-        if not USERNAME_RE.match(handle) or len(handle) < 3 or handle in RESERVED:
-            raise AdminError("Pick a handle of 3–30 lowercase letters, digits or _")
-        if await db.scalar(select(User.id).where(User.username == handle)):
-            raise AdminError("That handle is taken")
-        if email and ("@" not in email or len(email) > 200):
-            raise AdminError("That email address doesn't look right")
     s = await site(db)
     code = new_invite_code()
     inv = Invite(
@@ -223,23 +207,67 @@ async def create_invite(
         created_by=inviter.id,
         note=note.strip()[:200] or None,
         expires_at=datetime.now(UTC) + timedelta(days=s.invite_days),
-        handle=handle or None,
-        email=email or None,
     )
-    password, emailed = None, False
-    if idp.supports_invites:
-        try:
-            account = await idp.create_account(handle, email or None, f"{public_url}/invite/{code}")
-        except IdpError as exc:
-            raise AdminError(str(exc)) from exc
-        inv.idp_subject, password, emailed = (
-            account.subject,
-            account.temporary_password,
-            account.emailed,
-        )
     db.add(inv)
     await db.flush()
-    return CreatedInvite(inv, code, password, emailed)
+    return CreatedInvite(inv, code, None, False)
+
+
+async def handle_problem(db: AsyncSession, handle: str, inv: Invite | None = None) -> str | None:
+    """Why this can't be someone's new handle, or None when it can."""
+    if not USERNAME_RE.match(handle) or len(handle) < 3:
+        return "3–30 lowercase letters, digits or _"
+    if handle in RESERVED:
+        return "That one is reserved"
+    if await db.scalar(select(User.id).where(User.username == handle)):
+        return "That handle is taken"
+    held = await db.scalar(
+        select(Invite.id).where(
+            Invite.handle == handle,
+            Invite.used_at.is_(None),
+            Invite.revoked_at.is_(None),
+            Invite.expires_at > datetime.now(UTC),
+        )
+    )
+    if held is not None and (inv is None or held != inv.id):
+        return "That handle is taken"
+    return None
+
+
+@dataclass(frozen=True)
+class Claimed:
+    handle: str
+    email: str
+    temporary_password: str | None  # shown to them once, when no email could be sent
+    emailed: bool
+
+
+async def claim_invite(
+    db: AsyncSession, code: str, idp: IdpAdmin, *, handle: str, email: str, public_url: str
+) -> Claimed:
+    """The friend opened the link and chose a handle: make their sign-in account, with
+    that handle as its login name. One account per invite; it counts as used when they
+    first sign in and finish the welcome page."""
+    inv = await db.scalar(
+        select(Invite).where(Invite.code_hash == hash_code(code)).with_for_update()
+    )
+    if inv is None or invite_state(inv) != "open":
+        raise AdminError("This invite isn't valid any more")
+    if inv.idp_subject:
+        raise AdminError(f"This invite already has an account, @{inv.handle}: sign in")
+    handle, email = handle.strip().lower(), email.strip()
+    why = await handle_problem(db, handle, inv)
+    if why:
+        raise AdminError(why)
+    if "@" not in email or len(email) > 200 or any(c.isspace() for c in email):
+        raise AdminError("That email address doesn't look right")
+    try:
+        account = await idp.create_account(handle, email, f"{public_url}/invite/{code}")
+    except IdpError as exc:
+        raise AdminError(str(exc)) from exc
+    inv.handle, inv.email, inv.idp_subject = handle, email, account.subject
+    await db.flush()
+    return Claimed(handle, email, account.temporary_password, account.emailed)
 
 
 async def revoke_invite(db: AsyncSession, user: User, inv: Invite, idp: IdpAdmin) -> None:

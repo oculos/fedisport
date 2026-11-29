@@ -150,6 +150,8 @@ a:hover { text-decoration: underline; }
 .form input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: transparent; }
 .handle-input { display: flex; align-items: center; gap: .3rem; }
 .handle-input > span { color: var(--ink-3); font-weight: 600; }
+#handle-check.ok { color: var(--accent); font-weight: 600; }
+#handle-check.alert-text { color: var(--warm); font-weight: 600; }
 button.btn { border: 0; cursor: pointer; font: inherit; font-weight: 600; justify-self: start; }
 
 .year { margin-bottom: 1.5rem; }

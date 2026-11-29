@@ -6,9 +6,46 @@
   <p class="eyebrow">{{ site.name }}</p>
   <h1 class="page-title">{% if inviter %}{{ inviter.display_name }} invited you{% else %}You're invited{% endif %}</h1>
   <p class="lede">{{ site.description or "A training log on your own server: your activities, your year at a glance, and friends to share them with." }}</p>
-  {% if invite.handle %}<p>Your handle will be <strong>@{{ invite.handle }}</strong>.</p>{% endif %}
+
+  {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+  {% if claimed %}
+  <div class="card invite-made" role="status">
+    <h2 class="card-title">Welcome, @{{ claimed.handle }}</h2>
+    {% if claimed.temporary_password %}
+    <p class="hint">Shown only now: copy the password before leaving the page.</p>
+    <label>Sign-in name <input readonly value="{{ claimed.handle }}" class="copy-field"></label>
+    <label>One-time password <input readonly value="{{ claimed.temporary_password }}" class="copy-field"></label>
+    <p class="hint">Sign in with these and choose your own password straight away.</p>
+    <p><a class="btn" href="/auth/login">Sign in</a></p>
+    {% else %}
+    <p>We've sent an email to <strong>{{ claimed.email }}</strong>. Open the link in it to set your password; it brings you back here to sign in.</p>
+    {% endif %}
+  </div>
+  {% elif invite.idp_subject %}
+  <p>Your account <strong>@{{ invite.handle }}</strong> is ready.</p>
+  <p><a class="btn" href="/auth/login">Sign in to finish</a></p>
+  <p class="hint">Sign in with your handle or email and the password you set from the email. Forgot it? The sign-in page can send a new link.</p>
+  {% elif with_accounts %}
+  <form method="post" action="/invite/{{ code }}" class="form card">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Choose your handle
+      <span class="handle-input"><span>@</span><input name="handle" required pattern="[a-z0-9_]{3,30}" maxlength="30"
+        value="{{ form.handle or '' }}" autocomplete="username" spellcheck="false" autocapitalize="none"
+        hx-get="/invite/{{ code }}/handle" hx-trigger="input changed delay:300ms" hx-target="#handle-check" hx-swap="outerHTML"></span>
+      <small id="handle-check" role="status"></small>
+      <small>How people find you, and what you sign in with. 3–30 lowercase letters, digits or _. It can't change later.</small>
+    </label>
+    <label>Your email
+      <input name="email" type="email" required maxlength="200" value="{{ form.email or '' }}" autocomplete="email">
+      <small>To set your password, and to reset it if you forget. Not shown to anyone.</small>
+    </label>
+    <button class="btn" type="submit">Create my account</button>
+  </form>
+  <p class="hint">Already have an account here? <a href="/auth/login">Sign in</a>.</p>
+  {% else %}
   <p><a class="btn" href="/auth/login">Sign in to accept</a></p>
-  <p class="hint">{% if invite.handle %}Use the sign-in name and one-time password you were sent, or the password you set from the email.{% else %}Sign in with the account you were given; the invite code is filled in for you.{% endif %}</p>
+  <p class="hint">Sign in with the account you were given; the invite code is filled in for you.</p>
+  {% endif %}
   {% else %}
   <h1 class="page-title">This invite isn't valid</h1>
   <p class="lede">It was used, revoked, or it expired. Ask the person who sent it for a new one.</p>

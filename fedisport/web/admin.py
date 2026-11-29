@@ -55,21 +55,14 @@ async def invites_page(request: Request, db: DB):
 
 @router.post("/invites", response_class=HTMLResponse)
 async def create_invite(
-    request: Request, db: DB, csrf: Annotated[str, Form()],
-    handle: Annotated[str, Form()] = "", email: Annotated[str, Form()] = "",
-    note: Annotated[str, Form()] = "",
-):  # fmt: skip
+    request: Request, db: DB, csrf: Annotated[str, Form()], note: Annotated[str, Form()] = ""
+):
     oidc.check_csrf(request, csrf)
     me = await _me(request, db)
     try:
-        made = await admin.create_invite(
-            db, me, get_idp_admin(), handle=handle, email=email, note=note,
-            public_url=get_settings().public_url,
-        )  # fmt: skip
+        made = await admin.create_invite(db, me, note=note)
     except admin.AdminError as exc:  # raised before anything is written
-        ctx = await _invites_ctx(
-            db, me, error=str(exc), form={"handle": handle, "email": email, "note": note}
-        )
+        ctx = await _invites_ctx(db, me, error=str(exc), form={"note": note})
         return render(request, "invites.html", ctx, me, 400)
     await db.commit()
     link = f"{get_settings().public_url}/invite/{made.code}"
@@ -104,15 +97,55 @@ async def invite_landing(request: Request, db: DB, code: str):
     if me is not None:
         request.session["flash"] = ["You're already in."]
         return RedirectResponse("/", status_code=303)
-    inviter = await db.get(User, inv.created_by) if inv and inv.created_by else None
     if inv is not None:
         request.session["invite"] = code  # the welcome page fills it in
-    return render(
-        request,
-        "invite.html",
-        {"invite": inv, "inviter": inviter, "site": await admin.site(db)},
-        None,
-        200 if inv else 404,
+    return await _landing(request, db, code, inv)
+
+
+async def _landing(request, db, code, inv, status=None, **extra):
+    inviter = await db.get(User, inv.created_by) if inv and inv.created_by else None
+    ctx = {"invite": inv, "inviter": inviter, "site": await admin.site(db), "code": code,
+           "with_accounts": get_idp_admin().supports_invites, "form": {}, **extra}  # fmt: skip
+    return render(request, "invite.html", ctx, None, status or (200 if inv else 404))
+
+
+@router.post("/invite/{code}", response_class=HTMLResponse)
+async def claim_invite(
+    request: Request, db: DB, code: str, csrf: Annotated[str, Form()],
+    handle: Annotated[str, Form()] = "", email: Annotated[str, Form()] = "",
+):  # fmt: skip
+    """The friend picks their handle: their sign-in account is made with it."""
+    oidc.check_csrf(request, csrf)
+    if not get_idp_admin().supports_invites:
+        raise HTTPException(404)
+    try:
+        claimed = await admin.claim_invite(
+            db, code, get_idp_admin(), handle=handle, email=email,
+            public_url=get_settings().public_url,
+        )  # fmt: skip
+    except admin.AdminError as exc:
+        await db.rollback()
+        inv = await admin.valid_invite(db, code)
+        form = {"handle": handle, "email": email}
+        return await _landing(request, db, code, inv, 400, error=str(exc), form=form)
+    await db.commit()
+    request.session["invite"] = code
+    inv = await admin.valid_invite(db, code)
+    return await _landing(request, db, code, inv, claimed=claimed)
+
+
+@router.get("/invite/{code}/handle", response_class=HTMLResponse)
+async def check_handle(request: Request, db: DB, code: str, handle: str = ""):
+    """As they type: is it free? (Only for someone holding an open invite.)"""
+    inv = await admin.valid_invite(db, code)
+    if inv is None or inv.idp_subject:
+        raise HTTPException(404)
+    handle = handle.strip().lower()
+    why = await admin.handle_problem(db, handle, inv) if handle else None
+    ok = bool(handle) and why is None
+    return HTMLResponse(
+        f'<small id="handle-check" class="{"ok" if ok else "alert-text"}" role="status">'
+        f"{'@' + handle + ' is free' if ok else (why or '')}</small>"
     )
 
 

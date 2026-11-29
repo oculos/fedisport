@@ -136,6 +136,36 @@ def create_app(with_queue: bool = True) -> FastAPI:
             request, f"{settings.public_url}/auth/callback"
         )
 
+    ACTIONS = {"password": "UPDATE_PASSWORD", "passkey": "webauthn-register-passwordless",
+               "otp": "CONFIGURE_TOTP"}  # fmt: skip
+
+    @app.get("/auth/action/{name}")
+    async def idp_action(
+        request: Request, db: DB, name: str, credential: str = "", uid: int = oidc.RequireUser
+    ):
+        """Keycloak's own pages for changing a password, adding a passkey or an
+        authenticator app, or removing one (an application-initiated action: Keycloak
+        asks, re-checks who you are when it should, and sends you back to Settings).
+        Other providers ignore kc_action and just sign you in again."""
+        if not oidc.enabled():
+            raise HTTPException(503, "No identity provider configured (FEDISPORT_OIDC_ISSUER)")
+        if name == "remove":
+            from fedisport.auth.idp_admin import get_idp_admin
+
+            user = await db.get(User, uid)
+            mine = {c.id for c in await get_idp_admin().credentials(user.oidc_subject)}
+            if credential not in mine:
+                raise HTTPException(404)
+            action = f"delete_credential:{credential}"
+        elif name in ACTIONS:
+            action = ACTIONS[name]
+        else:
+            raise HTTPException(404)
+        request.session["after_login"] = "/settings#sign-in"
+        return await oidc.oauth.idp.authorize_redirect(
+            request, f"{settings.public_url}/auth/callback", kc_action=action
+        )
+
     @app.get("/auth/callback")
     async def callback(request: Request, db: DB):
         token = await oidc.oauth.idp.authorize_access_token(request)
@@ -151,7 +181,10 @@ def create_app(with_queue: bool = True) -> FastAPI:
         if user:
             request.session.pop("pending", None)
             request.session["uid"] = user.id
-            return RedirectResponse("/", status_code=303)
+            back = request.session.pop("after_login", None) or "/"
+            if request.query_params.get("kc_action_status") == "success":
+                back = "/settings?saved=signin#sign-in"  # Keycloak says it's done
+            return RedirectResponse(back if back.startswith("/") else "/", status_code=303)
         request.session["pending"] = {
             "iss": claims["iss"],
             "sub": claims["sub"],

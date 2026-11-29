@@ -36,9 +36,33 @@ class IdpAdmin(Protocol):
     async def delete_account(self, subject: str) -> None:
         """Remove an account (a revoked invite, or a deleted Fedisport account)."""
 
+    async def credentials(self, subject: str) -> list["Credential"]:
+        """How someone signs in (password, passkeys, an authenticator app)."""
+
+
+@dataclass(frozen=True, slots=True)
+class Credential:
+    id: str
+    kind: str  # password, passkey, otp (an authenticator app), security-key
+    label: str | None
+    created: int | None  # ms since the epoch
+
+    @property
+    def added(self):
+        from datetime import UTC, datetime
+
+        return datetime.fromtimestamp(self.created / 1000, UTC) if self.created else None
+
+
+KINDS = {"password": "password", "webauthn-passwordless": "passkey", "otp": "otp",
+         "webauthn": "security-key"}  # fmt: skip
+
 
 class NullAdmin:
     supports_invites = False
+
+    async def credentials(self, subject: str) -> list[Credential]:
+        return []
 
     async def create_account(self, username, email, redirect_uri) -> NewAccount:
         raise IdpError("This server can't create sign-in accounts itself")
@@ -119,6 +143,16 @@ class KeycloakAdmin:
                     )
                     can_email = False
             return NewAccount(subject, password, can_email)
+
+    async def credentials(self, subject: str) -> list[Credential]:
+        async with await self._client() as c:
+            r = await c.get(f"/users/{subject}/credentials")
+            r.raise_for_status()
+        return [
+            Credential(x["id"], KINDS[x["type"]], x.get("userLabel"), x.get("createdDate"))
+            for x in r.json()
+            if x.get("type") in KINDS
+        ]
 
     async def delete_account(self, subject: str) -> None:
         async with await self._client() as c:

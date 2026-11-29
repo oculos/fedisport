@@ -2103,6 +2103,49 @@ class _FakeKeycloak:
     async def delete_account(self, subject):
         self.deleted.append(subject)
 
+    async def credentials(self, subject):
+        from fedisport.auth.idp_admin import Credential
+
+        return [Credential("pw-1", "password", None, 1764400000000),
+                Credential("pk-1", "passkey", "MacBook", 1764400000000)]  # fmt: skip
+
+
+def test_settings_show_how_you_sign_in(web, monkeypatch):
+    import anyio
+
+    from fedisport.auth import idp_admin
+
+    kc = _FakeKeycloak()
+    monkeypatch.setattr(idp_admin, "get_idp_admin", lambda settings=None: kc)
+
+    async def seed():
+        from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+        from fedisport.config import get_settings
+
+        engine = create_async_engine(get_settings().database_url)
+        async with async_sessionmaker(engine, expire_on_commit=False)() as s:
+            u = await make_user(s, "keys_kim")
+            await s.commit()
+        await engine.dispose()
+        return u.id
+
+    login_as(web, anyio.run(seed))
+    page = web.get("/settings").text
+    assert "<strong>Passkey</strong> <small>MacBook · added" in page
+    assert "/auth/action/remove?credential=pk-1" in page  # a password is left
+    assert "/auth/action/passkey" in page and "/auth/action/otp" in page
+    assert "Change</a>" in page
+
+    # Keycloak can't be reached: Settings still opens, with the plain password link
+    async def broken(subject):
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(kc, "credentials", broken)
+    page = web.get("/settings")
+    assert page.status_code == 200 and "/auth/action/password" in page.text
+    assert "Add a passkey" not in page.text
+
 
 async def _seed_staff():
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -2137,26 +2180,60 @@ def test_invites_accounts_admin_and_suspension(web, monkeypatch):
     def post(url, follow=False, **data):
         return web.post(url, data={"csrf": csrf(), **data}, follow_redirects=follow)
 
-    # a member invites a friend: Keycloak gets the account, the page shows link + password
+    # a member invites a friend: just a link (no handle to guess, no account yet)
     login_as(web, ids["mem"])
-    assert post("/invites", handle="Bad Name!").status_code == 400
-    r = post("/invites", handle="staff_newbie", note="from the running club")
-    assert r.status_code == 200 and "abcd-ef01-2345-67" in r.text
+    r = post("/invites", note="from the running club")
+    assert r.status_code == 200 and "Send this to from the running club" in r.text
     code = re.search(r"/invite/([0-9a-f-]+)", r.text).group(1)
-    assert kc.created[0][0] == "staff_newbie" and kc.created[0][2].endswith(f"/invite/{code}")
-    assert "You have 4 invites left." in r.text
+    assert kc.created == [] and "You have 4 invites left." in r.text
 
-    # a second one, revoked: its Keycloak account goes too
-    r = post("/invites", handle="staff_oops")
-    oops = re.findall(r"/invites/(\d+)/revoke", r.text)[0]
-    post(f"/invites/{oops}/revoke")
-    assert kc.deleted == ["kc-staff_oops"] and "Revoked" in web.get("/invites").text
-
-    # the friend opens the link (signed out): the page knows who invited them
+    # the friend opens the link (signed out): the page knows who invited them, and they
+    # choose their own handle, checked as they type
     web.cookies.clear()
     landing = web.get(f"/invite/{code}")
     assert landing.status_code == 200 and "Staff_Mem invited you" in landing.text
+    assert 'name="handle"' in landing.text
     assert web.get("/invite/0000-nope").status_code == 404
+    check = f"/invite/{code}/handle"
+    assert "is free" in web.get(check, params={"handle": "staff_newbie"}).text
+    assert "taken" in web.get(check, params={"handle": "staff_mem"}).text
+    assert "reserved" in web.get(check, params={"handle": "admin"}).text
+    assert "3–30" in web.get(check, params={"handle": "ab"}).text
+    assert web.get("/invite/0000-nope/handle", params={"handle": "x"}).status_code == 404
+
+    def claim(handle, email="newbie@example.test", c=None):
+        c = c or code
+        return web.post(f"/invite/{c}", data={"csrf": csrf(f"/invite/{c}"), "handle": handle,
+                                             "email": email})  # fmt: skip
+
+    assert claim("Bad Name!").status_code == 400
+    assert claim("staff_mem").status_code == 400  # taken
+    assert claim("staff_newbie", email="not-an-email").status_code == 400
+    r = claim("staff_newbie")
+    assert r.status_code == 200 and "abcd-ef01-2345-67" in r.text and "@staff_newbie" in r.text
+    assert kc.created[0][:2] == ("staff_newbie", "newbie@example.test")
+    assert kc.created[0][2].endswith(f"/invite/{code}")
+    # one account per invite; the link now just says to sign in; the handle is held
+    r = claim("staff_other")
+    assert r.status_code == 400 and "already has an account" in r.text and len(kc.created) == 1
+    assert "Your account <strong>@staff_newbie</strong> is ready" in web.get(f"/invite/{code}").text
+    assert web.get(check, params={"handle": "staff_other"}).status_code == 404
+    login_as(web, ids["mem"])
+    assert "Chose @staff_newbie, hasn" in web.get("/invites").text
+
+    # a second invite, taken up and then revoked: its Keycloak account goes too, and the
+    # handle is free again
+    r = post("/invites", note="oops")
+    oops_code = re.search(r"/invite/([0-9a-f-]+)", r.text).group(1)
+    web.cookies.clear()
+    assert claim("staff_newbie", c=oops_code).status_code == 400  # held by the first
+    assert claim("staff_oops", "oops@example.test", c=oops_code).status_code == 200
+    login_as(web, ids["mem"])
+    oops = re.findall(r"/invites/(\d+)/revoke", web.get("/invites").text)[0]
+    post(f"/invites/{oops}/revoke")
+    assert kc.deleted == ["kc-staff_oops"] and "Revoked" in web.get("/invites").text
+    web.cookies.clear()
+    assert web.get(f"/invite/{oops_code}").status_code == 404
 
     # the admin adds rules; the friend must accept them, and the code is already filled in
     login_as(web, ids["boss"])
@@ -2209,7 +2286,7 @@ def test_invites_accounts_admin_and_suspension(web, monkeypatch):
          invite_days="14", default_profile_mode="approval")  # fmt: skip
     login_as(web, ids["mem"])
     assert "Invites are paused" in web.get("/invites").text
-    assert post("/invites", handle="staff_late").status_code == 400
+    assert post("/invites", note="late").status_code == 400
     assert web.get("/admin/users").status_code == 404
     assert web.get("/about").status_code == 200 and "Staff_Boss" in web.get("/about").text
     # suspended members can't act through any page either, not just the ones that load them
@@ -2224,15 +2301,15 @@ def test_invites_accounts_admin_and_suspension(web, monkeypatch):
     web.cookies.clear()
 
 
-async def test_an_invite_for_a_handle_only_lets_that_handle_in(db):
+async def test_a_claimed_invite_only_lets_its_handle_in(db):
     from fedisport.auth import oidc
     from fedisport.domain import admin
 
     boss = await make_user(db, "solo_boss")
     boss.is_admin = True
-    made = await admin.create_invite(
-        db, boss, _FakeKeycloak(), handle="solo_kim", public_url="https://x.test"
-    )
+    made = await admin.create_invite(db, boss)
+    await admin.claim_invite(db, made.code, _FakeKeycloak(), handle="solo_kim",
+                             email="kim@example.test", public_url="https://x.test")  # fmt: skip
     ident = {"iss": "https://idp.test", "sub": "kc-other"}
     with pytest.raises(oidc.OnboardingError, match="This invite is for @solo_kim"):
         await oidc.complete_onboarding(db, ident, made.code, "solo_someone", "Someone")

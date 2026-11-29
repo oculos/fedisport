@@ -121,6 +121,43 @@
   {% endif %}
 </section>
 
+<section class="card settings-section" id="sign-in">
+  <h2 class="section-title">Signing in</h2>
+  {% if saved == "signin" %}<p class="saved" role="status">Done</p>{% endif %}
+  {% if methods is none %}
+  <p class="hint">Your password lives with this server's sign-in service, not in Fedisport.</p>
+  <p><a class="btn btn-small" href="/auth/action/password">Change password</a></p>
+  {% else %}
+  {% set passwords = methods|selectattr("kind", "equalto", "password")|list %}
+  {% set passkeys = methods|selectattr("kind", "equalto", "passkey")|list %}
+  {% set otps = methods|selectattr("kind", "equalto", "otp")|list %}
+  {% set last_way = (passwords|length + passkeys|length) <= 1 %}
+  <ul class="sign-in-methods">
+    <li>
+      <span><strong>Password</strong> <small>{{ "set" if passwords else "none" }}</small></span>
+      <a class="btn btn-small" href="/auth/action/password">{{ "Change" if passwords else "Set a password" }}</a>
+    </li>
+    {% for k in passkeys %}
+    <li>
+      <span><strong>Passkey</strong> <small>{{ k.label or "unnamed" }}{% if k.added %} · added {{ k.added.strftime("%-d %b %Y") }}{% endif %}</small></span>
+      {% if not (last_way and not passwords) %}<a class="linkish" href="/auth/action/remove?credential={{ k.id }}">Remove</a>{% endif %}
+    </li>
+    {% endfor %}
+    {% for k in otps %}
+    <li>
+      <span><strong>Authenticator app</strong> <small>{{ k.label or "two-factor codes" }}</small></span>
+      <a class="linkish" href="/auth/action/remove?credential={{ k.id }}">Remove</a>
+    </li>
+    {% endfor %}
+  </ul>
+  <p>
+    <a class="btn btn-small" href="/auth/action/passkey">Add a passkey</a>
+    {% if not otps %}<a class="btn btn-small btn-quiet" href="/auth/action/otp">Set up an authenticator app</a>{% endif %}
+  </p>
+  <p class="hint">A passkey signs you in with your fingerprint, face or device PIN, no password needed. An authenticator app adds a code after your password. Forgot your password? Sign out, and the sign-in page can email you a link.</p>
+  {% endif %}
+</section>
+
 <section class="card settings-section" id="data">
   <h2 class="section-title">Your data</h2>
   {% for msg in data_flash %}<p class="alert" role="alert">{{ msg }}</p>{% endfor %}
