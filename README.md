@@ -42,6 +42,11 @@ docker compose exec web fedisport invite --note me   # the first account becomes
 ```
 
 `new-env` writes every setting with fresh secrets; `.env.example` explains each one.
+
+**On Kubernetes:** `deploy/` is a kustomize base, `examples/kubernetes/` an overlay to copy
+(storage, ingress, network policies, backups as an optional component). See
+[deploy/kubernetes/README.md](deploy/kubernetes/README.md) or
+[docs.fedisport.org](https://docs.fedisport.org/admin/kubernetes/).
 Point `run.example` and `auth.run.example` at your reverse proxy (TLS there), proxied to
 `FEDISPORT_BIND_ADDR` ports 8000 and 8080.
 
