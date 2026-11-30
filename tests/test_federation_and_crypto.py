@@ -106,7 +106,8 @@ def test_setup_keycloak_plans_from_settings_and_never_shows_secrets(monkeypatch)
     try:
         plan = ks.plan_from_settings("Run Club")
         client = plan.sign_in_client()
-        assert client["redirectUris"] == ["https://run.example/auth/callback"]
+        assert client["redirectUris"] == ["https://run.example/auth/callback",
+                                          "https://run.example/invite/*"]  # fmt: skip
         assert client["attributes"]["post.logout.redirect.uris"] == "https://run.example/"
         assert plan.managed()["displayName"] == "Run Club"
         assert plan.smtp["ssl"] == "true" and plan.smtp["auth"] == "false"

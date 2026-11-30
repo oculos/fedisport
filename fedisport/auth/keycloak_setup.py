@@ -102,7 +102,8 @@ class Plan:
             "directAccessGrantsEnabled": False,
             "implicitFlowEnabled": False,
             "serviceAccountsEnabled": False,
-            "redirectUris": [f"{u}/auth/callback"],
+            # /invite/*: where the "set your password" email brings invited people back
+            "redirectUris": [f"{u}/auth/callback", f"{u}/invite/*"],
             "webOrigins": [u],
             "attributes": {
                 "pkce.code.challenge.method": "S256",

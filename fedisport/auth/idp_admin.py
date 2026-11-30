@@ -6,11 +6,14 @@ these steps by hand (make the account, hand out an invite code), and Fedisport
 still works.
 """
 
+import logging
 import secrets
 from dataclasses import dataclass
 from typing import Protocol
 
 import httpx
+
+log = logging.getLogger(__name__)
 
 
 class IdpError(Exception):
@@ -145,6 +148,8 @@ class KeycloakAdmin:
                     json=["UPDATE_PASSWORD"],
                 )
                 if sent.status_code >= 400:  # the account exists: fall back to a password
+                    log.warning("Keycloak didn't send the set-password email for %s: %s %s",
+                                username, sent.status_code, sent.text[:300])  # fmt: skip
                     password = _one_time_password()
                     await c.put(
                         f"/users/{subject}/reset-password",
