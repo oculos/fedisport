@@ -43,6 +43,36 @@ docker compose exec web fedisport invite --note me   # the first account becomes
 Point `run.example` and `auth.run.example` at your reverse proxy (TLS there), proxied to
 `FEDISPORT_BIND_ADDR` ports 8000 and 8080.
 
+## How it runs
+
+- **web**: one Uvicorn process per container, asynchronous. It serves many requests at
+  once: waiting on the database, other servers or the disk lets other requests go on.
+  Uploads are read in chunks, so a 4 GB Strava archive doesn't hold anyone up. CPU-heavy
+  work done during a request (a photo, a map picture) goes to a small process pool
+  (`fedisport/cpu.py`, each job with a memory cap and a timeout); blocking file work
+  to threads.
+- **worker**: Procrastinate jobs: parsing uploads and imports, federation deliveries,
+  maps, analysis, the nightly block-list sync. `--concurrency` jobs at once, with the same
+  process pool for parsing, so long imports use every core given to it.
+- **Scale by containers, not processes:** more `web` replicas behind the proxy for more
+  visitors, more `worker` replicas (or concurrency) for heavy imports. Inside a
+  container Python sees the host's cores, so set `FEDISPORT_CPU_WORKERS` to what the
+  container may use.
+- **Per process:** the inbox rate limits (so N web replicas allow N times as much) and
+  short caches (domain blocks, logo, remote avatars; at most 30 s stale).
+- **The reverse proxy** in front does TLS, and must allow large bodies (Strava archives,
+  up to 4 GB: `client_max_body_size 4g` on nginx) and long timeouts for uploads. It
+  should pass `X-Forwarded-For`/`-Proto`; set `FORWARDED_ALLOW_IPS` to its address.
+
+## Joining
+
+By invitation by default (members invite friends; Settings → Invites). An admin can
+also let people join without one (Admin → Site → Who can join): **approval** (anyone can
+ask with a few words; admins approve in Admin → People) or **open** (the account at once,
+checked by its email link). Both need the bundled Keycloak with email. Against bots: a
+hidden form field, 3 sign-ups an hour per address and 30 in all, and the email link;
+accounts never set up are removed when their link expires. Start with approval.
+
 ## Keycloak
 
 Fedisport needs an OpenID Connect provider for sign-in, and nothing more. With

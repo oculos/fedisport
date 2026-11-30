@@ -1,6 +1,22 @@
 {% extends "admin_base.html" %}
 {% from "_avatar.html" import avatar %}
 {% block admin %}
+{% if signups %}
+<section class="card" id="signups">
+  <h2 class="card-title">Asking to join <small class="muted">{{ signups|length }}</small></h2>
+  <ul class="block-list">
+    {% for r in signups %}
+    <li><span><strong>@{{ r.handle }}</strong> <small>{{ r.email }} · {{ r.created_at.strftime("%-d %b %Y %H:%M") }}</small>
+      {% if r.reason %}<small class="report-reason">{{ r.reason }}</small>{% endif %}</span>
+      <span class="person-actions">
+        <form method="post" action="/admin/signups/{{ r.id }}/approve"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="linkish" type="submit">Approve</button></form>
+        <form method="post" action="/admin/signups/{{ r.id }}/decline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="linkish danger" type="submit">Decline</button></form>
+      </span></li>
+    {% endfor %}
+  </ul>
+  <p class="hint">Approving makes their account and emails them a link to set a password. Declining keeps only the handle, for the log.</p>
+</section>
+{% endif %}
 <ul class="people card">
   {% for p in people %}
   {% set u = p.user %}

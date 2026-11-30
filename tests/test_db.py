@@ -5655,3 +5655,115 @@ def test_blocking_and_muting(web, monkeypatch):
              "object": f"{base}/users/bk_cat"}  # fmt: skip
     assert far.post(web, "/inbox", block).status_code == 202
     assert web.get("/users/bk_cat/followers").json()["totalItems"] == 0
+
+
+class _MailingKeycloak(_FakeKeycloak):
+    """A Keycloak that can send email."""
+
+    async def create_account(self, username, email, redirect_uri):
+        from fedisport.auth.idp_admin import NewAccount
+
+        self.created.append((username, email, redirect_uri))
+        return NewAccount(f"kc-{username}", None, True)
+
+
+async def _seed_signup_admin():
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from fedisport.config import get_settings
+
+    engine = create_async_engine(get_settings().database_url)
+    async with async_sessionmaker(engine, expire_on_commit=False)() as s:
+        boss = await make_user(s, "join_boss")
+        boss.is_admin = True
+        await s.commit()
+        out = boss.id
+    await engine.dispose()
+    return out
+
+
+def test_joining_without_an_invite_when_the_admin_allows_it(web, monkeypatch):
+    import re
+
+    import anyio
+
+    from fedisport.domain import signups
+    from fedisport.web import admin as admin_routes
+    from fedisport.web import signup as signup_routes
+
+    kc = _MailingKeycloak()
+    for mod in (admin_routes, signup_routes):
+        monkeypatch.setattr(mod, "get_idp_admin", lambda: kc)
+    signups.PER_ADDRESS.reset()
+    signups.EVERYONE.reset()
+    boss = anyio.run(_seed_signup_admin)
+
+    def csrf(url="/join"):
+        return web.get(url).text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+
+    def site(mode):
+        login_as(web, boss)
+        web.post("/admin/site", data={"csrf": csrf("/admin/site"), "name": "Fedisport",
+                                      "signups": "invite", "invites_per_user": 5,
+                                      "invite_days": 14, "default_profile_mode": "approval",
+                                      "registrations": mode})  # fmt: skip
+        web.cookies.clear()
+
+    try:
+        # by invitation (the default): no Join, and the form is refused
+        web.cookies.clear()
+        assert "/join" not in web.get("/").text
+        assert "Joining is by invitation" in web.get("/join").text
+        r = web.post("/join", data={"csrf": csrf(), "handle": "newbie", "email": "n@x.example"})
+        assert r.status_code == 404
+
+        # with approval: ask, wait, and an admin approves; the email goes out then
+        site("approval")
+        assert "Ask to join" in web.get("/").text
+        r = web.post("/join", data={"csrf": csrf(), "handle": "hopeful", "reason": "",
+                                    "email": "h@x.example"})  # fmt: skip
+        assert r.status_code == 400 and "a little about yourself" in r.text
+        r = web.post("/join", data={"csrf": csrf(), "handle": "hopeful",
+                                    "email": "h@x.example", "reason": "I run a lot"})  # fmt: skip
+        assert "on the list" in r.text and kc.created == []
+        assert "is taken" in web.get("/join/handle?handle=hopeful").text  # held while waiting
+        login_as(web, boss)
+        page = web.get("/admin/users").text
+        assert "@hopeful" in page and "I run a lot" in page
+        rid = re.search(r"/admin/signups/(\d+)/approve", page).group(1)
+        web.post(f"/admin/signups/{rid}/approve", data={"csrf": csrf("/admin/users")},
+                 follow_redirects=False)  # fmt: skip
+        assert kc.created[-1][:2] == ("hopeful", "h@x.example")
+        assert "/invite/" in kc.created[-1][2]  # the email link leads to the welcome page
+        assert "emailed them a link" in web.get("/admin/users").text
+        assert "approved the sign-up of" in web.get("/admin/audit").text
+
+        # a bot fills in the hidden field: nothing happens, and it isn't told
+        site("open")
+        web.post("/join", data={"csrf": csrf(), "handle": "botty", "email": "b@x.example",
+                                "website": "http://spam.example"})  # fmt: skip
+        assert all(c[0] != "botty" for c in kc.created)
+
+        # open: the account at once, checked by the email link
+        signups.PER_ADDRESS.reset()  # (every try counts against the address, failed ones too)
+        r = web.post("/join", data={"csrf": csrf(), "handle": "quick", "email": "q@x.example"})
+        assert "sent an email to <strong>q@x.example" in r.text
+        assert kc.created[-1][0] == "quick"
+        r = web.post("/join", data={"csrf": csrf(), "handle": "quick", "email": "q2@x.example"})
+        assert r.status_code == 400 and "taken" in r.text
+
+        # three an hour from one address
+        for n in range(3):
+            r = web.post("/join", data={"csrf": csrf(), "handle": f"many{n}",
+                                        "email": f"m{n}@x.example"})  # fmt: skip
+        assert r.status_code == 400 and "Try again in an hour" in r.text
+
+        # without email, open sign-up can't work: the account made is removed again
+        signups.PER_ADDRESS.reset()
+        plain = _FakeKeycloak()
+        monkeypatch.setattr(signup_routes, "get_idp_admin", lambda: plain)
+        r = web.post("/join", data={"csrf": csrf(), "handle": "nomail", "email": "x@x.example"})
+        assert r.status_code == 400 and "send email right now" in r.text
+        assert plain.deleted == ["kc-nomail"]
+    finally:
+        site("invite")

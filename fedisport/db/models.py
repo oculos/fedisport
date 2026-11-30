@@ -575,6 +575,8 @@ class InstanceSettings(Base):
     # the domain blocks on /about and /api/v1/instance/domain_blocks: "off", "domains"
     # or "reasons" (with their public comments)
     publish_blocks: Mapped[str] = mapped_column(Text, default="off")
+    # who can join without an invite (domain/signups.py): "invite", "approval", "open"
+    registrations: Mapped[str] = mapped_column(Text, default="invite", server_default="invite")
     # 0: Fedisport's own mark; each uploaded logo bumps it (domain/branding.py)
     logo_version: Mapped[int] = mapped_column(default=0)
     # the instance actor's keypair (federation/instance.py), private part encrypted with the KEK
@@ -583,6 +585,24 @@ class InstanceSettings(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
+
+
+class SignupRequest(Base):
+    """Someone asked to join a server that approves sign-ups (domain/signups.py)."""
+
+    __tablename__ = "signup_requests"
+    __table_args__ = (_check("state", ("pending", "approved", "declined")),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    handle: Mapped[str] = mapped_column(Text)
+    email: Mapped[str | None] = mapped_column(Text)  # dropped when declined
+    reason: Mapped[str | None] = mapped_column(Text)
+    address: Mapped[str | None] = mapped_column(Text)  # a hash of where it came from
+    state: Mapped[str] = mapped_column(Text, default="pending")
+    invite_id: Mapped[int | None] = mapped_column(ForeignKey("invites.id", ondelete="SET NULL"))
+    decided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class PersonalBlock(Base):

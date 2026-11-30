@@ -72,8 +72,13 @@ async def save_site(
     invites_per_user: int,
     invite_days: int,
     default_profile_mode: str,
+    registrations: str = "invite",
 ) -> None:
     _need_admin(admin)
+    from fedisport.domain.signups import MODES
+
+    if registrations not in MODES:
+        raise AdminError("Pick one of the options")
     if signups not in SIGNUP_MODES or default_profile_mode not in PROFILE_MODES:
         raise AdminError("Pick one of the options")
     s = await site(db)
@@ -88,6 +93,7 @@ async def save_site(
         "invites_per_user": max(0, min(invites_per_user, 100)),
         "invite_days": max(1, min(invite_days, 90)),
         "default_profile_mode": default_profile_mode,
+        "registrations": registrations,
     }
     changed = sorted(k for k, v in values.items() if getattr(s, k) != v)
     for k in changed:

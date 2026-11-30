@@ -183,7 +183,10 @@ async def admin_home(request: Request, db: DB):
 @router.get("/admin/users", response_class=HTMLResponse)
 async def admin_users(request: Request, db: DB):
     me = await _admin(request, db)
-    return _admin_render(request, "users", {"people": await admin.people(db)}, me)
+    from fedisport.domain import signups
+
+    ctx = {"people": await admin.people(db), "signups": await signups.waiting(db)}
+    return _admin_render(request, "users", ctx, me)
 
 
 @router.post("/admin/users/{user_id:int}/{action}")
@@ -223,7 +226,9 @@ async def admin_invites(request: Request, db: DB):
 async def admin_site(request: Request, db: DB):
     me = await _admin(request, db)
     saved = request.query_params.get("saved") == "1"
-    return _admin_render(request, "site", {"site": await admin.site(db), "saved": saved}, me)
+    ctx = {"site": await admin.site(db), "saved": saved,
+           "can_take_signups": get_idp_admin().supports_invites}  # fmt: skip
+    return _admin_render(request, "site", ctx, me)
 
 
 @router.post("/admin/site")
@@ -234,6 +239,7 @@ async def admin_site_save(
     rules: Annotated[str, Form()] = "", signups: Annotated[str, Form()] = "invite",
     invites_per_user: Annotated[int, Form()] = 5, invite_days: Annotated[int, Form()] = 14,
     default_profile_mode: Annotated[str, Form()] = "approval",
+    registrations: Annotated[str, Form()] = "invite",
 ):  # fmt: skip
     oidc.check_csrf(request, csrf)
     me = await _admin(request, db)
@@ -243,6 +249,7 @@ async def admin_site_save(
             contact_email=contact_email, rules=rules, signups=signups,
             invites_per_user=invites_per_user, invite_days=invite_days,
             default_profile_mode=default_profile_mode,
+            registrations=registrations if get_idp_admin().supports_invites else "invite",
         )  # fmt: skip
     except admin.AdminError as exc:
         raise HTTPException(400, str(exc)) from exc

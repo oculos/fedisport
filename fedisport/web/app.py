@@ -42,6 +42,7 @@ from fedisport.web import remote as remote_routes
 from fedisport.web import reports as report_routes
 from fedisport.web import search as search_routes
 from fedisport.web import settings as settings_routes
+from fedisport.web import signup as signup_routes
 from fedisport.web import social as social_routes
 from fedisport.web import terms as terms_routes
 from fedisport.web.common import DB, HERE, render
@@ -150,6 +151,7 @@ def create_app(with_queue: bool = True) -> FastAPI:
     app.include_router(brand_routes.router)
     app.include_router(report_routes.router)
     app.include_router(blocking_routes.router)
+    app.include_router(signup_routes.router)
 
     hsts = settings.public_url.startswith("https://")
 

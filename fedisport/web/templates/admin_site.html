@@ -26,6 +26,12 @@
   <label>About <small>shown on <a href="/about">/about</a></small><textarea name="about" rows="5" maxlength="5000">{{ site.about or '' }}</textarea></label>
   <label>Rules <small>one per line, in order; new people accept them when they join</small><textarea name="rules" rows="5">{{ site.rules|join("\n") }}</textarea></label>
   <label>Contact email <small>optional, on /about</small><input name="contact_email" type="email" value="{{ site.contact_email or '' }}" maxlength="200"></label>
+  <label>Who can join
+    <select name="registrations"{% if not can_take_signups %} disabled{% endif %}>
+      {% for key, text in [("invite", "Only people with an invite"), ("approval", "Anyone can ask; admins approve"), ("open", "Anyone, at once (checked by email)")] %}<option value="{{ key }}"{% if site.registrations == key %} selected{% endif %}>{{ text }}</option>{% endfor %}
+    </select>
+    <small>{% if can_take_signups %}With approval or open, a Join page appears on the start page and /about. Both need email from Keycloak. Open sign-ups are rate limited and checked by email, but expect to moderate: start with approval.{% else %}Sign-ups without an invite need the bundled Keycloak (FEDISPORT_IDP_ADMIN=keycloak).{% endif %}</small>
+  </label>
   <label>Who can invite
     <select name="signups">
       <option value="invite"{% if site.signups == "invite" %} selected{% endif %}>Members and admins</option>

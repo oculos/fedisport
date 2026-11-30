@@ -25,6 +25,6 @@
     <ul class="block-list">{% for b in moderated %}<li><span><strong>{{ b.domain }}</strong> <em class="rec">{{ severities[b.severity] }}</em>{% if b.comment %} <small>{{ b.comment }}</small>{% endif %}</span></li>{% endfor %}</ul>
   </section>
   {% endif %}
-  <p class="hint">Joining is by invitation. Fedisport is free software; your activities stay on this server.</p>
+  <p class="hint">{% if site.registrations == "open" %}Anyone can <a href="/join">join</a>.{% elif site.registrations == "approval" %}You can <a href="/join">ask to join</a>; the admins approve new accounts.{% else %}Joining is by invitation.{% endif %} Fedisport is free software; your activities stay on this server.</p>
 </section>
 {% endblock %}

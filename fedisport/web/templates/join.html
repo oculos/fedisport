@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Join · {{ site_name }}{% endblock %}
+{% block content %}
+<section class="narrow invite-landing">
+  <p class="eyebrow">{{ site_name }}</p>
+  {% if mode == "invite" or not possible %}
+  <h1 class="page-title">Joining is by invitation</h1>
+  <p class="lede">{{ site_name }} takes new people through invite links from its members. Ask someone you know here, or see <a href="/about">who runs it</a>.</p>
+  {% elif claimed %}
+  <h1 class="page-title">Welcome, @{{ claimed.handle }}</h1>
+  <div class="card invite-made" role="status">
+    <p>We've sent an email to <strong>{{ claimed.email }}</strong>. Open the link in it to set your password; it brings you back here to sign in. The link works for a few days.</p>
+  </div>
+  {% elif asked %}
+  <h1 class="page-title">Thanks: you're on the list</h1>
+  <p class="lede">The admins look at every request. If they approve yours, you'll get an email with a link to set your password.</p>
+  {% else %}
+  <h1 class="page-title">Join {{ site_name }}</h1>
+  <p class="lede">{{ site.description or "A training log on your own server: your activities, your year at a glance, and friends to share them with." }}</p>
+  {% if mode == "approval" %}<p>New accounts are approved by the admins: tell them a little about yourself.</p>{% endif %}
+  {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+  <form method="post" action="/join" class="form card">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label class="hp" aria-hidden="true">Website <input name="website" tabindex="-1" autocomplete="off"></label>
+    <label>Choose your handle
+      <span class="handle-input"><span>@</span><input name="handle" required pattern="[a-z0-9_]{3,30}" maxlength="30"
+        value="{{ form.handle or '' }}" autocomplete="username" spellcheck="false" autocapitalize="none"
+        hx-get="/join/handle" hx-trigger="input changed delay:300ms" hx-target="#handle-check" hx-swap="outerHTML"></span>
+      <small id="handle-check" role="status"></small>
+      <small>How people find you, and what you sign in with. 3–30 lowercase letters, digits or _. It can't change later.</small>
+    </label>
+    <label>Your email
+      <input name="email" type="email" required maxlength="200" value="{{ form.email or '' }}" autocomplete="email">
+      <small>To set your password, and to reset it if you forget. Not shown to anyone.</small>
+    </label>
+    {% if mode == "approval" %}
+    <label>Why do you want to join?
+      <textarea name="reason" rows="4" maxlength="1000" required>{{ form.reason or '' }}</textarea>
+      <small>Only the admins read this.</small>
+    </label>
+    {% endif %}
+    {% if site.rules %}<details class="card"><summary>This server's rules</summary><ol class="rules">{% for r in site.rules %}<li>{{ r }}</li>{% endfor %}</ol></details>{% endif %}
+    <button class="btn" type="submit">{{ "Ask to join" if mode == "approval" else "Create my account" }}</button>
+    <p class="hint">You'll agree to the rules and the <a href="/terms">terms and privacy notice</a> when you first sign in.</p>
+  </form>
+  {% endif %}
+</section>
+{% endblock %}

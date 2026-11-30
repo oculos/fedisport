@@ -892,3 +892,5 @@ img.avatar { object-fit: cover; padding: 0; background: var(--accent-soft); }
 .person-menu summary::-webkit-details-marker { display: none; }
 .person-menu-items { display: flex; gap: .8rem; flex-wrap: wrap; align-items: center; margin-top: .35rem; }
 .person-menu-items form { margin: 0; }
+.hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+.block-list .report-reason { display: block; color: var(--ink-2); margin-top: .2rem; }

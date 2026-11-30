@@ -419,6 +419,40 @@ async def sync_block_lists(timestamp: int | None = None) -> None:
                 await blocks.sync_source(db, source)
 
 
+@app.periodic(cron="23 * * * *")
+@app.task(name="maintenance.expire_invites", queue="maintenance", queueing_lock="invites")
+async def expire_invites(timestamp: int | None = None) -> None:
+    """An invite (or a sign-up) whose account was made but never used, past its date: the
+    sign-in account goes, so abandoned and bot sign-ups don't pile up in Keycloak."""
+    from fedisport.auth.idp_admin import IdpError, get_idp_admin
+    from fedisport.db.models import Invite
+
+    idp = get_idp_admin()
+    async with get_sessionmaker()() as db:
+        rows = (
+            await db.scalars(
+                select(Invite)
+                .where(
+                    Invite.used_at.is_(None),
+                    Invite.revoked_at.is_(None),
+                    Invite.idp_subject.is_not(None),
+                    Invite.expires_at < datetime.now(UTC),
+                )
+                .limit(200)
+            )
+        ).all()
+        for inv in rows:
+            try:
+                await idp.delete_account(inv.idp_subject)
+            except IdpError as exc:
+                log.info("expired invite %s: %s", inv.id, exc)
+                continue
+            inv.revoked_at = datetime.now(UTC)
+        await db.commit()
+    if rows:
+        log.info("removed %s unclaimed accounts", len(rows))
+
+
 async def _defer(task, **kwargs) -> None:
     """Queue from the web; a queue that isn't open (tests, scripts) only logs, and the
     sweep picks up anything a new activity missed."""
