@@ -5,27 +5,36 @@
 
 {% if suggestions %}
 <section class="card" id="review">
-  <h2 class="card-title">Waiting for you <small class="muted">from the lists you follow</small></h2>
-  <ul class="block-list">
-    {% for s, source, hit in suggestions %}
-    <li>
-      <span><strong>{{ s.domain }}</strong> <em class="rec{% if s.severity == 'suspend' %} rec-warn{% endif %}">{{ severities[s.severity] }}</em>{% if s.reject_media %} <em class="rec">no media</em>{% endif %}
-        <small>{{ source }}{% if s.public_comment %} · “{{ s.public_comment }}”{% endif %}{% if hit.followers or hit.following %} · <span class="alert-text">{{ hit.following }} followed from here, {{ hit.followers }} following people here</span>{% endif %}</small></span>
-      <span class="person-actions">
-        <form method="post" action="/admin/blocks/suggestions/{{ s.id }}/apply"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="linkish" type="submit">Block</button></form>
-        <form method="post" action="/admin/blocks/suggestions/{{ s.id }}/dismiss"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="linkish" type="submit">Dismiss</button></form>
-      </span>
-    </li>
-    {% endfor %}
-  </ul>
-  {% if suggestions|length > 1 %}
-  <form method="post" action="/admin/blocks/suggestions/all" class="inline-actions">
+  <h2 class="card-title">Waiting for you <small class="muted">{{ suggestions|length }} from the lists you follow</small></h2>
+  <form method="post" action="/admin/blocks/suggestions/selected" data-select-scope>
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <button class="btn" name="action" value="apply" type="submit">Block all {{ suggestions|length }}</button>
-    <button class="btn btn-quiet" name="action" value="dismiss" type="submit">Dismiss all</button>
+    <div class="bulk-bar">
+      <label class="bulk-all"><input type="checkbox" data-select-all> Select all</label>
+      <span class="bulk-picks">Pick: <button class="linkish" type="button" data-select-only="suspend">suspends</button> · <button class="linkish" type="button" data-select-only="silence">limits</button> · <button class="linkish" type="button" data-select-only="">none</button></span>
+      <span class="bulk-actions">
+        <button class="btn btn-small" name="action" value="apply" type="submit">Block selected</button>
+        <button class="btn btn-small btn-quiet" name="action" value="dismiss" type="submit">Dismiss selected</button>
+        {% if suggestions|length > 1 %}
+        <button class="linkish" name="action" value="apply" type="submit" formaction="/admin/blocks/suggestions/all">Block all {{ suggestions|length }}</button>
+        <button class="linkish" name="action" value="dismiss" type="submit" formaction="/admin/blocks/suggestions/all">Dismiss all</button>
+        {% endif %}
+      </span>
+    </div>
+    <ul class="block-list">
+      {% for s, source, hit in suggestions %}
+      <li>
+        <label class="pick"><input type="checkbox" name="ids" value="{{ s.id }}" data-severity="{{ s.severity }}" aria-label="Select {{ s.domain }}">
+        <span><strong>{{ s.domain }}</strong> <em class="rec{% if s.severity == 'suspend' %} rec-warn{% endif %}">{{ severities[s.severity] }}</em>{% if s.reject_media %} <em class="rec">no media</em>{% endif %}
+          <small>{{ source }}{% if s.public_comment %} · “{{ s.public_comment }}”{% endif %}{% if hit.followers or hit.following %} · <span class="alert-text">{{ hit.following }} followed from here, {{ hit.followers }} following people here</span>{% endif %}</small></span></label>
+        <span class="person-actions">
+          <button class="linkish" type="submit" formaction="/admin/blocks/suggestions/{{ s.id }}/apply">Block</button>
+          <button class="linkish" type="submit" formaction="/admin/blocks/suggestions/{{ s.id }}/dismiss">Dismiss</button>
+        </span>
+      </li>
+      {% endfor %}
+    </ul>
   </form>
-  {% endif %}
-  <p class="hint">Dismissed ones aren't suggested again, unless the list makes them stricter.</p>
+  <p class="hint">Dismissed ones aren't suggested again, unless the list makes them stricter. Switching a list to "Apply at once" also applies what it has waiting here.</p>
 </section>
 {% endif %}
 

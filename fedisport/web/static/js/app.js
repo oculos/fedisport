@@ -207,3 +207,24 @@ document.addEventListener("change", function (e) {
     input.form.submit();
   }
 });
+
+// Admin → Domain blocks: tick all, or only the suspends / limits, in a list of suggestions
+(function () {
+  document.addEventListener("change", function (e) {
+    var all = e.target.closest && e.target.closest("[data-select-all]");
+    if (!all) return;
+    var scope = all.closest("[data-select-scope]");
+    scope.querySelectorAll("input[name=ids]").forEach(function (c) { c.checked = all.checked; });
+  });
+  document.addEventListener("click", function (e) {
+    var pick = e.target.closest && e.target.closest("[data-select-only]");
+    if (!pick) return;
+    var want = pick.getAttribute("data-select-only");
+    var scope = pick.closest("[data-select-scope]");
+    scope.querySelectorAll("input[name=ids]").forEach(function (c) {
+      c.checked = !!want && c.getAttribute("data-severity") === want;
+    });
+    var all = scope.querySelector("[data-select-all]");
+    if (all) all.checked = false;
+  });
+})();

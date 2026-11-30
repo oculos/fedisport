@@ -6090,3 +6090,70 @@ def test_the_update_check_and_joining_the_fedisport_network(web, monkeypatch):
     # NodeInfo says whether people can join (the public list reads it)
     info = web.get("/nodeinfo/2.1").json()
     assert info["openRegistrations"] is False and info["metadata"]["registrations"] == "invite"
+
+
+def test_many_block_suggestions_can_be_ticked_together(web, monkeypatch):
+    import json as _json
+    import re
+
+    import anyio
+
+    from fedisport.federation import fetch
+
+    async def seed():
+        from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+        from fedisport.config import get_settings
+
+        engine = create_async_engine(get_settings().database_url)
+        async with async_sessionmaker(engine, expire_on_commit=False)() as s:
+            boss = await make_user(s, "bulk_boss")
+            boss.is_admin = True
+            await s.commit()
+            out = boss.id
+        await engine.dispose()
+        return out
+
+    boss = anyio.run(seed)
+    served = [{"domain": f"spam{i}.example", "severity": "suspend" if i % 2 else "silence",
+               "comment": ""} for i in range(6)]  # fmt: skip
+
+    async def get_text(url, accept, max_bytes=None):
+        return _json.dumps(served).encode(), "application/json"
+
+    monkeypatch.setattr(fetch, "get_text", get_text)
+    login_as(web, boss)
+
+    def csrf():
+        return web.get("/admin/blocks").text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+
+    try:
+        web.post("/admin/blocks/sources", data={"csrf": csrf(), "url": "biglist.example",
+                                                "mode": "review"})  # fmt: skip
+        page = web.get("/admin/blocks").text
+        assert "Block selected" in page and page.count('name="ids"') == 6
+        ids = re.findall(r'name="ids" value="(\d+)" data-severity="suspend"', page)
+        assert len(ids) == 3  # the suspends, as the "suspends" pick would tick them
+        r = web.post("/admin/blocks/suggestions/selected",
+                     data={"csrf": csrf(), "action": "apply", "ids": ids},
+                     follow_redirects=False)  # fmt: skip
+        assert r.status_code == 303
+        page = web.get("/admin/blocks").text
+        assert "3 blocked" in page and page.count('name="ids"') == 3
+        none = web.post("/admin/blocks/suggestions/selected",
+                        data={"csrf": csrf(), "action": "apply"},
+                        follow_redirects=False)  # fmt: skip
+        assert none.status_code == 303 and "Tick the servers" in web.get("/admin/blocks").text
+
+        # trusting the list afterwards applies what it still has waiting
+        sid = re.search(r"/admin/blocks/sources/(\d+)/sync", page).group(1)
+        web.post(f"/admin/blocks/sources/{sid}/auto", data={"csrf": csrf()},
+                 follow_redirects=False)  # fmt: skip
+        page = web.get("/admin/blocks").text
+        assert "3 waiting blocked" in page and 'name="ids"' not in page
+        assert all(f"spam{i}.example" in page for i in range(6))
+    finally:
+        anyio.run(_clear_blocks)
+        from fedisport.domain import blocks
+
+        blocks.invalidate()

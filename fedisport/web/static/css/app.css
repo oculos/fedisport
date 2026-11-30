@@ -902,3 +902,10 @@ img.avatar { object-fit: cover; padding: 0; background: var(--accent-soft); }
 .pow-box.done .pow-mark { border-color: var(--accent); background: var(--accent); }
 @keyframes pow-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .pow-box.working .pow-mark { animation: none; } }
+/* bulk actions on lists */
+.bulk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1.2rem; padding: .6rem 0 .8rem; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--surface); z-index: 1; }
+.bulk-all { display: inline-flex; align-items: center; gap: .4rem; font-weight: 600; font-size: .9rem; }
+.bulk-picks { color: var(--ink-3); font-size: .88rem; }
+.bulk-actions { display: inline-flex; flex-wrap: wrap; gap: .5rem .9rem; align-items: center; margin-left: auto; }
+.block-list .pick { display: flex; gap: .7rem; align-items: flex-start; min-width: 0; cursor: pointer; }
+.block-list .pick input { margin-top: .3rem; accent-color: var(--accent); flex: none; }

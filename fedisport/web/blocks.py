@@ -193,9 +193,47 @@ async def source_action(request: Request, db: DB, source_id: int, action: str,
         return _back(request, _synced(s.name, got), "#sources")
     if action in blocks.SOURCE_MODES:
         s.mode = action
+        msg = None
+        if action == "auto":  # trusted now: what it has waiting goes in as well
+            q = select(BlockSuggestion.id).where(
+                BlockSuggestion.source_id == s.id, BlockSuggestion.state == "pending"
+            )
+            waiting = (await db.scalars(q)).all()
+            removed = 0
+            for sid in waiting:
+                removed += (await blocks.apply_suggestion(db, me, sid))[1]
+            if waiting:
+                msg = (f"{s.name}: applied at once from now on; {len(waiting)} waiting "
+                       f"blocked{_removed(removed)}")  # fmt: skip
         await db.commit()
-        return _back(request, None, "#sources")
+        return _back(request, msg, "#sources")
     raise HTTPException(404)
+
+
+@router.post("/admin/blocks/suggestions/selected")
+async def suggestions_selected(request: Request, db: DB, csrf: Annotated[str, Form()],
+                               action: Annotated[str, Form()] = "",
+                               ids: Annotated[list[int] | None, Form()] = None):  # fmt: skip
+    """The ticked suggestions, blocked or dismissed together."""
+    oidc.check_csrf(request, csrf)
+    me = await _admin(request, db)
+    if action not in ("apply", "dismiss"):
+        raise HTTPException(400)
+    if not ids:
+        return _back(request, "Tick the servers first", "#review")
+    done = removed = 0
+    for sid in ids[:5000]:
+        try:
+            if action == "apply":
+                removed += (await blocks.apply_suggestion(db, me, sid))[1]
+            else:
+                await blocks.dismiss_suggestion(db, sid)
+            done += 1
+        except blocks.BlockError:
+            continue  # handled meanwhile
+    await db.commit()
+    verb = "blocked" if action == "apply" else "dismissed"
+    return _back(request, f"{done} {verb}{_removed(removed)}", "#review")
 
 
 @router.post("/admin/blocks/suggestions/{sid:int}/{action}")
