@@ -19,8 +19,13 @@
   <p class="lede">{{ site.description or "A training log on your own server: your activities, your year at a glance, and friends to share them with." }}</p>
   {% if mode == "approval" %}<p>New accounts are approved by the admins: tell them a little about yourself.</p>{% endif %}
   {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
-  <form method="post" action="/join" class="form card">
+  {% set puzzle = pow|fromjson %}
+  <form method="post" action="/join" class="form card" data-pow="{{ pow }}" data-pow-worker="{{ asset('/static/js/pow-worker.js') }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="pow_salt" value="{{ puzzle.salt }}">
+    <input type="hidden" name="pow_challenge" value="{{ puzzle.challenge }}">
+    <input type="hidden" name="pow_signature" value="{{ puzzle.signature }}">
+    <input type="hidden" name="pow_number" value="">
     <label class="hp" aria-hidden="true">Website <input name="website" tabindex="-1" autocomplete="off"></label>
     <label>Choose your handle
       <span class="handle-input"><span>@</span><input name="handle" required pattern="[a-z0-9_]{3,30}" maxlength="30"
@@ -41,8 +46,10 @@
     {% endif %}
     {% if site.rules %}<details class="card"><summary>This server's rules</summary><ol class="rules">{% for r in site.rules %}<li>{{ r }}</li>{% endfor %}</ol></details>{% endif %}
     <button class="btn" type="submit">{{ "Ask to join" if mode == "approval" else "Create my account" }}</button>
+    <small class="muted" data-pow-status role="status">This page needs JavaScript: your browser does a short check that you're not a bot (nothing is sent anywhere else).</small>
     <p class="hint">You'll agree to the rules and the <a href="/terms">terms and privacy notice</a> when you first sign in.</p>
   </form>
   {% endif %}
 </section>
 {% endblock %}
+{% block scripts %}{% if mode != "invite" and possible %}<script src="{{ asset('/static/js/pow.js') }}" defer></script>{% endif %}{% endblock %}

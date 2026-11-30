@@ -5696,10 +5696,21 @@ def test_joining_without_an_invite_when_the_admin_allows_it(web, monkeypatch):
         monkeypatch.setattr(mod, "get_idp_admin", lambda: kc)
     signups.PER_ADDRESS.reset()
     signups.EVERYONE.reset()
+    from fedisport.domain import pow
+
+    pow.reset()
     boss = anyio.run(_seed_signup_admin)
 
     def csrf(url="/join"):
         return web.get(url).text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+
+    def join(**data):
+        """What the browser does: take the page's puzzle, solve it, send the form."""
+        page = web.get("/join").text
+        fields = dict(re.findall(r'name="(csrf|pow_salt|pow_challenge|pow_signature)" '
+                                 r'value="([^"]*)"', page))  # fmt: skip
+        return web.post("/join", data={**fields, "pow_number": _solve(page), **data},
+                        follow_redirects=False)  # fmt: skip
 
     def site(mode):
         login_as(web, boss)
@@ -5714,16 +5725,16 @@ def test_joining_without_an_invite_when_the_admin_allows_it(web, monkeypatch):
         web.cookies.clear()
         assert "/join" not in web.get("/").text
         assert "Joining is by invitation" in web.get("/join").text
-        r = web.post("/join", data={"csrf": csrf(), "handle": "newbie", "email": "n@x.example"})
+        r = join(**{"handle": "newbie", "email": "n@x.example"})
         assert r.status_code == 404
 
         # with approval: ask, wait, and an admin approves; the email goes out then
         site("approval")
         assert "Ask to join" in web.get("/").text
-        r = web.post("/join", data={"csrf": csrf(), "handle": "hopeful", "reason": "",
+        r = join(**{"handle": "hopeful", "reason": "",
                                     "email": "h@x.example"})  # fmt: skip
         assert r.status_code == 400 and "a little about yourself" in r.text
-        r = web.post("/join", data={"csrf": csrf(), "handle": "hopeful",
+        r = join(**{"handle": "hopeful",
                                     "email": "h@x.example", "reason": "I run a lot"})  # fmt: skip
         assert "on the list" in r.text and kc.created == []
         assert "is taken" in web.get("/join/handle?handle=hopeful").text  # held while waiting
@@ -5740,21 +5751,21 @@ def test_joining_without_an_invite_when_the_admin_allows_it(web, monkeypatch):
 
         # a bot fills in the hidden field: nothing happens, and it isn't told
         site("open")
-        web.post("/join", data={"csrf": csrf(), "handle": "botty", "email": "b@x.example",
+        join(**{"handle": "botty", "email": "b@x.example",
                                 "website": "http://spam.example"})  # fmt: skip
         assert all(c[0] != "botty" for c in kc.created)
 
         # open: the account at once, checked by the email link
         signups.PER_ADDRESS.reset()  # (every try counts against the address, failed ones too)
-        r = web.post("/join", data={"csrf": csrf(), "handle": "quick", "email": "q@x.example"})
+        r = join(**{"handle": "quick", "email": "q@x.example"})
         assert "sent an email to <strong>q@x.example" in r.text
         assert kc.created[-1][0] == "quick"
-        r = web.post("/join", data={"csrf": csrf(), "handle": "quick", "email": "q2@x.example"})
+        r = join(**{"handle": "quick", "email": "q2@x.example"})
         assert r.status_code == 400 and "taken" in r.text
 
         # three an hour from one address
         for n in range(3):
-            r = web.post("/join", data={"csrf": csrf(), "handle": f"many{n}",
+            r = join(**{"handle": f"many{n}",
                                         "email": f"m{n}@x.example"})  # fmt: skip
         assert r.status_code == 400 and "Try again in an hour" in r.text
 
@@ -5762,8 +5773,49 @@ def test_joining_without_an_invite_when_the_admin_allows_it(web, monkeypatch):
         signups.PER_ADDRESS.reset()
         plain = _FakeKeycloak()
         monkeypatch.setattr(signup_routes, "get_idp_admin", lambda: plain)
-        r = web.post("/join", data={"csrf": csrf(), "handle": "nomail", "email": "x@x.example"})
+        r = join(**{"handle": "nomail", "email": "x@x.example"})
         assert r.status_code == 400 and "send email right now" in r.text
         assert plain.deleted == ["kc-nomail"]
     finally:
         site("invite")
+
+
+def _solve(page: str) -> str:
+    import hashlib
+    import html
+    import json
+    import re
+
+    m = re.search(r'data-pow="([^"]*)"', page)
+    if not m:
+        return ""
+    p = json.loads(html.unescape(m.group(1)))
+    for n in range(p["maxnumber"] + 1):
+        if hashlib.sha256(f"{p['salt']}{n}".encode()).hexdigest() == p["challenge"]:
+            return str(n)
+    return ""
+
+
+def test_proof_of_work_puzzles_are_signed_single_use_and_get_harder_when_busy():
+    import hashlib
+
+    from fedisport.domain import pow
+
+    pow.reset()
+    now = 1_800_000_000.0
+    p = pow.challenge(now)
+
+    def digest(i):
+        return hashlib.sha256(f"{p['salt']}{i}".encode()).hexdigest()
+
+    n = next(i for i in range(p["maxnumber"] + 1) if digest(i) == p["challenge"])
+    assert not pow.verify(p["salt"], str(n + 1), p["challenge"], p["signature"], now)  # wrong
+    assert not pow.verify(p["salt"], str(n), p["challenge"], "0" * 64, now)  # not ours
+    assert not pow.verify(p["salt"], str(n), p["challenge"], p["signature"], now + 601)  # late
+    assert pow.verify(p["salt"], str(n), p["challenge"], p["signature"], now)
+    assert not pow.verify(p["salt"], str(n), p["challenge"], p["signature"], now)  # again
+    base = pow.difficulty(now)
+    pow._recent.extend([now] * 25)
+    assert pow.difficulty(now) == base * 4
+    assert pow.difficulty(now + 4000) == base  # an hour later, back to normal
+    pow.reset()

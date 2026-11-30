@@ -82,6 +82,9 @@ class Settings(BaseSettings):
 
     # what other servers may send: deliveries per client address (a minute's worth may
     # come at once), and fetches of keys we don't know yet, per server
+    # the Join page's proof-of-work: the largest number a browser may have to try
+    # (domain/pow.py). 150 000 takes a few seconds on a phone; doubled while it's busy
+    signup_pow: int = 150_000
     inbox_per_minute: int = 300
     key_fetches_per_minute: int = 30
 

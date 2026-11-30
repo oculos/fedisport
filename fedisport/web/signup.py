@@ -21,9 +21,14 @@ def _ip(request: Request) -> str:
 
 
 async def _ctx(db, **extra) -> dict:
+    import json
+
+    from fedisport.domain import pow
+
     site = await admin.site(db)
     return {"site": site, "mode": site.registrations, "form": {},
-            "possible": get_idp_admin().supports_invites, **extra}  # fmt: skip
+            "possible": get_idp_admin().supports_invites,
+            "pow": json.dumps(pow.challenge()), **extra}  # fmt: skip
 
 
 @router.get("/join", response_class=HTMLResponse)
@@ -38,6 +43,8 @@ async def join(
     request: Request, db: DB, csrf: Annotated[str, Form()],
     handle: Annotated[str, Form()] = "", email: Annotated[str, Form()] = "",
     reason: Annotated[str, Form()] = "", website: Annotated[str, Form()] = "",
+    pow_salt: Annotated[str, Form()] = "", pow_number: Annotated[str, Form()] = "",
+    pow_challenge: Annotated[str, Form()] = "", pow_signature: Annotated[str, Form()] = "",
 ):  # fmt: skip
     oidc.check_csrf(request, csrf)
     ctx = await _ctx(db)
@@ -46,6 +53,12 @@ async def join(
     form = {"handle": handle, "email": email, "reason": reason}
     if website:  # the field people never see: filled in only by bots
         return render(request, "join.html", {**ctx, "asked": True})
+    from fedisport.domain import pow
+
+    if not pow.verify(pow_salt, pow_number, pow_challenge, pow_signature):
+        return render(request, "join.html", {**ctx, "form": form, "error": "The check "
+                      "that you're not a bot didn't finish. Wait for it, then send again."},
+                      None, 400)  # fmt: skip
     try:
         signups.throttle(_ip(request))
         if ctx["mode"] == "open":

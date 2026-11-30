@@ -1,6 +1,7 @@
 """Shared web plumbing: templates, DB session dependency, rendering with theme + CSRF."""
 
 import hashlib
+import json
 from collections.abc import AsyncIterator
 from functools import lru_cache
 from pathlib import Path
@@ -48,6 +49,7 @@ def lines(text: str | None) -> Markup:
 
 
 templates.env.filters["lines"] = lines
+templates.env.filters["fromjson"] = json.loads
 templates.env.globals.update(
     fmt=fmt, sport_names=SPORT_NAMES, local_time=local_time, avatar_url=avatar_url, asset=asset
 )
