@@ -305,6 +305,10 @@ async def admin_site_save(
 
     branding.invalidate()
     branding.ensure(name.strip() or "Fedisport", rewrite=True)
+    from fedisport.domain import network
+
+    await network.settings_changed(db, await admin.site(db))  # the list on joinfedisport.org
+    await db.commit()
     return RedirectResponse("/admin/site?saved=1", status_code=303)
 
 

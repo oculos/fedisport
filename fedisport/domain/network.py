@@ -142,6 +142,17 @@ async def set_listed(db: AsyncSession, site: InstanceSettings, listed: bool) -> 
     await db.flush()
 
 
+async def settings_changed(db: AsyncSession, site: InstanceSettings) -> None:
+    """Admin → Site was saved: if this server is listed, the hub reads its NodeInfo again
+    now (name, description, whether it takes sign-ups), not at its next daily check."""
+    if site.hub_state != "joined" or not site.hub_listed:
+        return
+    try:
+        await set_listed(db, site, True)
+    except HubError as exc:
+        log.info("hub not told about the new settings: %s", exc)
+
+
 async def leave(db: AsyncSession, site: InstanceSettings) -> None:
     if site.hub_secret:
         try:

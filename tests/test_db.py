@@ -6058,6 +6058,12 @@ def test_the_update_check_and_joining_the_fedisport_network(web, monkeypatch):
     hub.state = "joined"
     page = web.get("/admin/site").text
     assert "This server is in the network" in page and "joinfedisport.org" in page
+    patches = sum(1 for m, p, _ in hub.calls if m == "PATCH")
+    web.post("/admin/site", data={"csrf": csrf(), "name": "Fedisport", "signups": "invite",
+                                  "invites_per_user": 5, "invite_days": 14,
+                                  "default_profile_mode": "approval",
+                                  "registrations": "invite"})  # fmt: skip
+    assert sum(1 for m, p, _ in hub.calls if m == "PATCH") == patches + 1  # the hub re-reads
     web.post("/admin/network/listing", data={"csrf": csrf(), "listed": "false"})
     assert hub.listed is False
     web.post("/admin/network/leave", data={"csrf": csrf()})
