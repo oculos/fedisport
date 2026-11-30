@@ -894,3 +894,11 @@ img.avatar { object-fit: cover; padding: 0; background: var(--accent-soft); }
 .person-menu-items form { margin: 0; }
 .hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
 .block-list .report-reason { display: block; color: var(--ink-2); margin-top: .2rem; }
+/* the Join page's bot check */
+.pow-box { display: flex; align-items: center; gap: .6rem; margin: 0; padding: .6rem .8rem; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--paper, var(--surface)); color: var(--ink-2); font-size: .9rem; }
+.pow-mark { width: 1rem; height: 1rem; border-radius: 50%; border: 2px solid var(--line); flex: none; }
+.pow-box.working .pow-mark { border-color: var(--accent) transparent var(--accent) transparent; animation: pow-spin 1s linear infinite; }
+.pow-box.done { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); color: var(--ink); }
+.pow-box.done .pow-mark { border-color: var(--accent); background: var(--accent); }
+@keyframes pow-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .pow-box.working .pow-mark { animation: none; } }

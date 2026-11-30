@@ -5819,3 +5819,42 @@ def test_proof_of_work_puzzles_are_signed_single_use_and_get_harder_when_busy():
     assert pow.difficulty(now) == base * 4
     assert pow.difficulty(now + 4000) == base  # an hour later, back to normal
     pow.reset()
+
+
+def test_an_invited_account_finishes_signing_up_without_the_code(web):
+    """They set their password from the email, or got a one-time password, and sign in
+    somewhere else: the welcome page knows their invite from the account itself."""
+    import anyio
+
+    from fedisport.auth import oidc
+
+    async def seed():
+        from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+        from fedisport.config import get_settings
+        from fedisport.db.models import Invite
+
+        engine = create_async_engine(get_settings().database_url)
+        async with async_sessionmaker(engine, expire_on_commit=False)() as s:
+            await make_user(s, "first_one")  # (so the newcomer isn't the first, an admin)
+            code = oidc.new_invite_code()
+            s.add(Invite(code_hash=oidc.hash_code(code), handle="far_device",
+                         email="f@x.example", idp_subject="kc-far-device",
+                         expires_at=__import__("datetime").datetime(2099, 1, 1,
+                         tzinfo=__import__("datetime").UTC)))  # fmt: skip
+            await s.commit()
+        await engine.dispose()
+
+    anyio.run(seed)
+    web.cookies.clear()
+    web.cookies.set("fedisport_session", _session_with({"pending": {
+        "iss": "https://idp.test", "sub": "kc-far-device", "name": "Far Device",
+        "suggested": "far_device", "handle": "far_device"}}))  # fmt: skip
+    page = web.get("/welcome").text
+    assert "Invite code" not in page
+    token = page.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+    r = web.post("/welcome", data={"csrf": token, "invite": "", "display_name": "Far Device",
+                                   "accept_terms": "yes", "accept_rules": "yes",
+                                   "heart_rate": "no"}, follow_redirects=False)  # fmt: skip
+    assert r.status_code == 303 and r.headers["location"] == "/"
+    assert web.get("/@far_device").status_code == 200

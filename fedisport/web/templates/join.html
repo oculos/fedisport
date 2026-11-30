@@ -46,7 +46,7 @@
     {% endif %}
     {% if site.rules %}<details class="card"><summary>This server's rules</summary><ol class="rules">{% for r in site.rules %}<li>{{ r }}</li>{% endfor %}</ol></details>{% endif %}
     <button class="btn" type="submit">{{ "Ask to join" if mode == "approval" else "Create my account" }}</button>
-    <small class="muted" data-pow-status role="status">This page needs JavaScript: your browser does a short check that you're not a bot (nothing is sent anywhere else).</small>
+    <p class="pow-box" data-pow-box><span class="pow-mark" aria-hidden="true"></span><span data-pow-status role="status">This page needs JavaScript: your browser does a short check that you're not a bot. Nothing is sent anywhere else.</span></p>
     <p class="hint">You'll agree to the rules and the <a href="/terms">terms and privacy notice</a> when you first sign in.</p>
   </form>
   {% endif %}

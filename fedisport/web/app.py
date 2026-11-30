@@ -318,9 +318,11 @@ def create_app(with_queue: bool = True) -> FastAPI:
         from fedisport.domain.admin import site as site_settings
         from fedisport.web.settings import PROFILE_MODES
 
+        known = await oidc.invite_for_account(db, pending.get("sub"))
         return {
             "site": await site_settings(db),
             "invite_code": request.session.get("invite", ""),
+            "invite_known": known is not None,  # made for this account: no code to type
             "pending": pending,
             "error": error,
             "trim_choices": privacy.TRIM_CHOICES,
@@ -334,7 +336,7 @@ def create_app(with_queue: bool = True) -> FastAPI:
         request: Request,
         db: DB,
         csrf: Annotated[str, Form()],
-        invite: Annotated[str, Form()],
+        invite: Annotated[str, Form()] = "",
         username: Annotated[str, Form()] = "",
         display_name: Annotated[str, Form()] = "",
         privacy_trim_m: Annotated[int, Form()] = 500,

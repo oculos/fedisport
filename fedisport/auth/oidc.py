@@ -180,7 +180,11 @@ async def complete_onboarding(
     invite = await db.scalar(
         select(Invite)
         .where(
-            Invite.code_hash == hash_code(invite_code),
+            # the code, or (no code: they came by email, or on another device) the
+            # invite their sign-in account was made for
+            Invite.code_hash == hash_code(invite_code)
+            if invite_code.strip()
+            else Invite.idp_subject == identity["sub"],
             Invite.used_at.is_(None),
             Invite.revoked_at.is_(None),
         )
@@ -222,6 +226,16 @@ async def complete_onboarding(
     await db.flush()
     invite.used_by, invite.used_at = user.id, datetime.now(UTC)
     return user
+
+
+async def invite_for_account(db: AsyncSession, subject: str | None) -> Invite | None:
+    """The open invite (or sign-up) a sign-in account was made for, if any."""
+    if not subject:
+        return None
+    return await db.scalar(
+        select(Invite).where(Invite.idp_subject == subject, Invite.used_at.is_(None),
+                             Invite.revoked_at.is_(None))
+    )  # fmt: skip
 
 
 async def require_user(request: Request) -> int:

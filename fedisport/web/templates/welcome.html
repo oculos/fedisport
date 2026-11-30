@@ -18,6 +18,8 @@
     <input type="hidden" name="timezone" value="UTC" data-autotz>
     {% if invite_code %}
     <input type="hidden" name="invite" value="{{ invite_code }}">
+    {% elif invite_known %}
+    <input type="hidden" name="invite" value="">
     {% else %}
     <label>Invite code
       <input name="invite" required autocomplete="off" spellcheck="false" placeholder="3f9a1c-77b2e0-0c4d91">
