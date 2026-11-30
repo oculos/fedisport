@@ -6,6 +6,7 @@
   <nav class="tabs" aria-label="Admin">
     {% for key, label in tabs %}<a href="/admin/{{ key }}" class="tab{% if key == tab %} current{% endif %}"{% if key == tab %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
   </nav>
+  {% if update %}<p class="{{ 'alert' if update.urgent else 'success' }} update-banner" role="status">Fedisport {{ update.version }} is out{% if update.urgent %}, with a security fix: please upgrade soon{% endif %}.{% if update.notes %} <a href="{{ update.notes }}" rel="noopener">What's new</a>{% endif %}</p>{% endif %}
   {% for msg in flash %}<p class="alert" role="status">{{ msg }}</p>{% endfor %}
   {% block admin %}{% endblock %}
 </section>

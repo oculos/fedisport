@@ -74,6 +74,17 @@ async def nodeinfo_links():
     return JSONResponse(publish.nodeinfo_links(), headers={"Cache-Control": "public, max-age=3600"})
 
 
+@router.get("/.well-known/fedisport-hub")
+async def hub_proof(db: DB):
+    """The one-time token the Fedisport network fetches to see the domain is ours."""
+    from fedisport.domain.admin import site
+
+    proof = (await site(db)).hub_proof
+    if not proof:
+        raise HTTPException(404)
+    return Response(proof, media_type="text/plain", headers={"Cache-Control": "no-store"})
+
+
 @router.get("/nodeinfo/2.1")
 async def nodeinfo(db: DB):
     return JSONResponse(

@@ -489,6 +489,20 @@ async def sweep_map_pictures(timestamp: int | None = None) -> None:
         log.info("swept %s old map pictures", n)
 
 
+@app.periodic(cron="13 5 * * *")
+@app.task(name="maintenance.network", queue="maintenance", queueing_lock="network")
+async def network_check(timestamp: int | None = None) -> None:
+    """Is there a newer Fedisport? And our membership in the network, if any."""
+    from fedisport.domain import network
+    from fedisport.domain.admin import site
+
+    async with get_sessionmaker()() as db:
+        s = await site(db)
+        await network.check_updates(db, s)
+        await network.refresh(db, s)
+        await db.commit()
+
+
 async def _defer(task, **kwargs) -> None:
     """Queue from the web; a queue that isn't open (tests, scripts) only logs, and the
     sweep picks up anything a new activity missed."""

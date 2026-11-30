@@ -5959,3 +5959,128 @@ def test_map_pictures_go_with_their_activity(test_db_url):
     assert not storage.exists("federated-maps/424242-def-2.png")
     assert storage.exists("federated-maps/4242420-abc-1.png")
     storage.delete("federated-maps/4242420-abc-1.png")
+
+
+class _Hub:
+    """A pretend api.joinfedisport.org, for httpx."""
+
+    def __init__(self):
+        self.calls, self.state, self.listed, self.proof = [], None, False, None
+        self.updates = [
+            {
+                "version": "9.1.0",
+                "urgent": True,
+                "type": "major",
+                "releaseNotes": "https://github.com/oculos/fedisport/releases/9.1.0",
+            }
+        ]
+
+    def __call__(self, request):
+        import json as _json
+
+        import httpx
+
+        self.calls.append((request.method, request.url.path, dict(request.headers)))
+        path = request.url.path
+        if path == "/update-check":
+            assert set(request.url.params) == {"version"}  # nothing else about us
+            return httpx.Response(200, json={"updatesAvailable": self.updates})
+        if path == "/v1/instances" and request.method == "POST":
+            body = _json.loads(request.content)
+            self.proof, self.listed, self.state = body["proof"], body["listed"], "pending"
+            self.email = body["contact_email"]
+            return httpx.Response(200, json={"state": "pending", "secret": "s3cret-from-hub"})
+        if path.startswith("/v1/instances/"):
+            if request.headers.get("authorization") != "Bearer s3cret-from-hub" or not self.state:
+                return httpx.Response(404)
+            if request.method == "GET":
+                return httpx.Response(200, json={"state": self.state, "listed": self.listed})
+            if request.method == "PATCH":
+                self.listed = _json.loads(request.content)["listed"]
+                return httpx.Response(200, json={"listed": self.listed})
+            if request.method == "DELETE":
+                self.state = None
+                return httpx.Response(204)
+        return httpx.Response(404)
+
+
+async def _seed_network_admin():
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from fedisport.config import get_settings
+
+    engine = create_async_engine(get_settings().database_url)
+    async with async_sessionmaker(engine, expire_on_commit=False)() as s:
+        boss = await make_user(s, "net_boss")
+        boss.is_admin = True
+        await s.commit()
+        out = boss.id
+    await engine.dispose()
+    return out
+
+
+def test_the_update_check_and_joining_the_fedisport_network(web, monkeypatch):
+    import anyio
+    import httpx
+
+    from fedisport import jobs
+    from fedisport.domain import network
+
+    hub = _Hub()
+    monkeypatch.setattr(network, "_client", lambda: httpx.AsyncClient(
+        transport=httpx.MockTransport(hub), headers={"User-Agent": "Fedisport"}))  # fmt: skip
+    boss = anyio.run(_seed_network_admin)
+
+    # the daily check: only our version goes, and admins see what's new
+    anyio.run(jobs.network_check)
+    method, path, headers = hub.calls[0]
+    assert path == "/update-check" and headers["user-agent"] == "Fedisport"
+    login_as(web, boss)
+    page = web.get("/admin/site").text
+    assert "Fedisport 9.1.0 is out, with a security fix" in page
+    assert "Join the network" in page
+
+    def csrf():
+        return web.get("/admin/site").text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+
+    # joining needs the consent tick
+    web.post("/admin/network/join", data={"csrf": csrf(), "email": "me@x.example"},
+             follow_redirects=False)  # fmt: skip
+    assert "Tick the box" in web.get("/admin/site").text and hub.state is None
+    web.post("/admin/network/join", data={"csrf": csrf(), "email": "me@x.example",
+                                          "listed": "true", "consent": "true"},
+             follow_redirects=False)  # fmt: skip
+    assert hub.state == "pending" and hub.listed and len(hub.proof) >= 32
+    assert web.get("/.well-known/fedisport-hub").status_code == 404  # proven: no longer served
+    assert "open the link emailed to" in web.get("/admin/site").text
+
+    # the owner opens the email link; the page notices
+    hub.state = "joined"
+    page = web.get("/admin/site").text
+    assert "This server is in the network" in page and "joinfedisport.org" in page
+    web.post("/admin/network/listing", data={"csrf": csrf(), "listed": "false"})
+    assert hub.listed is False
+    web.post("/admin/network/leave", data={"csrf": csrf()})
+    assert hub.state is None and "Join the network" in web.get("/admin/site").text
+    assert "left the Fedisport network" in web.get("/admin/audit").text
+
+    # the proof is served only while joining
+    async def set_proof(value):
+        from sqlalchemy import update
+        from sqlalchemy.ext.asyncio import create_async_engine
+
+        from fedisport.config import get_settings
+        from fedisport.db.models import InstanceSettings
+
+        engine = create_async_engine(get_settings().database_url)
+        async with engine.begin() as c:
+            await c.execute(update(InstanceSettings).values(hub_proof=value, update_latest=None))
+        await engine.dispose()
+
+    anyio.run(set_proof, "proof-token-0123456789-abcdefghij")
+    assert web.get("/.well-known/fedisport-hub").text == "proof-token-0123456789-abcdefghij"
+    anyio.run(set_proof, None)
+
+    # NodeInfo says whether people can join (the public list reads it)
+    info = web.get("/nodeinfo/2.1").json()
+    assert info["openRegistrations"] is False and info["metadata"]["registrations"] == "invite"

@@ -31,6 +31,10 @@ async def _admin(request: Request, db) -> User:
     me = await _me(request, db)
     if not me.is_admin:
         raise HTTPException(404)  # nothing to see here
+    s = await admin.site(db)  # a newer Fedisport, for the banner on every admin page
+    if s.update_latest:
+        request.state.update = {"version": s.update_latest, "urgent": s.update_urgent,
+                                "notes": s.update_notes}  # fmt: skip
     return me
 
 
@@ -170,7 +174,8 @@ async def about(request: Request, db: DB):
 
 
 def _admin_render(request, tab: str, ctx: dict, me: User, status: int = 200):
-    ctx = {"tab": tab, "tabs": ADMIN_TABS, "flash": request.session.pop("flash", []), **ctx}
+    ctx = {"tab": tab, "tabs": ADMIN_TABS, "flash": request.session.pop("flash", []),
+           "update": getattr(request.state, "update", None), **ctx}  # fmt: skip
     return render(request, f"admin_{tab}.html", ctx, me, status)
 
 
@@ -226,9 +231,51 @@ async def admin_invites(request: Request, db: DB):
 async def admin_site(request: Request, db: DB):
     me = await _admin(request, db)
     saved = request.query_params.get("saved") == "1"
-    ctx = {"site": await admin.site(db), "saved": saved,
-           "can_take_signups": get_idp_admin().supports_invites}  # fmt: skip
+    site = await admin.site(db)
+    if site.hub_state == "pending":  # did they open the email link yet?
+        from fedisport.domain import network
+
+        await network.refresh(db, site)
+        await db.commit()
+    ctx = {"site": site, "saved": saved, "can_take_signups": get_idp_admin().supports_invites,
+           "hub_url": get_settings().hub_url, "domain": get_settings().domain,
+           "config_update_check": get_settings().update_check}  # fmt: skip
     return _admin_render(request, "site", ctx, me)
+
+
+@router.post("/admin/network/{action}")
+async def network_action(
+    request: Request, db: DB, action: str, csrf: Annotated[str, Form()],
+    email: Annotated[str, Form()] = "", listed: Annotated[bool, Form()] = False,
+    consent: Annotated[bool, Form()] = False,
+):  # fmt: skip
+    """Join the Fedisport network, change the listing, or leave."""
+    from fedisport.domain import network
+
+    oidc.check_csrf(request, csrf)
+    me = await _admin(request, db)
+    site = await admin.site(db)
+    try:
+        if action == "join":
+            if not consent:
+                raise network.HubError("Tick the box to agree to be contacted")
+            await network.join(db, site, email, listed)
+            msg = f"Almost there: open the link we've emailed to {email} to confirm."
+        elif action == "listing":
+            await network.set_listed(db, site, listed)
+            msg = "Listed on joinfedisport.org" if listed else "No longer listed publicly"
+        elif action == "leave":
+            await network.leave(db, site)
+            msg = "This server left the Fedisport network; its address there is deleted."
+        else:
+            raise HTTPException(404)
+        await admin.audit(db, me, "network_" + action)
+        await db.commit()
+    except network.HubError as exc:
+        await db.rollback()
+        msg = str(exc)
+    request.session["flash"] = [msg]
+    return RedirectResponse("/admin/site#network", status_code=303)
 
 
 @router.post("/admin/site")

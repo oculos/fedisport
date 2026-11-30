@@ -124,12 +124,17 @@ async def nodeinfo(db: AsyncSession) -> dict:
     from fedisport.domain.admin import site
 
     users = await db.scalar(select(func.count(User.id)).where(User.suspended_at.is_(None)))
+    s = await site(db)
     return {
         "version": "2.1",
         "software": {"name": SOFTWARE, "version": software_version()},
         "protocols": ["activitypub"],
         "services": {"inbound": [], "outbound": []},
-        "openRegistrations": False,
+        "openRegistrations": s.registrations != "invite",  # approval counts: anyone can ask
         "usage": {"users": {"total": users}},
-        "metadata": {"nodeName": (await site(db)).name},
+        "metadata": {
+            "nodeName": s.name,
+            "nodeDescription": s.description or "",
+            "registrations": s.registrations,
+        },  # fmt: skip
     }

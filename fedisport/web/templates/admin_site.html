@@ -1,6 +1,31 @@
 {% extends "admin_base.html" %}
 {% block admin %}
 {% if saved %}<p class="success" role="status">Saved.</p>{% endif %}
+<section class="card" id="network">
+  <h2 class="card-title">The Fedisport network</h2>
+  {% if site.hub_state == "joined" %}
+  <p>This server is in the network: <strong>{{ site.hub_email }}</strong> hears about releases and security fixes.{% if site.hub_listed %} It's listed on <a href="https://joinfedisport.org" rel="noopener">joinfedisport.org</a>.{% endif %}</p>
+  {% elif site.hub_state == "pending" %}
+  <p>Waiting for the confirmation: open the link emailed to <strong>{{ site.hub_email }}</strong>. It works for 7 days.</p>
+  {% else %}
+  <p class="hint">Join to hear about new releases and security fixes by email, and, if you like, be listed on joinfedisport.org so people can find this server. The network keeps this server's name, the address below, and what its public NodeInfo says. It's never shared, and leaving deletes it. (The daily check for new versions happens anyway, anonymously{% if not config_update_check %}: it's turned off here{% endif %}.)</p>
+  <form method="post" action="/admin/network/join" class="form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Contact email <small>for releases and security fixes only</small><input name="email" type="email" required value="{{ site.contact_email or '' }}"></label>
+    <label class="choice-row"><input type="checkbox" name="listed" value="true"><span>List {{ domain }} on joinfedisport.org <small>its name, description, number of people, and whether it takes sign-ups</small></span></label>
+    <label class="choice-row"><input type="checkbox" name="consent" value="true" required><span>I agree that the Fedisport network keeps this address to tell me about Fedisport, until I leave</span></label>
+    <button class="btn" type="submit">Join the network</button>
+  </form>
+  {% endif %}
+  {% if site.hub_state != "none" %}
+  <div class="inline-actions">
+    {% if site.hub_state == "joined" %}
+    <form method="post" action="/admin/network/listing"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="listed" value="{{ 'false' if site.hub_listed else 'true' }}"><button class="btn btn-quiet btn-small" type="submit">{{ "Stop listing it publicly" if site.hub_listed else "List it on joinfedisport.org" }}</button></form>
+    {% endif %}
+    <form method="post" action="/admin/network/leave"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="linkish danger" type="submit">Leave the network</button></form>
+  </div>
+  {% endif %}
+</section>
 <section class="card" id="logo">
   <h2 class="card-title">Logo</h2>
   <div class="logo-row">

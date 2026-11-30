@@ -109,6 +109,18 @@ checked by its email link). Both need the bundled Keycloak with email. Against b
 hidden form field, 3 sign-ups an hour per address and 30 in all, and the email link;
 accounts never set up are removed when their link expires. Start with approval.
 
+## The Fedisport network
+
+- **Update check:** once a day each server asks `api.joinfedisport.org` whether a newer
+  Fedisport is out; Admin shows "Fedisport 0.2.0 is out" (and says when it has a
+  security fix). Only the version is sent: no domain, nothing identifying, and the
+  service keeps no record of who asked. `FEDISPORT_UPDATE_CHECK=false` turns it off.
+- **Joining** is an admin's choice (Admin → Site → The Fedisport network): your server
+  proves its domain, you confirm a contact email, and you hear about releases and security
+  fixes by email. Optionally it's listed on joinfedisport.org, with what its public
+  NodeInfo says (name, description, number of people, whether it takes sign-ups). Leaving
+  is one button, or the link in any email from the network, and deletes what it kept.
+
 ## Keycloak
 
 Fedisport needs an OpenID Connect provider for sign-in, and nothing more. With

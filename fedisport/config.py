@@ -85,6 +85,10 @@ class Settings(BaseSettings):
     # the Join page's proof-of-work: the largest number a browser may have to try
     # (domain/pow.py). 150 000 takes a few seconds on a phone; doubled while it's busy
     signup_pow: int = 150_000
+    # the Fedisport network (domain/network.py): where the daily update check and the
+    # opt-in registry live; FEDISPORT_UPDATE_CHECK=false stops the check
+    hub_url: str = "https://api.joinfedisport.org"
+    update_check: bool = True
     inbox_per_minute: int = 300
     key_fetches_per_minute: int = 30
 

@@ -575,6 +575,17 @@ class InstanceSettings(Base):
     # the domain blocks on /about and /api/v1/instance/domain_blocks: "off", "domains"
     # or "reasons" (with their public comments)
     publish_blocks: Mapped[str] = mapped_column(Text, default="off")
+    # the Fedisport network (domain/network.py): the newest release, and this server's
+    # membership (secret encrypted; the proof is served only while joining)
+    update_latest: Mapped[str | None] = mapped_column(Text)
+    update_urgent: Mapped[bool] = mapped_column(default=False, server_default="false")
+    update_notes: Mapped[str | None] = mapped_column(Text)
+    update_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    hub_state: Mapped[str] = mapped_column(Text, default="none", server_default="none")
+    hub_secret: Mapped[str | None] = mapped_column(Text)
+    hub_proof: Mapped[str | None] = mapped_column(Text)
+    hub_email: Mapped[str | None] = mapped_column(Text)
+    hub_listed: Mapped[bool] = mapped_column(default=False, server_default="false")
     # who can join without an invite (domain/signups.py): "invite", "approval", "open"
     registrations: Mapped[str] = mapped_column(Text, default="invite", server_default="invite")
     # 0: Fedisport's own mark; each uploaded logo bumps it (domain/branding.py)
