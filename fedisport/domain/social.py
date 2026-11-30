@@ -33,6 +33,7 @@ class SocialError(Exception):
 class Access:
     is_owner: bool = False
     follower: bool = False  # an accepted follower
+    blocked: bool = False  # the owner blocked this viewer
 
 
 def actor_uri(username: str) -> str:
@@ -119,17 +120,24 @@ async def follow_state(db: AsyncSession, viewer: User | None, owner: User) -> st
 async def access(db: AsyncSession, viewer: User | None, owner: User) -> Access:
     if viewer is not None and viewer.id == owner.id:
         return Access(is_owner=True)
+    if viewer is not None:
+        from fedisport.domain import blocking
+
+        if await blocking.blocks(db, owner.id, (await local_actor(db, viewer)).id):
+            return Access(blocked=True)
     return Access(follower=await follow_state(db, viewer, owner) == "accepted")
 
 
 def profile_exists(owner: User, acc: Access) -> bool:
     if owner.suspended_at is not None:
         return False  # suspended by an admin: gone for everyone else
+    if acc.blocked:
+        return False
     return acc.is_owner or owner.profile_mode != "private"
 
 
 def shows_activities(owner: User, acc: Access) -> bool:
-    if owner.suspended_at is not None:
+    if owner.suspended_at is not None or acc.blocked:
         return False
     if acc.is_owner:
         return True
@@ -188,7 +196,24 @@ def following_condition(viewer: User):
             User.suspended_at.is_(None),
         )
     )
-    return Activity.user_id.in_(followed) & Activity.visibility.in_(SEEN_BY_FOLLOWERS)
+    return (
+        Activity.user_id.in_(followed)
+        & Activity.visibility.in_(SEEN_BY_FOLLOWERS)
+        & _not_hidden(viewer)
+    )
+
+
+def _not_hidden(viewer: User):
+    """SQL: the activity's owner hasn't blocked the viewer, nor the viewer them."""
+    from fedisport.domain import blocking
+
+    mine = select(Actor.id).where(Actor.user_id == viewer.id).scalar_subquery()
+    hidden_users = select(Actor.user_id).where(
+        Actor.id.in_(blocking.hidden_actors(viewer.id)), Actor.user_id.is_not(None)
+    )
+    return Activity.user_id.not_in(blocking.blocked_by(mine)) & Activity.user_id.not_in(
+        hidden_users
+    )
 
 
 def everyone_condition(viewer: User):
@@ -209,6 +234,7 @@ def everyone_condition(viewer: User):
     listed_owners = select(User.id).where(visible)
     return ((Activity.user_id == viewer.id) & Activity.visibility.in_(SEEN_BY_FOLLOWERS)) | (
         Activity.user_id.in_(listed_owners)
+        & _not_hidden(viewer)
         & (
             (Activity.user_id.in_(open_owners) & (Activity.visibility == "public"))
             | (Activity.user_id.in_(followed) & Activity.visibility.in_(SEEN_BY_FOLLOWERS))
@@ -229,6 +255,12 @@ async def follow(db: AsyncSession, viewer: User, owner: User) -> str:
         raise SocialError("This profile is private")
     if owner.moved_to:
         raise SocialError("This account has moved")
+    from fedisport.domain import blocking
+
+    if await blocking.blocks(db, owner.id, (await local_actor(db, viewer)).id):
+        raise SocialError("You can't follow this account")
+    if await blocking.blocks(db, viewer.id, (await local_actor(db, owner)).id):
+        raise SocialError("You blocked this account: unblock it first")
     existing = await db.scalar(_follow_between(viewer.id, owner.id))
     if existing:
         return existing.state
@@ -425,6 +457,10 @@ async def follow_remote(db: AsyncSession, viewer: User, actor: Actor) -> str:
         raise SocialError("That's someone on this server")
     if actor.suspended_at is not None:
         raise SocialError("This server's admins have suspended that account")
+    from fedisport.domain import blocking
+
+    if await blocking.blocks(db, viewer.id, actor.id):
+        raise SocialError("You blocked this account: unblock it first")
     if not actor.is_fedisport:
         raise SocialError("Following people on other kinds of servers comes later")
     me = await local_actor(db, viewer)
@@ -465,8 +501,11 @@ async def receive_follow(db: AsyncSession, sender: Actor, target: str | None, ap
 
     owner = await local_user_for_uri(db, target)
     ap_id = ap_id if isinstance(ap_id, str) else None
-    if owner is None or not profile_exists(owner, Access()) or owner.moved_to:
-        if owner is not None:  # private, suspended or moved: say no
+    from fedisport.domain import blocking
+
+    blocked = owner is not None and await blocking.blocks(db, owner.id, sender.id)
+    if owner is None or not profile_exists(owner, Access()) or owner.moved_to or blocked:
+        if owner is not None:  # private, suspended, moved or blocking them: say no
             await outbox.send(
                 owner, sender, outbox.answer("Reject", actor_uri(owner.username), sender.uri, ap_id)
             )

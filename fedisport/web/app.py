@@ -25,6 +25,7 @@ from fedisport.ingest.privacy import PrivacyZone, trim
 from fedisport.web import account as account_routes
 from fedisport.web import activities as activity_routes
 from fedisport.web import admin as admin_routes
+from fedisport.web import blocking as blocking_routes
 from fedisport.web import blocks as block_routes
 from fedisport.web import brand as brand_routes
 from fedisport.web import federation as federation_routes
@@ -148,6 +149,7 @@ def create_app(with_queue: bool = True) -> FastAPI:
     app.include_router(block_routes.router)
     app.include_router(brand_routes.router)
     app.include_router(report_routes.router)
+    app.include_router(blocking_routes.router)
 
     hsts = settings.public_url.startswith("https://")
 

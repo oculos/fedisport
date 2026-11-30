@@ -887,3 +887,8 @@ img.avatar { object-fit: cover; padding: 0; background: var(--accent-soft); }
 .report-head { margin: 0 0 .3rem; }
 .report-reason { margin: .3rem 0; white-space: pre-line; }
 .tabs-small { margin-bottom: .8rem; font-size: .9rem; }
+.person-menu { display: inline-block; position: relative; margin-top: .4rem; font-size: .9rem; }
+.person-menu summary { list-style: none; cursor: pointer; color: var(--ink-3); }
+.person-menu summary::-webkit-details-marker { display: none; }
+.person-menu-items { display: flex; gap: .8rem; flex-wrap: wrap; align-items: center; margin-top: .35rem; }
+.person-menu-items form { margin: 0; }

@@ -278,6 +278,23 @@ async def receive(db: AsyncSession, sender: Actor, activity: dict) -> None:
             from fedisport.federation import conversation
 
             await conversation.forward(db, ours, activity, sender)
+    elif kind == "Block":
+        target = await social.local_user_for_uri(db, _first(obj))
+        if target is not None:
+            me = await social.local_actor(db, target)
+            from sqlalchemy import or_
+
+            from fedisport.db.models import Follow
+
+            await db.execute(
+                delete(Follow).where(
+                    or_(
+                        (Follow.follower_id == me.id) & (Follow.followed_id == sender.id),
+                        (Follow.follower_id == sender.id) & (Follow.followed_id == me.id),
+                    )
+                )
+            )
+            log.info("inbox: %s blocked %s: follows between them ended", sender.uri, me.uri)
     elif kind == "Move":
         from fedisport.domain import moves
         from fedisport.federation import instance

@@ -24,7 +24,16 @@
       </form>
       {% endif %}
       <a href="{{ profile_url }}" rel="noopener nofollow" target="_blank">View on {{ actor.domain }}</a>
-      <a class="linkish" href="/report?actor={{ actor.id }}">Report</a>
+      {% set aid, rel = actor.id, my_relation %}
+      <details class="person-menu">
+    <summary class="linkish">More</summary>
+    <div class="person-menu-items">
+      {%- for action, label, show in [("mute", "Mute", not rel), ("block", "Block", rel != "block"), ("lift", "Unmute" if rel == "mute" else "Unblock", rel)] %}
+      {% if show %}<form method="post" action="/people/{{ aid }}/{{ action }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="linkish{% if action == 'block' %} danger{% endif %}" type="submit">{{ label }}</button></form>{% endif %}
+      {%- endfor %}
+      <a class="linkish" href="/report?actor={{ aid }}">Report</a>
+    </div>
+  </details>
     </div>
   </div>
 </section>

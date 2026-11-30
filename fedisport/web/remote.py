@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 
 from fedisport.auth import oidc
 from fedisport.db.models import Actor, RemoteActivity, RemoteLike, User
-from fedisport.domain import social, sports
+from fedisport.domain import blocking, social, sports
 from fedisport.domain.interactions import MAX_COMMENT
 from fedisport.domain.localtime import local_start
 from fedisport.federation import conversation, fetch, instance, lookup, outbox, publish, remote
@@ -461,6 +461,7 @@ async def remote_profile(request: Request, db, handle: str):
             "summary": lookup.summary(actor),
             "profile_url": lookup.profile_url(actor),
             "remote_state": await social.remote_follow_state(db, me, actor),
+            "my_relation": await blocking.relation(db, me.id, actor.id),
             "has_icon": bool(lookup._first((actor.data or {}).get("icon"))),
             "page": FeedPage(items=items, next_cursor=None, months={}),
             "more_base": f"/@{actor.username}@{actor.domain}",

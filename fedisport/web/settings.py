@@ -10,7 +10,7 @@ from fedisport.auth import oidc
 from fedisport.config import get_settings
 from fedisport.db.models import Activity, User
 from fedisport.db.models import PrivacyZone as ZoneRow
-from fedisport.domain import avatars, privacy, social
+from fedisport.domain import avatars, blocking, privacy, social
 from fedisport.domain.account import describe, latest_export
 from fedisport.domain.localtime import all_timezones, valid_timezone
 from fedisport.domain.photos import MAX_INPUT_BYTES, PhotoError
@@ -129,6 +129,7 @@ async def settings_page(request: Request, db: DB, uid: int = oidc.RequireUser):
             "domain": get_settings().domain,
             "account_signing_in": account_signing_in(),
             "flash": request.session.pop("flash", []),
+            "blocked": await blocking.listing(db, user),
             "export": (export := await latest_export(db, uid)),
             "export_contents": describe(export.contents) if export else [],
             "data_flash": request.session.pop("data_flash", []),

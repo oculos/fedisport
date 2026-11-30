@@ -59,6 +59,10 @@ async def receive_like(db: AsyncSession, sender: Actor, activity: dict) -> None:
         await _receive_comment_like(db, sender, activity)
         return
     a, owner = found
+    from fedisport.domain import blocking
+
+    if await blocking.blocks(db, owner.id, sender.id):
+        return
     if not await notes.may_fetch(db, a, owner, sender):
         return
     if await db.scalar(select(Like.id).where(Like.activity_id == a.id, Like.actor_id == sender.id)):
@@ -231,6 +235,11 @@ async def receive_reply(
         found = (a, await db.get(User, a.user_id))
     a, owner = found
     if existing is not None:
+        return True, None
+    from fedisport.domain import blocking
+
+    if await blocking.blocks(db, owner.id, sender.id):
+        log.info("reply %s: %s is blocked by the activity's owner", oid, sender.uri)
         return True, None
     if not await notes.may_fetch(db, a, owner, sender):
         log.info("reply %s: %s may not see activity %s", oid, sender.uri, a.id)

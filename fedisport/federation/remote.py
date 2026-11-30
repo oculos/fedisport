@@ -254,7 +254,11 @@ def visible_to(viewer: User):
         .join(me, me.id == Follow.follower_id)
         .where(me.user_id == viewer.id, Follow.state == "accepted")
     )
-    return (RemoteActivity.visibility == "public") | RemoteActivity.actor_id.in_(following)
+    from fedisport.domain import blocking
+
+    return (
+        (RemoteActivity.visibility == "public") | RemoteActivity.actor_id.in_(following)
+    ) & RemoteActivity.actor_id.not_in(blocking.hidden_actors(viewer.id))
 
 
 def following(viewer: User):
@@ -266,4 +270,8 @@ def following(viewer: User):
         .join(me, me.id == Follow.follower_id)
         .where(me.user_id == viewer.id, Follow.state == "accepted")
     )
-    return RemoteActivity.actor_id.in_(ids)
+    from fedisport.domain import blocking
+
+    return RemoteActivity.actor_id.in_(ids) & RemoteActivity.actor_id.not_in(
+        blocking.hidden_actors(viewer.id)
+    )

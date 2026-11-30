@@ -300,6 +300,11 @@ async def may_fetch(db: AsyncSession, a: Activity, owner: User, signer: Actor | 
     """The page's rule, for other servers: public to anyone, followers-only to a server
     that signs as an accepted follower."""
     vis = shared_visibility(a, owner)
+    if signer is not None and signer.user_id is None:
+        from fedisport.domain import blocking
+
+        if await blocking.blocks(db, owner.id, signer.id):
+            return False  # they're blocked, public or not
     if vis == "public":
         return True
     if vis != "followers" or signer is None or signer.user_id is not None:

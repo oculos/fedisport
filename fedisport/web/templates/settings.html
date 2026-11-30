@@ -163,6 +163,19 @@
   </form>
 </section>
 
+<section class="card settings-section" id="blocked">
+  <h2 class="section-title">Blocked and muted</h2>
+  {% if blocked %}
+  <ul class="block-list">
+    {% for kind, p in blocked %}
+    <li><span><a href="{{ p.href }}"><strong>{{ p.name }}</strong></a> <small>{{ p.handle }} · {{ "blocked" if kind == "block" else "muted" }}</small></span>
+      <form method="post" action="/people/{{ p.actor_id }}/lift"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="linkish" type="submit">{{ "Unblock" if kind == "block" else "Unmute" }}</button></form></li>
+    {% endfor %}
+  </ul>
+  {% else %}<p class="muted">Nobody. Block or mute someone from their profile (More).</p>{% endif %}
+  <p class="hint"><strong>Mute</strong>: you stop seeing them and hearing from them; they aren't told. <strong>Block</strong>: also ends follows both ways, and they can't follow you, see your profile or activities here, like or comment. Their server is told about a block.</p>
+</section>
+
 <section class="card settings-section" id="sign-in">
   <h2 class="section-title">Signing in</h2>
   {% if saved == "signin" %}<p class="saved" role="status">Done</p>{% endif %}

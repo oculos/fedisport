@@ -22,7 +22,19 @@
   {% if is_owner %}<a href="/settings#profile" class="btn btn-quiet profile-edit">Edit profile</a>{% endif %}
   {% if owner.moved_to %}<p class="alert profile-moved" role="note">{{ owner.display_name }} has moved to <a href="{{ owner.moved_to }}" rel="noopener">{{ owner.moved_to }}</a>.</p>{% endif %}
   {% include "_follow_button.html" %}
-  {% if user and not is_owner %}<p class="report-link"><a class="linkish" href="/report?actor={{ owner_actor_id }}">Report @{{ owner.username }}</a></p>{% endif %}
+  {% if user and not is_owner %}
+  {% set aid, rel = owner_actor_id, my_relation %}
+  {% if rel %}<p class="muted">{{ "You blocked @" ~ owner.username if rel == "block" else "You muted @" ~ owner.username }}</p>{% endif %}
+  <details class="person-menu">
+    <summary class="linkish">More</summary>
+    <div class="person-menu-items">
+      {%- for action, label, show in [("mute", "Mute", not rel), ("block", "Block", rel != "block"), ("lift", "Unmute" if rel == "mute" else "Unblock", rel)] %}
+      {% if show %}<form method="post" action="/people/{{ aid }}/{{ action }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="linkish{% if action == 'block' %} danger{% endif %}" type="submit">{{ label }}</button></form>{% endif %}
+      {%- endfor %}
+      <a class="linkish" href="/report?actor={{ aid }}">Report</a>
+    </div>
+  </details>
+  {% endif %}
 </section>
 {% for msg in flash %}<p class="alert" role="status">{{ msg }}</p>{% endfor %}
 {% if not show_activities %}

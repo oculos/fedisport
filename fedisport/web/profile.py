@@ -11,7 +11,7 @@ from fedisport import storage
 from fedisport.auth import oidc
 from fedisport.config import get_settings
 from fedisport.db.models import Activity, User
-from fedisport.domain import social
+from fedisport.domain import blocking, social
 from fedisport.domain.analysis.bests import personal_bests
 from fedisport.web.common import DB, render
 from fedisport.web.feed import feed_page
@@ -127,7 +127,12 @@ async def profile(request: Request, db: DB, username: str):
         "profile.html",
         {
             "owner": owner,
-            "owner_actor_id": (await social.local_actor(db, owner)).id if viewer else None,
+            "owner_actor_id": (owner_actor := (await social.local_actor(db, owner)).id)
+            if viewer
+            else None,
+            "my_relation": await blocking.relation(db, viewer.id, owner_actor)
+            if viewer and not is_owner
+            else None,
             "handle": f"@{owner.username}@{get_settings().domain}",
             "is_owner": is_owner,
             "show_activities": show_activities,

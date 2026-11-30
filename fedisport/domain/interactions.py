@@ -19,6 +19,7 @@ from fedisport.db.models import (
     Follow,
     Like,
     Notification,
+    PersonalBlock,
     User,
 )
 from fedisport.domain import social
@@ -115,15 +116,21 @@ async def notify(
     remote_activity_id: int | None = None,
 ) -> None:
     """by: a local user, or a remote actor (a follow from another server)."""
+    from fedisport.domain import blocking
+
     if isinstance(by, User):
         if recipient_id == by.id:
             return  # nobody is told about their own doing
         actor_id = (await social.local_actor(db, by)).id
+        if await blocking.silences(db, recipient_id, actor_id):
+            return
     else:
         from fedisport.domain import blocks
 
         actor_id = by.id
         if blocks.silenced(by.domain) and not await blocks.follows(db, recipient_id, by.id):
+            return
+        if await blocking.silences(db, recipient_id, by.id):
             return
     db.add(
         Notification(
@@ -209,6 +216,10 @@ async def toggle_like(db: AsyncSession, user: User, activity: Activity, owner: U
     if user.id == owner.id:
         raise InteractionError("You can't like your own activity")
     actor = await social.local_actor(db, user)
+    from fedisport.domain import blocking
+
+    if await blocking.blocks(db, owner.id, actor.id):
+        raise InteractionError("You can't interact with this activity")
     existing = await db.scalar(
         select(Like).where(Like.activity_id == activity.id, Like.actor_id == actor.id)
     )
@@ -362,6 +373,10 @@ async def add_comment(
     why_not = comment_rule(activity, owner, user, acc)
     if why_not:
         raise InteractionError(why_not)
+    from fedisport.domain import blocking
+
+    if await blocking.blocks(db, owner.id, (await social.local_actor(db, user)).id):
+        raise InteractionError("You can't comment here")
     body = body.strip().replace("\r\n", "\n")
     if not body:
         raise InteractionError("Write something first")
@@ -432,7 +447,18 @@ async def thread(db: AsyncSession, activity_id: int, viewer: User | None, owner:
         )
     ).all()
     reach = await reach_of(db, viewer, owner)
-    rows = [r for r in rows if may_read(r[0], reach) and _not_limited(r[2], reach)]
+    from fedisport.domain import blocking
+
+    # the owner's blocks hide comments for everyone; the viewer's blocks and mutes, for them
+    hidden = {a for a, k in (await db.execute(select(PersonalBlock.actor_id, PersonalBlock.kind)
+              .where(PersonalBlock.user_id == owner.id))).all() if k == "block"}  # fmt: skip
+    if viewer is not None:  # (the owner too: muting someone hides them from you)
+        hidden |= await blocking.hidden_from(db, viewer.id)
+    rows = [
+        r
+        for r in rows
+        if may_read(r[0], reach) and _not_limited(r[2], reach) and r[2].id not in hidden
+    ]
     who = {c.id: social.person_of(actor, u) for c, u, actor in rows}
     counts = await comment_like_counts(db, who)
     liked: set[int] = set()

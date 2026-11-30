@@ -585,6 +585,23 @@ class InstanceSettings(Base):
     )
 
 
+class PersonalBlock(Base):
+    """Someone here blocked or muted an account (domain/blocking.py)."""
+
+    __tablename__ = "user_blocks"
+    __table_args__ = (
+        UniqueConstraint("user_id", "actor_id", name="user_blocks_once"),
+        _check("kind", ("block", "mute")),
+        Index("user_blocks_actor", "actor_id", "kind"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    actor_id: Mapped[int] = mapped_column(ForeignKey("actors.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 REPORT_STATES = ("open", "resolved", "dismissed")
 
 

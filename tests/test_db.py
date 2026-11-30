@@ -5519,3 +5519,139 @@ async def _seed_404():
         out = u.id
     await engine.dispose()
     return out
+
+
+async def _seed_blocking():
+    """bk_ann has a public run with comments from bk_bob and bk_cat; bob follows ann."""
+    from datetime import UTC, datetime
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from fedisport.config import get_settings
+    from fedisport.db.models import Activity
+    from fedisport.domain import social
+    from fedisport.domain.interactions import add_comment
+
+    engine = create_async_engine(get_settings().database_url)
+    async with async_sessionmaker(engine, expire_on_commit=False)() as s:
+        ann, bob, cat = [await make_user(s, n) for n in ("bk_ann", "bk_bob", "bk_cat")]
+        for u in (ann, bob, cat):
+            u.profile_mode = "open"
+        runs = {}
+        for who in (ann, cat):
+            a = Activity(user_id=who.id, source="manual", sport="run", title=f"{who.username} run",
+                         start_time=datetime(2026, 11, 25, 7, tzinfo=UTC), elapsed_s=3000,
+                         moving_s=3000, distance_m=10000, visibility="public",
+                         comment_policy="everyone")  # fmt: skip
+            s.add(a)
+            await s.flush()
+            runs[who.username] = a.id
+        run = await s.get(Activity, runs["bk_ann"])
+        await social.follow(s, bob, ann)
+        await add_comment(s, bob, run, ann, await social.access(s, bob, ann), "Bob was here")
+        await add_comment(s, cat, run, ann, await social.access(s, cat, ann), "Cat was here")
+        await s.commit()
+        out = {"ann": ann.id, "bob": bob.id, "cat": cat.id, "run": runs["bk_ann"],
+               "cat_run": runs["bk_cat"],
+               "bob_actor": (await social.local_actor(s, bob)).id,
+               "ann_actor": (await social.local_actor(s, ann)).id}  # fmt: skip
+    await engine.dispose()
+    return out
+
+
+def test_blocking_and_muting(web, monkeypatch):
+    import re
+
+    import anyio
+
+    from fedisport import jobs
+    from fedisport.config import get_settings
+    from fedisport.federation import fetch
+
+    ids = anyio.run(_seed_blocking)
+    far = _FarServer()
+    monkeypatch.setattr(fetch, "get_json", far.get_json)
+    sent = []
+
+    async def capture(inbox, activity, sender_id):
+        sent.append((inbox, activity, sender_id))
+
+    monkeypatch.setattr(jobs, "enqueue_delivery", capture)
+    base = get_settings().public_url
+
+    def csrf():
+        return web.get("/settings").text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+
+    def act(actor_id, action):
+        return web.post(f"/people/{actor_id}/{action}", data={"csrf": csrf()},
+                        follow_redirects=False)  # fmt: skip
+
+    # ann blocks bob, from his profile's More menu
+    login_as(web, ids["ann"])
+    assert f"/people/{ids['bob_actor']}/block" in web.get("/@bk_bob").text
+    assert act(ids["bob_actor"], "block").status_code == 303
+    assert "You blocked @bk_bob" in web.get("/@bk_bob").text
+    assert web.get("/users/bk_ann/followers").json()["totalItems"] == 0  # bob's follow: gone
+    page = web.get(f"/activities/{ids['run']}").text
+    assert "Bob was here" not in page and "Cat was here" in page  # hidden for everyone
+    blocked = web.get("/settings").text
+    assert "bk_bob" in blocked and "Unblock" in blocked
+
+    # bob can't see ann, follow her, like or comment
+    login_as(web, ids["bob"])
+    assert web.get("/@bk_ann").status_code == 404
+    assert web.get(f"/activities/{ids['run']}").status_code == 404
+    assert web.post("/@bk_ann/follow", data={"csrf": csrf()}).status_code in (400, 404)
+    assert f"/activities/{ids['run']}" not in web.get("/everyone").text
+    login_as(web, ids["cat"])
+    assert "Bob was here" not in web.get(f"/activities/{ids['run']}").text
+
+    # cat mutes ann: her activities and comments go from cat's view; ann can still look
+    act(ids["ann_actor"], "mute")
+    assert f"/activities/{ids['run']}" not in web.get("/everyone").text
+    login_as(web, ids["ann"])
+    assert web.get(f"/activities/{ids['cat_run']}").status_code == 200
+    token = web.get(f"/activities/{ids['cat_run']}").text.split('name="csrf" value="', 1)[1]
+    token = token.split('"', 1)[0]
+    web.post(f"/activities/{ids['cat_run']}/comments", data={"csrf": token, "body": "Nice!"})
+    web.post(f"/activities/{ids['cat_run']}/like", data={"csrf": token})
+    login_as(web, ids["cat"])
+    notes = web.get("/notifications").text
+    assert "bk_ann" not in notes  # a muted account can't notify
+    assert "Nice!" not in web.get(f"/activities/{ids['cat_run']}").text
+    assert act(ids["ann_actor"], "lift").status_code == 303
+    assert "Nice!" in web.get(f"/activities/{ids['cat_run']}").text
+
+    # someone elsewhere: rita follows ann; ann blocks her; her server is told
+    follow = {"id": "https://far.example/f/bk1", "type": "Follow", "actor": far.uri,
+              "object": f"{base}/users/bk_ann"}  # fmt: skip
+    assert far.post(web, "/inbox", follow).status_code == 202
+    login_as(web, ids["ann"])
+    rita = re.search(r"/people/(\d+)/block", web.get("/@rita@far.example").text).group(1)
+    sent.clear()
+    act(rita, "block")
+    kinds = [a["type"] for _, a, _ in sent]
+    assert "Block" in kinds and sent[-1][1]["object"] == far.uri
+    assert web.get("/users/bk_ann/followers").json()["totalItems"] == 0
+    sent.clear()
+    assert far.post(web, "/inbox", {**follow, "id": "https://far.example/f/bk2"}).status_code == 202
+    assert sent and sent[-1][1]["type"] == "Reject"
+    reply = {"id": "https://far.example/users/rita/notes/bk", "type": "Create", "actor": far.uri,
+             "object": {"id": "https://far.example/users/rita/notes/bk", "type": "Note",
+                        "attributedTo": far.uri, "content": "<p>Rita reply</p>",
+                        "inReplyTo": f"{base}/activities/{ids['run']}",
+                        "to": ["https://www.w3.org/ns/activitystreams#Public"]}}  # fmt: skip
+    assert far.post(web, "/inbox", reply).status_code == 202
+    assert "Rita reply" not in web.get(f"/activities/{ids['run']}").text
+    sent.clear()
+    act(rita, "lift")
+    assert sent and sent[-1][1]["type"] == "Undo" and sent[-1][1]["object"]["type"] == "Block"
+
+    # rita's server says she blocked cat: follows between them end
+    to_cat = {**follow, "id": "https://far.example/f/bk3", "object": f"{base}/users/bk_cat"}
+    assert far.post(web, "/inbox", to_cat).status_code == 202
+    assert web.get("/users/bk_cat/followers").json()["totalItems"] == 1
+    block = {"id": "https://far.example/b/1", "type": "Block", "actor": far.uri,
+             "object": f"{base}/users/bk_cat"}  # fmt: skip
+    assert far.post(web, "/inbox", block).status_code == 202
+    assert web.get("/users/bk_cat/followers").json()["totalItems"] == 0
