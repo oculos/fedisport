@@ -1,0 +1,11 @@
+# docs.fedisport.org: the docs/ folder, built with MkDocs Material, served by nginx
+FROM squidfunk/mkdocs-material:9.5 AS build
+WORKDIR /docs
+COPY mkdocs.yml ./
+COPY docs ./docs
+RUN mkdocs build --strict --site-dir /tmp/site
+
+FROM nginx:1.27-alpine
+RUN printf 'server {\n listen 8080;\n root /usr/share/nginx/html;\n access_log off;\n absolute_redirect off;\n error_page 404 /404.html;\n add_header X-Content-Type-Options nosniff always;\n add_header Referrer-Policy strict-origin-when-cross-origin always;\n location / { try_files $uri $uri/ =404; }\n}\n' > /etc/nginx/conf.d/default.conf
+COPY --from=build /tmp/site /usr/share/nginx/html
+EXPOSE 8080

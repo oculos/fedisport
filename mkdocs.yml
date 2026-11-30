@@ -1,0 +1,65 @@
+site_name: Fedisport documentation
+site_url: https://docs.fedisport.org/
+site_description: Using Fedisport, and running a Fedisport server.
+repo_url: https://github.com/oculos/fedisport
+repo_name: oculos/fedisport
+edit_uri: edit/main/docs/
+copyright: Fedisport is free software (MIT). <a href="https://joinfedisport.org">joinfedisport.org</a>
+theme:
+  name: material
+  font: false  # no Google Fonts: the system font, nothing fetched elsewhere
+  logo: assets/mark.svg
+  favicon: assets/mark.svg
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: teal
+      accent: deep orange
+      toggle: { icon: material/weather-night, name: Dark }
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: teal
+      accent: deep orange
+      toggle: { icon: material/weather-sunny, name: Light }
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.action.edit
+extra:
+  social:
+    - icon: fontawesome/brands/discord
+      link: https://discord.gg/MRva9wBr8S
+    - icon: fontawesome/brands/github
+      link: https://github.com/oculos/fedisport
+markdown_extensions:
+  - admonition
+  - md_in_html
+  - attr_list
+  - tables
+  - toc: { permalink: true }
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.tabbed: { alternate_style: true }
+nav:
+  - Home: index.md
+  - Using Fedisport:
+      - Getting started: users/getting-started.md
+      - Activities: users/activities.md
+      - Privacy: users/privacy.md
+      - People and the fediverse: users/social.md
+      - Your account: users/account.md
+  - Running a server:
+      - Before you start: admin/index.md
+      - Install: admin/install.md
+      - Settings: admin/configuration.md
+      - Sign-in (Keycloak): admin/keycloak.md
+      - Who can join: admin/signups.md
+      - Moderation: admin/moderation.md
+      - Backups: admin/backups.md
+      - Upgrading: admin/upgrading.md
+      - The Fedisport network: admin/network.md
