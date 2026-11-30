@@ -222,11 +222,22 @@ async def receive(db: AsyncSession, sender: Actor, activity: dict) -> None:
         if isinstance(obj, dict)
         else f" (object {obj})",
     )
+    if sender.suspended_at is not None:
+        log.info("inbox: dropped %s from suspended %s", activity.get("type"), sender.uri)
+        return
     if activity.get("actor") != sender.uri:
         if await receive_forwarded(db, sender, activity):
             return
         raise InboxError("activity actor isn't the signer")
     kind = activity.get("type")
+    if kind == "Flag":
+        from fedisport.domain import reports
+
+        r = await reports.receive_flag(db, sender, activity)
+        log.info(
+            "inbox: report from %s about %s", sender.domain, r.target_label if r else "nothing here"
+        )
+        return
     obj = activity.get("object")
     if kind == "Follow":
         await social.receive_follow(db, sender, _first(obj), activity.get("id"))

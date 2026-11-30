@@ -127,6 +127,7 @@ async def profile(request: Request, db: DB, username: str):
         "profile.html",
         {
             "owner": owner,
+            "owner_actor_id": (await social.local_actor(db, owner)).id if viewer else None,
             "handle": f"@{owner.username}@{get_settings().domain}",
             "is_owner": is_owner,
             "show_activities": show_activities,

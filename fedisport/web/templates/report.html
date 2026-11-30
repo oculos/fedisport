@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Report · {{ site_name }}{% endblock %}
+{% block content %}
+<section class="narrow">
+  <p class="eyebrow">Report</p>
+  {% if sent %}
+  <h1 class="page-title">Thanks: the admins will look at it</h1>
+  <p class="lede">Your report about {{ handle }} is with this server's admins.{% if forwarded %} A copy went to {{ server }}'s admins too, without your name.{% endif %} They see who reported; the person you reported doesn't.</p>
+  <p><a class="btn btn-quiet" href="/">Back</a></p>
+  {% else %}
+  <h1 class="page-title">Report {{ target.display_name or target.username }}</h1>
+  <p class="muted">{{ handle }}</p>
+  {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+  {% if items %}
+  <section class="card">
+    <h2 class="card-title">What you're reporting</h2>
+    {% for it in items %}<blockquote class="report-item">{{ it.excerpt or "(no text)" }}</blockquote>{% endfor %}
+  </section>
+  {% endif %}
+  <form method="post" action="/report" class="form card">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% if kind %}<input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="item_id" value="{{ item_id }}">
+    {% else %}<input type="hidden" name="actor" value="{{ target.id }}">{% endif %}
+    <label>What's wrong? <small>the admins read this; be specific (spam, harassment, breaking a rule…)</small>
+      <textarea name="reason" rows="5" maxlength="1000" required>{{ form.reason or "" }}</textarea></label>
+    {% if remote %}
+    <label class="choice-row"><input type="checkbox" name="forward" value="true"{% if form.forward %} checked{% endif %}><span>Also send it to {{ server }} <small>their admins get the report and what it's about, from this server, without your name</small></span></label>
+    {% endif %}
+    <button class="btn" type="submit">Send the report</button>
+  </form>
+  <p class="hint">Only this server's admins see who sent a report.</p>
+  {% endif %}
+</section>
+{% endblock %}

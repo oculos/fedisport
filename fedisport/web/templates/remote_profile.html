@@ -9,8 +9,9 @@
     <h1 class="page-title">{{ actor.display_name or actor.username }}</h1>
     <p class="muted">@{{ handle }}</p>
     {% if summary %}<p class="remote-summary">{{ summary }}</p>{% endif %}
+    {% if actor.suspended_at %}<p class="alert">This server's admins have suspended this account.</p>{% endif %}
     <div class="remote-follow">
-      {% if actor.is_fedisport %}
+      {% if actor.is_fedisport and not actor.suspended_at %}
       <form method="post" action="/actors/{{ actor.id }}/{{ 'unfollow' if remote_state else 'follow' }}">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         {% if remote_state == "accepted" %}
@@ -23,6 +24,7 @@
       </form>
       {% endif %}
       <a href="{{ profile_url }}" rel="noopener nofollow" target="_blank">View on {{ actor.domain }}</a>
+      <a class="linkish" href="/report?actor={{ actor.id }}">Report</a>
     </div>
   </div>
 </section>

@@ -423,6 +423,8 @@ class Actor(Base):
     data: Mapped[dict | None] = mapped_column(JSONB)  # the fetched actor document
     fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     outbox_fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # someone elsewhere an admin cut off (domain/reports.py): what they send is dropped
+    suspended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     @property
@@ -467,6 +469,7 @@ NOTIFICATION_KINDS = (
     "comment_like",
     "garmin_key",  # Garmin refused the key: expired or revoked
     "moved",  # someone they followed moved, and the follow went along
+    "report",  # for admins: a new report (Admin → Reports)
 )
 
 
@@ -578,6 +581,45 @@ class InstanceSettings(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
+
+
+REPORT_STATES = ("open", "resolved", "dismissed")
+
+
+class Report(Base):
+    """Someone reported an account (domain/reports.py): from here, or from another server
+    (a Flag)."""
+
+    __tablename__ = "reports"
+    __table_args__ = (
+        _check("state", REPORT_STATES),
+        _check("source", ("local", "remote")),
+        Index("reports_state", "state", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    source: Mapped[str] = mapped_column(Text)
+    reporter_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
+    reporter_actor_id: Mapped[int | None] = mapped_column(  # the server that sent a Flag
+        ForeignKey("actors.id", ondelete="SET NULL")
+    )
+    origin_domain: Mapped[str | None] = mapped_column(Text)
+    target_actor_id: Mapped[int | None] = mapped_column(
+        ForeignKey("actors.id", ondelete="SET NULL")
+    )
+    target_label: Mapped[str] = mapped_column(Text)  # the handle, kept if the account goes
+    reason: Mapped[str | None] = mapped_column(Text)
+    items: Mapped[list] = mapped_column(JSONB, default=list)  # [{kind, id, excerpt, url}]
+    forward: Mapped[bool] = mapped_column(default=False)
+    forwarded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ap_id: Mapped[str | None] = mapped_column(Text, unique=True)  # the Flag's id
+    state: Mapped[str] = mapped_column(Text, default="open")
+    resolution: Mapped[str | None] = mapped_column(Text)
+    resolved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 BLOCK_SEVERITIES = ("noop", "silence", "suspend")

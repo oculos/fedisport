@@ -423,6 +423,8 @@ async def follow_remote(db: AsyncSession, viewer: User, actor: Actor) -> str:
 
     if actor.user_id is not None:
         raise SocialError("That's someone on this server")
+    if actor.suspended_at is not None:
+        raise SocialError("This server's admins have suspended that account")
     if not actor.is_fedisport:
         raise SocialError("Following people on other kinds of servers comes later")
     me = await local_actor(db, viewer)

@@ -39,7 +39,9 @@ async def _page(request, db, me, status=200, **extra):
         "site": await admin.site(db),
         "severities": blocks.SEVERITY_NAMES,
         "edit": edit,
-        "form": {},
+        "form": {"domain": request.query_params.get("domain", "")[:253]}
+        if request.query_params.get("domain")
+        else {},
         **extra,
     }
     return _admin_render(request, "blocks", ctx, me, status)

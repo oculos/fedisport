@@ -416,6 +416,7 @@ class ThreadItem:
     likes: int = 0
     liked: bool = False  # by the viewer
     can_like: bool = False
+    can_report: bool = False
 
 
 async def thread(db: AsyncSession, activity_id: int, viewer: User | None, owner: User):
@@ -470,6 +471,7 @@ async def thread(db: AsyncSession, activity_id: int, viewer: User | None, owner:
             likes=counts.get(c.id, 0),
             liked=c.id in liked,
             can_like=viewer is not None and not mine and c.deleted_at is None,
+            can_report=viewer is not None and not mine and c.deleted_at is None,
         )
 
     tops: dict[int, tuple[ThreadItem, list[ThreadItem]]] = {}

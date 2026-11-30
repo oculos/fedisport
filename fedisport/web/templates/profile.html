@@ -22,6 +22,7 @@
   {% if is_owner %}<a href="/settings#profile" class="btn btn-quiet profile-edit">Edit profile</a>{% endif %}
   {% if owner.moved_to %}<p class="alert profile-moved" role="note">{{ owner.display_name }} has moved to <a href="{{ owner.moved_to }}" rel="noopener">{{ owner.moved_to }}</a>.</p>{% endif %}
   {% include "_follow_button.html" %}
+  {% if user and not is_owner %}<p class="report-link"><a class="linkish" href="/report?actor={{ owner_actor_id }}">Report @{{ owner.username }}</a></p>{% endif %}
 </section>
 {% for msg in flash %}<p class="alert" role="status">{{ msg }}</p>{% endfor %}
 {% if not show_activities %}

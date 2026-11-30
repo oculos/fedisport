@@ -879,3 +879,11 @@ img.avatar { object-fit: cover; padding: 0; background: var(--accent-soft); }
 .note-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: .7rem 1rem; margin: .5rem 0 1rem; color: var(--ink-2); font-size: .92rem; }
 .note-card p { margin: 0 0 .5rem; }
 .note-card form { margin: 0; }
+/* reports */
+.report-link { margin: .5rem 0 0; font-size: .85rem; }
+.report-link .linkish, .comment-report { color: var(--ink-3); font-size: .85rem; }
+.report-item { margin: .4rem 0; padding: .4rem .8rem; border-left: 3px solid var(--line); color: var(--ink-2); }
+.report-list { list-style: none; padding: 0; display: grid; gap: .8rem; }
+.report-head { margin: 0 0 .3rem; }
+.report-reason { margin: .3rem 0; white-space: pre-line; }
+.tabs-small { margin-bottom: .8rem; font-size: .9rem; }

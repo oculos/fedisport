@@ -8,7 +8,7 @@
   <ul class="notes card">
     {% for n in rows %}
     {% set anchor = "#comments" if n.kind in ("comment", "reply", "comment_like") else "" %}
-    {% set link = "/settings#garmin" if n.kind == "garmin_key" else ("/activities/" ~ n.activity_id ~ anchor) if n.activity_id else ("/remote/" ~ n.remote_activity_id ~ anchor) if n.remote_activity_id else n.who.href %}
+    {% set link = "/admin/reports" if n.kind == "report" else "/settings#garmin" if n.kind == "garmin_key" else ("/activities/" ~ n.activity_id ~ anchor) if n.activity_id else ("/remote/" ~ n.remote_activity_id ~ anchor) if n.remote_activity_id else n.who.href %}
     <li class="note{% if n.unread %} unread{% endif %}">
       <a href="{{ link }}">
         {% if n.kind == "garmin_key" %}
@@ -25,6 +25,7 @@
           {% elif n.kind == "comment" %}commented on <em>{{ n.activity_title }}</em>
           {% elif n.kind == "reply" %}replied to your comment on <em>{{ n.activity_title }}</em>
           {% elif n.kind == "comment_like" %}liked your comment on <em>{{ n.activity_title }}</em>
+          {% elif n.kind == "report" %}sent a report: <em>see Admin → Reports</em>
           {% elif n.kind == "moved" %}is the new account of someone you followed: you follow it now
           {% endif %}
           {% if n.comment %}<span class="note-quote">“{{ n.comment|truncate(140) }}”</span>{% endif %}

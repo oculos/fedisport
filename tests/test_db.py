@@ -5282,3 +5282,162 @@ def test_maps_can_be_kept_off_other_servers(web, monkeypatch):
     assert (
         web.post("/settings/map-sharing", data={"csrf": token, "audience": "x"}).status_code == 400
     )
+
+
+async def _seed_reports():
+    """mod_boss is an admin; mod_ann has a public run; mod_bob commented on it rudely;
+    mod_cat reports."""
+    from datetime import UTC, datetime
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from fedisport.config import get_settings
+    from fedisport.db.models import Activity
+    from fedisport.domain import social
+    from fedisport.domain.interactions import add_comment
+
+    engine = create_async_engine(get_settings().database_url)
+    async with async_sessionmaker(engine, expire_on_commit=False)() as s:
+        boss = await make_user(s, "mod_boss")
+        boss.is_admin = True
+        ann, bob, cat = [await make_user(s, n) for n in ("mod_ann", "mod_bob", "mod_cat")]
+        for u in (ann, bob, cat):
+            u.profile_mode = "open"
+        run = Activity(user_id=ann.id, source="manual", sport="run", title="Ann's 10k",
+                       start_time=datetime(2026, 11, 20, 7, tzinfo=UTC), elapsed_s=3000,
+                       moving_s=3000, distance_m=10000, visibility="public",
+                       comment_policy="everyone")  # fmt: skip
+        s.add(run)
+        await s.flush()
+        c = await add_comment(s, bob, run, ann, await social.access(s, bob, ann), "You're slow")
+        await s.commit()
+        out = {"boss": boss.id, "ann": ann.id, "bob": bob.id, "cat": cat.id, "run": run.id,
+               "comment": c.id}  # fmt: skip
+    await engine.dispose()
+    return out
+
+
+def test_reports_from_here_and_from_other_servers_and_what_admins_do(web, monkeypatch):
+    import re
+
+    import anyio
+
+    from fedisport import jobs
+    from fedisport.config import get_settings
+    from fedisport.federation import fetch, outbox
+
+    ids = anyio.run(_seed_reports)
+    far = _FarServer()
+    monkeypatch.setattr(fetch, "get_json", far.get_json)
+    sent, uncommented = [], []
+
+    async def capture(inbox, activity, sender_id):
+        sent.append((inbox, activity, sender_id))
+
+    async def uncomment(cid):
+        uncommented.append(cid)
+
+    monkeypatch.setattr(jobs, "enqueue_delivery", capture)
+    monkeypatch.setattr(jobs, "enqueue_uncomment", uncomment)
+    base = get_settings().public_url
+
+    def csrf(url="/settings"):
+        return web.get(url).text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+
+    # cat sees a Report link on bob's comment, and reports it
+    login_as(web, ids["cat"])
+    page = web.get(f"/activities/{ids['run']}").text
+    assert f"/report?kind=comment&amp;id={ids['comment']}" in page
+    form = web.get(f"/report?kind=comment&id={ids['comment']}").text
+    assert "You&#39;re slow" in form and "Also send it" not in form  # bob is here
+    r = web.post("/report", data={"csrf": csrf(), "kind": "comment",
+                                  "item_id": ids["comment"], "reason": ""})  # fmt: skip
+    assert r.status_code == 400 and "Say what" in r.text
+    r = web.post("/report", data={"csrf": csrf(), "kind": "comment",
+                                  "item_id": ids["comment"], "reason": "Rude to Ann"})  # fmt: skip
+    assert "the admins will look at it" in r.text
+
+    # the admin is told, and sees it in the queue; others don't get the queue
+    assert web.get("/admin/reports").status_code == 404
+    login_as(web, ids["boss"])
+    assert "sent a report" in web.get("/notifications").text
+    q = web.get("/admin/reports").text
+    assert "@mod_bob@" in q and "Rude to Ann" in q and "from @mod_cat" in q
+    rid = re.search(r"/admin/reports/(\d+)/remove", q).group(1)
+    assert web.post(f"/admin/reports/{rid}/remove", data={"csrf": csrf("/admin/reports")},
+                    follow_redirects=False).status_code == 303  # fmt: skip
+    assert uncommented == [ids["comment"]]
+    assert "You&#39;re slow" not in web.get(f"/activities/{ids['run']}").text
+    assert "Removed 1 comment" in web.get("/admin/reports?state=resolved").text
+    assert "resolved a report about @mod_bob" in web.get("/admin/audit").text
+
+    # another server reports ann's run (a Flag, signed by that server): only ours counts
+    flag = {"id": "https://far.example/flags/1", "type": "Flag", "actor": far.uri,
+            "content": "Spam link in the notes",
+            "object": [f"{base}/users/mod_ann", f"{base}/activities/{ids['run']}",
+                       "https://far.example/users/rita/statuses/9"]}  # fmt: skip
+    assert far.post(web, "/inbox", flag).status_code == 202
+    assert far.post(web, "/inbox", flag).status_code == 202  # a repeat: ignored
+    q = web.get("/admin/reports").text
+    assert q.count("Spam link in the notes") == 1 and "far.example (their server" in q
+    assert "Ann&#39;s 10k" in q
+
+    # a report about someone elsewhere, sent on to their server without the reporter's name
+    follow = {"id": "https://far.example/f/m1", "type": "Follow", "actor": far.uri,
+              "object": f"{base}/users/mod_cat"}  # fmt: skip
+    assert far.post(web, "/inbox", follow).status_code == 202
+    sent.clear()
+    login_as(web, ids["cat"])
+    actor_id = re.search(r"/report\?actor=(\d+)", web.get("/@rita@far.example").text).group(1)
+    assert "Also send it to far.example" in web.get(f"/report?actor={actor_id}").text
+    web.post("/report", data={"csrf": csrf(), "actor": actor_id, "reason": "Harassing me",
+                              "forward": "true"})  # fmt: skip
+    inbox, activity, sender = sent.pop()
+    assert inbox == "https://far.example/inbox" and sender == 0
+    assert activity["type"] == "Flag" and activity["object"] == [far.uri]
+    assert activity["actor"] == f"{base}/actor" and "mod_cat" not in str(activity)
+
+    # a delivery from "0" is signed by the server itself
+    signed = []
+
+    async def post_activity(inbox, activity, signer):
+        signed.append(signer("POST", inbox, "far.example", b"{}")["Signature"])
+        return 202
+
+    monkeypatch.setattr(fetch, "post_activity", post_activity)
+
+    async def deliver():
+        from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+        engine = create_async_engine(get_settings().database_url)
+        async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+            await outbox.deliver_now(db, inbox, activity, 0)
+        await engine.dispose()
+
+    anyio.run(deliver)
+    assert f'keyId="{base}/actor#main-key"' in signed[0]
+
+    # the admin suspends rita: her follow goes, what she sends is dropped, nobody can follow
+    login_as(web, ids["boss"])
+    q = web.get("/admin/reports").text
+    assert "Block far.example" in q
+    rid = re.search(r"/admin/reports/(\d+)/suspend", q).group(1)
+    web.post(f"/admin/reports/{rid}/suspend", data={"csrf": csrf("/admin/reports")})
+    assert web.get("/users/mod_cat/followers").json()["totalItems"] == 0
+    again = {**follow, "id": "https://far.example/f/m2"}
+    assert far.post(web, "/inbox", again).status_code == 202
+    assert web.get("/users/mod_cat/followers").json()["totalItems"] == 0
+    assert "suspended this account" in web.get("/@rita@far.example").text
+    assert 'value="far.example"' in web.get("/admin/blocks?domain=far.example").text
+    # and lifts it
+    done = web.get("/admin/reports?state=resolved").text
+    rid = re.search(r"/admin/reports/(\d+)/unsuspend", done).group(1)
+    web.post(f"/admin/reports/{rid}/unsuspend", data={"csrf": csrf("/admin/reports")})
+    assert far.post(web, "/inbox", {**follow, "id": "https://far.example/f/m3"}).status_code == 202
+    assert web.get("/users/mod_cat/followers").json()["totalItems"] == 1
+
+    # a day's worth of reports is the limit
+    login_as(web, ids["cat"])
+    for i in range(25):
+        r = web.post("/report", data={"csrf": csrf(), "actor": actor_id, "reason": f"again {i}"})
+    assert r.status_code == 400 and "a lot of reports" in r.text

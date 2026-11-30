@@ -38,6 +38,7 @@ from fedisport.web import photos as photo_routes
 from fedisport.web import picture as picture_routes
 from fedisport.web import profile, routeviz
 from fedisport.web import remote as remote_routes
+from fedisport.web import reports as report_routes
 from fedisport.web import search as search_routes
 from fedisport.web import settings as settings_routes
 from fedisport.web import social as social_routes
@@ -123,6 +124,7 @@ def create_app(with_queue: bool = True) -> FastAPI:
     app.include_router(move_routes.router)
     app.include_router(block_routes.router)
     app.include_router(brand_routes.router)
+    app.include_router(report_routes.router)
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):

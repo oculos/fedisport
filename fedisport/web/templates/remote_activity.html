@@ -46,7 +46,7 @@
   {% if interactive %}
   <div hx-get="/remote/{{ ra.id }}/social" hx-trigger="load" hx-swap="outerHTML"><p class="muted">Loading likes and comments…</p></div>
   {% endif %}
-  <p class="hint">From {{ actor.domain }}, another Fedisport server. <a href="{{ ra.url }}" rel="noopener nofollow" target="_blank">Open it there</a></p>
+  <p class="hint">From {{ actor.domain }}, another Fedisport server. <a href="{{ ra.url }}" rel="noopener nofollow" target="_blank">Open it there</a> · <a href="/report?kind=remote_activity&amp;id={{ ra.id }}">Report</a></p>
 </section>
 {% endblock %}
 {% block scripts %}{% if basemap %}

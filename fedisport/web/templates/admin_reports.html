@@ -1,0 +1,38 @@
+{% extends "admin_base.html" %}
+{% block admin %}
+<nav class="tabs tabs-small" aria-label="Which reports">
+  {% for key, label in [("open", "Open" ~ (" (" ~ open_n ~ ")" if open_n else "")), ("resolved", "Resolved"), ("dismissed", "Dismissed")] %}<a href="/admin/reports?state={{ key }}" class="tab{% if key == state %} current{% endif %}">{{ label }}</a>{% endfor %}
+</nav>
+{% if rows %}
+<ul class="report-list">
+  {% for r, reporter, by, target in rows %}
+  <li class="card report">
+    <p class="report-head"><strong>{{ r.target_label }}</strong>
+      {% if target and target.suspended_at %} <em class="rec rec-warn">suspended</em>{% endif %}
+      <small class="muted">· {{ r.created_at.strftime("%-d %b %Y %H:%M") }} · from {% if reporter %}@{{ reporter.username }}{% elif r.origin_domain %}{{ r.origin_domain }} (their server's report){% else %}someone no longer here{% endif %}{% if r.forwarded_at %} · sent to their server{% endif %}</small></p>
+    {% if r.reason %}<p class="report-reason">{{ r.reason }}</p>{% endif %}
+    {% for it in r["items"] or [] %}<blockquote class="report-item">{{ it.excerpt or "(no text)" }}{% if it.url %} <a href="{{ it.url }}">look</a>{% endif %}</blockquote>{% endfor %}
+    {% if r.state == "open" %}
+    <div class="person-actions">
+      {% set remote = target and target.user_id is none %}
+      {% for action, label, show in [
+          ("remove", "Remove the comments", r["items"]|selectattr("kind", "equalto", "comment")|list),
+          ("suspend", "Suspend the account", target and not target.suspended_at),
+          ("forward", "Send to " ~ (target.domain if target else "their server"), remote and not r.forwarded_at and r.source == "local"),
+          ("resolve", "Mark as handled", true),
+          ("dismiss", "Dismiss", true)] %}
+      {% if show %}<form method="post" action="/admin/reports/{{ r.id }}/{{ action }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="linkish{% if action == 'suspend' %} danger{% endif %}" type="submit">{{ label }}</button></form>{% endif %}
+      {% endfor %}
+      {% if remote %}<a class="linkish" href="/admin/blocks?domain={{ target.domain }}#add">Block {{ target.domain }}…</a>{% endif %}
+      {% if target and target.user_id %}<a class="linkish" href="/@{{ target.username }}">Profile</a>{% endif %}
+    </div>
+    {% else %}
+    <p class="muted">{{ r.resolution }}{% if r.resolved_at %} · {{ r.resolved_at.strftime("%-d %b %Y") }}{% endif %}
+      {% if target and target.suspended_at and target.user_id is none %}<form method="post" action="/admin/reports/{{ r.id }}/unsuspend" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="linkish" type="submit">Unsuspend {{ r.target_label }}</button></form>{% endif %}</p>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% else %}<p class="muted">{{ "No open reports." if state == "open" else "None." }}</p>{% endif %}
+<p class="hint">Reports come from people here (the Report links on profiles, activities and comments) and from other servers' admins. Suspending someone elsewhere deletes what they have here and drops what they send; blocking their server does that for everyone there.</p>
+{% endblock %}
