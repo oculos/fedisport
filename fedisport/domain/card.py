@@ -88,7 +88,7 @@ class CardSpec:
     markers: list  # [(lon, lat, label), ...]
     title: str
     subtitle: str  # "Sunday 22 November 2026 · Oslo"
-    byline: str  # "@francis@fedisports.no"
+    byline: str  # "@ana@example.org"
     stats: list  # [(label, value, unit), ...]
     colours: dict  # step → hex, plus "neutral"
     tile_paths: list = field(default_factory=list)  # PMTiles archives that may hold the tiles

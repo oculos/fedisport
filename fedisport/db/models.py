@@ -587,6 +587,20 @@ class InstanceSettings(Base):
     )
 
 
+class DepartedActor(Base):
+    """Someone who deleted their account. The handle is never given out again (other
+    servers know the address), /users/{name} answers 410 Gone, and the key stays a
+    while, to sign the Delete that tells other servers (domain/account.py)."""
+
+    __tablename__ = "departed_actors"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    username: Mapped[str] = mapped_column(Text, unique=True)
+    uri: Mapped[str] = mapped_column(Text)
+    encrypted_private_key: Mapped[str | None] = mapped_column(Text)  # dropped after 30 days
+    deleted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class SignupRequest(Base):
     """Someone asked to join a server that approves sign-ups (domain/signups.py)."""
 

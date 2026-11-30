@@ -59,11 +59,13 @@ async def delete_me(
         request.session["data_flash"] = [f"Type your handle, {user.username}, to confirm"]
         return RedirectResponse("/settings#data", status_code=303)
     try:
+        username = user.username
         keys, warning = await account.delete_account(db, user, get_idp_admin())
     except account.AccountError as exc:
         request.session["data_flash"] = [str(exc)]
         return RedirectResponse("/settings#data", status_code=303)
     await db.commit()
+    await account.tell_servers(db, username)  # other servers delete their copies too
     await asyncio.to_thread(account.remove_files, keys)
     request.session.clear()
     request.session["goodbye"] = warning or ""

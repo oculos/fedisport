@@ -4,9 +4,11 @@ A federated home for your sport activities. Upload what your watch records, see 
 year without a subscription, and share with friends anywhere on the fediverse,
 while your GPS tracks and .fit files never leave your server.
 
-**Status:** early, and invite-only. Uploads and Strava imports, privacy zones, the
-activity pages, follows, likes and comments, and federation with Mastodon and other
-Fedisport servers all work; open sign-ups wait for a security and anti-abuse review.
+**Status: early.** Fedisport works, and runs two small servers (fedisport.no and
+fedisport.eu), but it's young: expect rough edges and changes between versions, keep
+backups, and start your server with sign-ups by invitation or approval. Security
+problems: see [SECURITY.md](SECURITY.md). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md).
+What changed: [CHANGELOG.md](CHANGELOG.md).
 
 ## Try it
 
@@ -42,6 +44,40 @@ docker compose exec web fedisport invite --note me   # the first account becomes
 `new-env` writes every setting with fresh secrets; `.env.example` explains each one.
 Point `run.example` and `auth.run.example` at your reverse proxy (TLS there), proxied to
 `FEDISPORT_BIND_ADDR` ports 8000 and 8080.
+
+## What a server needs
+
+Measured on fedisport.no (a few people, ~1,500 activities, ~1,000 photos, maps on):
+
+| | Minimum | Comfortable |
+|---|---|---|
+| Memory | 4 GB | 8 GB |
+| CPU | 2 cores | 4 cores (imports and maps use them all) |
+| Disk | 20 GB | 40 GB+, on SSD |
+
+- **Memory, idle:** Keycloak ~550 MB, Postgres ~200–400 MB, web ~110 MB, worker ~80 MB.
+  Parsing and imports start helper processes (each capped at 1.5 GB), so give the worker
+  room during a big Strava import.
+- **Disk:** the Docker images are ~2 GB. Activities are small in the database (~150
+  activities per 10 MB, routes and charts included); originals and photos are the bulk
+  (~2–3 GB for the numbers above). Street maps take what `FEDISPORT_MAP_MAX_GB` allows.
+- **Keep headroom:** Postgres writes temporary files on the same disk for big queries,
+  and a full disk takes the whole site down. Docker's build cache grows with every
+  build: `docker builder prune` now and then if you build on the server, or use the
+  published images.
+
+## Upgrading
+
+Read the [changelog](CHANGELOG.md) for the release, then:
+
+```sh
+git pull                      # or set the new image tag
+docker compose up -d --build  # migrations run first (the migrate service), then the rest
+```
+
+The `migrate` service applies database migrations before web and worker start, and
+`keycloak-setup` brings Keycloak in line; both run on every `up`. On Kubernetes the web
+pod's init container migrates. Take a backup before a minor (0.x) upgrade.
 
 ## How it runs
 

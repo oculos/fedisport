@@ -5741,6 +5741,7 @@ def test_joining_without_an_invite_when_the_admin_allows_it(web, monkeypatch):
         login_as(web, boss)
         page = web.get("/admin/users").text
         assert "@hopeful" in page and "I run a lot" in page
+        assert re.search(r'title="Admin: [1-9][0-9]* waiting', page)  # shown everywhere
         rid = re.search(r"/admin/signups/(\d+)/approve", page).group(1)
         web.post(f"/admin/signups/{rid}/approve", data={"csrf": csrf("/admin/users")},
                  follow_redirects=False)  # fmt: skip
@@ -5858,3 +5859,103 @@ def test_an_invited_account_finishes_signing_up_without_the_code(web):
                                    "heart_rate": "no"}, follow_redirects=False)  # fmt: skip
     assert r.status_code == 303 and r.headers["location"] == "/"
     assert web.get("/@far_device").status_code == 200
+
+
+def test_a_deleted_account_tells_other_servers_and_its_handle_stays_retired(web, monkeypatch):
+    import anyio
+
+    from fedisport import jobs
+    from fedisport.config import get_settings
+    from fedisport.domain import admin as admin_domain
+    from fedisport.federation import fetch, outbox
+    from fedisport.web import account as account_routes
+
+    async def seed():
+        from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+        engine = create_async_engine(get_settings().database_url)
+        async with async_sessionmaker(engine, expire_on_commit=False)() as s:
+            await make_user(s, "stays_here")
+            u = await make_user(s, "leaves_now")
+            u.profile_mode = "open"
+            await s.commit()
+            out = u.id
+        await engine.dispose()
+        return out
+
+    uid = anyio.run(seed)
+    far = _FarServer()
+    monkeypatch.setattr(fetch, "get_json", far.get_json)
+    monkeypatch.setattr(account_routes, "get_idp_admin", lambda: _FakeKeycloak())
+    sent = []
+
+    async def capture(inbox, activity, sender_id):
+        sent.append((inbox, activity, sender_id))
+
+    monkeypatch.setattr(jobs, "enqueue_delivery", capture)
+    base = get_settings().public_url
+    follow = {"id": "https://far.example/f/bye", "type": "Follow", "actor": far.uri,
+              "object": f"{base}/users/leaves_now"}  # fmt: skip
+    assert far.post(web, "/inbox", follow).status_code == 202
+    sent.clear()
+
+    login_as(web, uid)
+    token = web.get("/settings").text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+    r = web.post("/settings/delete", data={"csrf": token, "confirm": "@leaves_now"},
+                 follow_redirects=False)  # fmt: skip
+    assert r.headers["location"] == "/goodbye"
+
+    # one signed Delete of the account, to every server we know
+    deletes = [(i, a, sid) for i, a, sid in sent if a["type"] == "Delete"]
+    assert any(i == "https://far.example/inbox" for i, _, _ in deletes)
+    inbox, activity, sender = deletes[0]
+    assert activity["actor"] == activity["object"] == f"{base}/users/leaves_now"
+    assert sender < 0  # signed as the person who left, with their kept key
+    signed = []
+
+    async def post_activity(inbox, activity, signer):
+        signed.append(signer("POST", inbox, "far.example", b"{}")["Signature"])
+        return 202
+
+    monkeypatch.setattr(fetch, "post_activity", post_activity)
+
+    async def deliver():
+        from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+        engine = create_async_engine(get_settings().database_url)
+        async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+            await outbox.deliver_now(db, inbox, activity, sender)
+        await engine.dispose()
+
+    anyio.run(deliver)
+    assert f'keyId="{base}/users/leaves_now#main-key"' in signed[0]
+
+    # the old address says it's gone; the handle can't be had again
+    web.cookies.clear()
+    r = web.get("/users/leaves_now", headers={"Accept": "application/activity+json"})
+    assert r.status_code == 410 and r.json()["type"] == "Tombstone"
+
+    async def handle_free():
+        from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+        engine = create_async_engine(get_settings().database_url)
+        async with async_sessionmaker(engine)() as db:
+            why = await admin_domain.handle_problem(db, "leaves_now")
+        await engine.dispose()
+        return why
+
+    assert anyio.run(handle_free) == "That handle isn't available"
+
+
+def test_map_pictures_go_with_their_activity(test_db_url):
+    from fedisport import storage
+    from fedisport.domain.activities import forget_map_pictures
+
+    storage.put("federated-maps/424242-abc-1.png", b"png")
+    storage.put("federated-maps/424242-def-2.png", b"png")
+    storage.put("federated-maps/4242420-abc-1.png", b"png")  # another activity's
+    forget_map_pictures([424242])
+    assert not storage.exists("federated-maps/424242-abc-1.png")
+    assert not storage.exists("federated-maps/424242-def-2.png")
+    assert storage.exists("federated-maps/4242420-abc-1.png")
+    storage.delete("federated-maps/4242420-abc-1.png")

@@ -35,6 +35,7 @@ from fedisport.db.models import (
     SourceFile,
     User,
 )
+from fedisport.domain import social
 from fedisport.domain.privacy import parse_linestring_m
 
 EXPORT_DAYS = 7
@@ -383,6 +384,12 @@ async def delete_account(
     if user.avatar_key:
         keys.append(user.avatar_key)
     subject = user.oidc_subject
+    from fedisport.domain.activities import forget_map_pictures
+
+    forget_map_pictures(
+        (await db.scalars(select(Activity.id).where(Activity.user_id == user.id))).all()
+    )
+    await _depart(db, user)
     await db.execute(delete(User).where(User.id == user.id))  # the rest cascades
     await db.flush()
     warning = None
@@ -394,6 +401,46 @@ async def delete_account(
             "Ask the admin to delete it."
         )
     return keys, warning
+
+
+async def _depart(db: AsyncSession, user: User) -> None:
+    """A tombstone for the handle, with the key to sign the goodbye."""
+    from fedisport.db.models import DepartedActor
+
+    db.add(DepartedActor(username=user.username, uri=social.actor_uri(user.username),
+                         encrypted_private_key=user.encrypted_private_key))  # fmt: skip
+    await db.flush()
+
+
+async def farewell_inboxes(db: AsyncSession) -> list[str]:
+    """Every server we know of, once (shared inboxes when offered): an account Delete
+    goes to all of them, as Mastodon does, since any may hold a copy of something."""
+    rows = await db.execute(
+        select(Actor.shared_inbox, Actor.inbox).where(
+            Actor.user_id.is_(None), Actor.suspended_at.is_(None)
+        )
+    )
+    return sorted({shared or inbox for shared, inbox in rows.all() if shared or inbox})
+
+
+def farewell(uri: str) -> dict:
+    return {"@context": "https://www.w3.org/ns/activitystreams", "id": f"{uri}#delete",
+            "type": "Delete", "actor": uri, "object": uri,
+            "to": ["https://www.w3.org/ns/activitystreams#Public"]}  # fmt: skip
+
+
+async def tell_servers(db: AsyncSession, username: str) -> int:
+    """After the deletion is committed: queue the signed Delete to every server."""
+    from fedisport import jobs
+    from fedisport.db.models import DepartedActor
+
+    gone = await db.scalar(select(DepartedActor).where(DepartedActor.username == username))
+    if gone is None or not gone.encrypted_private_key:
+        return 0
+    inboxes = await farewell_inboxes(db)
+    for inbox in inboxes:
+        await jobs.enqueue_delivery(inbox, farewell(gone.uri), -gone.id)  # < 0: departed
+    return len(inboxes)
 
 
 def remove_files(keys: list[str]) -> None:

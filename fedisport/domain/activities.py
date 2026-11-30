@@ -47,8 +47,20 @@ async def delete_activity(db: AsyncSession, activity: Activity) -> None:
     for photo in await photos_for(db, activity.id):  # rows cascade; files need removing
         storage.delete(photo.display_key)
         storage.delete(photo.thumb_key)
+    forget_map_pictures([activity.id])
     await db.delete(activity)
     if source is not None:
         storage.delete(source.storage_key)
         await db.delete(source)
     await db.flush()
+
+
+def forget_map_pictures(activity_ids) -> None:
+    """The map pictures rendered for other servers (web/federation.py), every version."""
+    import contextlib
+
+    folder = storage._path("federated-maps/x").parent
+    for aid in activity_ids:
+        for f in folder.glob(f"{int(aid)}-*.png"):
+            with contextlib.suppress(OSError):
+                f.unlink()

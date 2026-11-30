@@ -51,9 +51,10 @@
           {% if follow_requests %}<span class="nav-badge">{{ follow_requests }}<span class="sr-only"> waiting</span></span>{% endif %}
         </a>
         {% if user.is_admin %}
-        <a href="/admin" class="nav-icon{% if path.startswith('/admin') %} current{% endif %}" title="Admin">
+        <a href="{{ '/admin/reports' if admin_reports else '/admin' }}" class="nav-icon{% if path.startswith('/admin') %} current{% endif %}" title="Admin{% if admin_waiting %}: {{ admin_waiting }} waiting (reports, people asking to join){% endif %}">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5c0 4.4 3 8.3 7 9.5 4-1.2 7-5.1 7-9.5V6z" /><path d="m9 12 2 2 4-4" /></svg>
           <span class="sr-only">Admin</span>
+          {% if admin_waiting %}<span class="nav-badge">{{ admin_waiting }}<span class="sr-only"> waiting</span></span>{% endif %}
         </a>
         {% endif %}
         <a href="/settings" class="nav-icon{% if path == '/settings' %} current{% endif %}" title="Settings">

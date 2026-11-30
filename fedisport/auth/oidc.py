@@ -81,6 +81,12 @@ async def current_user(request: Request, db: AsyncSession) -> User | None:
 
         request.state.follow_requests = await pending_count(db, user.id)
         request.state.notifications = await unread_count(db, user.id)
+        if user.is_admin:
+            from fedisport.domain import reports, signups
+
+            request.state.admin_reports = await reports.open_count(db)
+            asking = await signups.waiting_count(db)
+            request.state.admin_waiting = request.state.admin_reports + asking
         from fedisport.domain import garmin
 
         request.state.garmin_waiting = await garmin.maybe_check(db, user.id)
@@ -151,6 +157,10 @@ async def handle_from_idp(db: AsyncSession, claims: dict) -> str | None:
         return None
     if await db.scalar(select(User.id).where(User.username == name)):
         return None
+    from fedisport.db.models import DepartedActor
+
+    if await db.scalar(select(DepartedActor.id).where(DepartedActor.username == name)):
+        return None
     return name
 
 
@@ -176,6 +186,10 @@ async def complete_onboarding(
         raise OnboardingError("Choose a handle of 1–30 lowercase letters, digits or _")
     if await db.scalar(select(User.id).where(User.username == username)):
         raise OnboardingError("That handle is taken")
+    from fedisport.db.models import DepartedActor
+
+    if await db.scalar(select(DepartedActor.id).where(DepartedActor.username == username)):
+        raise OnboardingError("That handle isn't available")
 
     invite = await db.scalar(
         select(Invite)

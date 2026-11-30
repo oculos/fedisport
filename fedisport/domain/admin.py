@@ -245,6 +245,10 @@ async def handle_problem(db: AsyncSession, handle: str, inv: Invite | None = Non
         return "That one is reserved"
     if await db.scalar(select(User.id).where(User.username == handle)):
         return "That handle is taken"
+    from fedisport.db.models import DepartedActor
+
+    if await db.scalar(select(DepartedActor.id).where(DepartedActor.username == handle)):
+        return "That handle isn't available"  # someone had it: other servers remember
     held = await db.scalar(
         select(Invite.id).where(
             Invite.handle == handle,

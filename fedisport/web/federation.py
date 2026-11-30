@@ -103,6 +103,17 @@ async def instance_outbox():
 async def person(request: Request, db: DB, username: str):
     user = await publish.by_username(db, username)
     if user is None:
+        from fedisport.db.models import DepartedActor
+
+        gone = await db.scalar(
+            select(DepartedActor).where(DepartedActor.username == username.lower())
+        )
+        if gone is not None:  # deleted: say so, so other servers drop their copy
+            return JSONResponse(
+                {"@context": "https://www.w3.org/ns/activitystreams", "id": gone.uri,
+                 "type": "Tombstone", "deleted": gone.deleted_at.isoformat()},
+                status_code=410, media_type="application/activity+json",
+            )  # fmt: skip
         raise HTTPException(404)
     if not wants_activitypub(request) and "text/html" in request.headers.get("accept", ""):
         return RedirectResponse(f"/@{user.username}", status_code=303)

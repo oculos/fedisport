@@ -451,6 +451,42 @@ async def expire_invites(timestamp: int | None = None) -> None:
         await db.commit()
     if rows:
         log.info("removed %s unclaimed accounts", len(rows))
+    from sqlalchemy import update as _update
+
+    from fedisport.db.models import DepartedActor
+
+    async with get_sessionmaker()() as db:
+        await db.execute(
+            _update(DepartedActor)
+            .where(DepartedActor.deleted_at < datetime.now(UTC) - timedelta(days=30),
+                   DepartedActor.encrypted_private_key.is_not(None))
+            .values(encrypted_private_key=None)
+        )  # fmt: skip
+        await db.commit()
+
+
+@app.periodic(cron="47 4 * * *")
+@app.task(name="maintenance.map_pictures", queue="maintenance", queueing_lock="mappics")
+async def sweep_map_pictures(timestamp: int | None = None) -> None:
+    """Map pictures for other servers: drawn once per version and kept, so old versions
+    (an edit, a new basemap, another visibility) pile up. Those untouched for 30 days
+    go; any that's still wanted is drawn again on its next fetch."""
+    import time
+
+    from fedisport import storage
+
+    folder = storage._path("federated-maps/x").parent
+    if not folder.exists():
+        return
+    cutoff = time.time() - 30 * 86400
+    n = 0
+    for f in folder.glob("*.png"):
+        with contextlib.suppress(OSError):
+            if f.stat().st_atime < cutoff and f.stat().st_mtime < cutoff:
+                f.unlink()
+                n += 1
+    if n:
+        log.info("swept %s old map pictures", n)
 
 
 async def _defer(task, **kwargs) -> None:

@@ -70,6 +70,16 @@ async def deliver_now(db: AsyncSession, inbox: str, activity: dict, sender_id: i
     await blocks.fresh(db)
     if blocks.suspended(inbox):
         return  # blocked since it was queued
+    if sender_id < 0:  # someone who deleted their account: their goodbye
+        from fedisport.db.models import DepartedActor
+
+        gone = await db.get(DepartedActor, -sender_id)
+        if gone is None or not gone.encrypted_private_key:
+            return
+        key = load_private_key(get_settings().key_encryption_key.get_secret_value(),
+                               gone.encrypted_private_key)  # fmt: skip
+        await fetch.post_activity(inbox, activity, signer_for(key, f"{gone.uri}#main-key"))
+        return
     if sender_id == 0:  # from the server itself (a report passed on)
         from fedisport.federation import instance
 
