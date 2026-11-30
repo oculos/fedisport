@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}{{ heading }} · {{ site_name }}{% endblock %}
+{% block content %}
+<section class="narrow error-page">
+  <p class="eyebrow">{{ status }}</p>
+  <h1 class="page-title">{{ heading }}</h1>
+  <p class="lede">{{ message }}</p>
+  <p class="inline-actions">
+    <a class="btn" href="/">Go to {{ "your feed" if user else "the start page" }}</a>
+    {% if back %}<a class="btn btn-quiet" href="{{ back }}">Go back</a>{% endif %}
+    {% if status == 404 and not user %}<a class="btn btn-quiet" href="/auth/login">Sign in</a>{% endif %}
+  </p>
+</section>
+{% endblock %}

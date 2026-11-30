@@ -120,7 +120,7 @@ async def store(
         db.add(ra)
     elif ra.actor_id != sender.id:
         return None
-    ra.url = lookup._first(obj.get("url")) or obj["id"]
+    ra.url = lookup.web_url(obj.get("url")) or obj["id"]
     if _host(ra.url) != _host(sender.uri):
         ra.url = obj["id"]
     ra.visibility = visibility_of(obj)

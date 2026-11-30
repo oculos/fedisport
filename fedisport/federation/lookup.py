@@ -257,8 +257,14 @@ async def find_url(
     return actor, obj
 
 
+def web_url(value) -> str | None:
+    """A link from another server, fit for an href: https only (no javascript:, data:…)."""
+    v = _first(value)
+    return v if isinstance(v, str) and v.lower().startswith("https://") else None
+
+
 def profile_url(actor: Actor) -> str:
-    return _first((actor.data or {}).get("url")) or actor.uri
+    return web_url((actor.data or {}).get("url")) or actor.uri
 
 
 def summary(actor: Actor) -> str:

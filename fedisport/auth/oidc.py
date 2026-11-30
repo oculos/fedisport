@@ -58,11 +58,22 @@ def check_csrf(request: Request, submitted: str | None) -> None:
         raise HTTPException(status_code=403, detail="Form expired, please try again")
 
 
+def sign_in(request: Request, user: User) -> None:
+    """The session is this person's, at their current epoch."""
+    request.session["uid"] = user.id
+    request.session["epoch"] = user.session_epoch or 0
+
+
+def _session_valid(request: Request, suspended_at, epoch) -> bool:
+    return suspended_at is None and request.session.get("epoch", 0) == (epoch or 0)
+
+
 async def current_user(request: Request, db: AsyncSession) -> User | None:
     uid = request.session.get("uid")
     user = await db.get(User, uid) if uid else None
-    if user is not None and user.suspended_at is not None:
-        request.session.pop("uid", None)  # suspended: signed out, everywhere, at once
+    if user is not None and not _session_valid(request, user.suspended_at, user.session_epoch):
+        # suspended, or signed out everywhere since: this session is over
+        request.session.pop("uid", None)
         return None
     if user is not None:  # for the People link in the nav
         from fedisport.domain.interactions import unread_count
@@ -221,8 +232,12 @@ async def require_user(request: Request) -> int:
         from fedisport.db import get_sessionmaker
 
         async with get_sessionmaker()() as db:
-            row = (await db.execute(select(User.suspended_at).where(User.id == uid))).first()
-        if row is not None and row[0] is None:
+            row = (
+                await db.execute(
+                    select(User.suspended_at, User.session_epoch).where(User.id == uid)
+                )
+            ).first()
+        if row is not None and _session_valid(request, row[0], row[1]):
             return uid
         request.session.pop("uid", None)
     raise HTTPException(status_code=303, headers={"Location": "/auth/login"})

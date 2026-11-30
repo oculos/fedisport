@@ -50,6 +50,29 @@ from fedisport.web.views import activity_view
 
 log = logging.getLogger(__name__)
 
+ERRORS = {
+    400: ("That didn't work", "Something in the request wasn't right. Please try again."),
+    401: ("Sign in first", "You need to be signed in for that."),
+    403: ("Not allowed", "You can't do that here."),
+    404: (
+        "Not here",
+        "This page doesn't exist, or isn't shared with you. An activity or a "
+        "comment may have been deleted, or made private.",
+    ),
+    405: ("Not like that", "That address doesn't take this kind of request."),
+    410: ("Gone", "This was deleted."),
+    413: ("Too large", "That file is bigger than this server takes."),
+    429: ("Slow down", "Too many requests in a short time. Wait a moment and try again."),
+    500: (
+        "Something broke",
+        "That's our fault, not yours, and it's been noted. Try again in a moment.",
+    ),
+    503: ("Not available right now", "The server is busy or being updated. Try again soon."),
+}
+# Starlette's own words for a status: replaced by ours above
+GENERIC_DETAILS = {"Not Found", "Forbidden", "Bad Request", "Method Not Allowed",
+                   "Unauthorized", "Gone", "Too Many Requests", "Service Unavailable"}  # fmt: skip
+
 CSP = (
     "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; "
     "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
@@ -126,12 +149,76 @@ def create_app(with_queue: bool = True) -> FastAPI:
     app.include_router(brand_routes.router)
     app.include_router(report_routes.router)
 
+    hsts = settings.public_url.startswith("https://")
+
+    from fastapi.exception_handlers import http_exception_handler
+    from starlette.exceptions import HTTPException as StarletteHTTPException
+
+    @app.exception_handler(StarletteHTTPException)
+    async def error_page(request: Request, exc: StarletteHTTPException):
+        """People get a page; other servers, scripts and htmx keep the plain answer.
+        Redirects raised as exceptions (303 to sign in) pass through untouched."""
+        wants_page = (
+            exc.status_code >= 400
+            and "text/html" in request.headers.get("accept", "")
+            and request.headers.get("hx-request") != "true"
+        )
+        if not wants_page:
+            return await http_exception_handler(request, exc)
+        return await _error_response(request, exc.status_code, exc.detail)
+
+    from fastapi.exception_handlers import request_validation_exception_handler
+    from fastapi.exceptions import RequestValidationError
+
+    def _for_people(request: Request) -> bool:
+        return ("text/html" in request.headers.get("accept", "")
+                and request.headers.get("hx-request") != "true")  # fmt: skip
+
+    @app.exception_handler(RequestValidationError)
+    async def bad_input_page(request: Request, exc: RequestValidationError):
+        """A broken link or form (a letter where a number goes): 400 for people."""
+        if not _for_people(request):
+            return await request_validation_exception_handler(request, exc)
+        return await _error_response(request, 400, None)
+
+    @app.exception_handler(Exception)
+    async def crash_page(request: Request, exc: Exception):
+        """Our bug: logged in full, and a calm page (no details) for people."""
+        logging.getLogger("fedisport").exception("unhandled error on %s", request.url.path)
+        if not _for_people(request):
+            from fastapi.responses import PlainTextResponse
+
+            return PlainTextResponse("Internal Server Error", status_code=500)
+        return await _error_response(request, 500, None)
+
+    async def _error_response(request: Request, status: int, detail) -> HTMLResponse:
+        from fedisport.db import get_sessionmaker
+        from fedisport.web.common import safe_back
+
+        user = None
+        try:
+            if request.session.get("uid"):
+                async with get_sessionmaker()() as db:
+                    user = await oidc.current_user(request, db)
+        except Exception:  # noqa: BLE001 (an error page must never fail itself)
+            user = None
+        heading, message = ERRORS.get(status, ("Something went wrong", "Please try again."))
+        if isinstance(detail, str) and detail and detail not in GENERIC_DETAILS:
+            message = detail
+        back = safe_back(request, "")
+        ctx = {"status": status, "heading": heading, "message": message,
+               "back": back if back and back != request.url.path else None}  # fmt: skip
+        return render(request, "error.html", ctx, user, status)
+
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
         response = await call_next(request)
         response.headers.setdefault("Content-Security-Policy", CSP)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "same-origin"
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+        if hsts:
+            response.headers["Strict-Transport-Security"] = "max-age=31536000"
         return response
 
     # --- health -------------------------------------------------------------------
@@ -199,11 +286,12 @@ def create_app(with_queue: bool = True) -> FastAPI:
             return render(request, "suspended.html", {}, None, 403)
         if user:
             request.session.pop("pending", None)
-            request.session["uid"] = user.id
+            oidc.sign_in(request, user)
             back = request.session.pop("after_login", None) or "/"
             if request.query_params.get("kc_action_status") == "success":
                 back = "/settings?saved=signin#sign-in"  # Keycloak says it's done
-            return RedirectResponse(back if back.startswith("/") else "/", status_code=303)
+            safe = back.startswith("/") and not back.startswith(("//", "/\\"))
+            return RedirectResponse(back if safe else "/", status_code=303)
         request.session["pending"] = {
             "iss": claims["iss"],
             "sub": claims["sub"],
@@ -283,8 +371,19 @@ def create_app(with_queue: bool = True) -> FastAPI:
             return render(request, "welcome.html", ctx, status=400)
         request.session.pop("pending", None)
         request.session.pop("invite", None)
-        request.session["uid"] = user.id
+        oidc.sign_in(request, user)
         return RedirectResponse("/", status_code=303)
+
+    @app.post("/auth/logout-everywhere")
+    async def logout_everywhere(request: Request, db: DB, csrf: Annotated[str, Form()],
+                                uid: int = oidc.RequireUser):  # fmt: skip
+        """Every session of this person ends: other browsers and devices at their next
+        request (a copied cookie too), this one now."""
+        oidc.check_csrf(request, csrf)
+        user = await db.get(User, uid)
+        user.session_epoch = (user.session_epoch or 0) + 1
+        await db.commit()
+        return await logout(request, csrf)
 
     @app.post("/auth/logout")
     async def logout(request: Request, csrf: Annotated[str, Form()]):

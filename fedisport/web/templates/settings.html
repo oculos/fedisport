@@ -199,6 +199,11 @@
   </p>
   <p class="hint">A passkey signs you in with your fingerprint, face or device PIN, no password needed. An authenticator app adds a code after your password. Forgot your password? Sign out, and the sign-in page can email you a link.</p>
   {% endif %}
+  <form method="post" action="/auth/logout-everywhere" class="inline-actions">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="btn btn-small btn-quiet" type="submit">Sign out everywhere</button>
+    <small class="muted">ends every session, on all your devices and browsers, this one too</small>
+  </form>
 </section>
 
 <section class="card settings-section" id="garmin">

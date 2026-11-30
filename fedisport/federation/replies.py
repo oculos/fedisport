@@ -22,6 +22,12 @@ log = logging.getLogger(__name__)
 _LEADING_MENTIONS = re.compile(r"^(?:@[\w.-]+(?:@[\w.-]+)?[\s,:]*)+")
 
 
+def _host(url) -> str:
+    from urllib.parse import urlsplit
+
+    return (urlsplit(url).hostname or "").lower() if isinstance(url, str) else ""
+
+
 async def _ours(db: AsyncSession, url) -> tuple[Activity, User] | None:
     path = lookup.local_path(url) if isinstance(url, str) else None
     if not path or not path.startswith("/activities/"):
@@ -58,6 +64,8 @@ async def receive_like(db: AsyncSession, sender: Actor, activity: dict) -> None:
     if await db.scalar(select(Like.id).where(Like.activity_id == a.id, Like.actor_id == sender.id)):
         return
     ap_id = activity.get("id") if isinstance(activity.get("id"), str) else None
+    if ap_id and _host(ap_id) != _host(sender.uri):
+        ap_id = None  # not theirs to name
     if ap_id and await db.scalar(select(Like.id).where(Like.ap_id == ap_id)):
         return
     db.add(Like(activity_id=a.id, actor_id=sender.id, ap_id=ap_id))
@@ -200,6 +208,8 @@ async def receive_reply(
     oid = obj.get("id")
     if not isinstance(oid, str) or lookup._first(obj.get("attributedTo")) != sender.uri:
         return False, None
+    if _host(oid) != _host(sender.uri):
+        return False, None  # a server speaks only for its own addresses
     existing = await db.scalar(select(Comment).where(Comment.ap_id == oid))
     if update:
         if existing is not None and existing.author_id == sender.id and existing.deleted_at is None:

@@ -300,7 +300,7 @@ async def test_trim_setting_applies_to_uploads_and_new_zones_rewrite_old_routes(
 # --- web: profile & visibility, with a real signed session -----------------------------
 
 
-def session_cookie(uid: int) -> str:
+def session_cookie(uid: int, epoch: int = 0) -> str:
     import base64
     import json
 
@@ -309,7 +309,7 @@ def session_cookie(uid: int) -> str:
     from fedisport.config import get_settings
 
     secret = get_settings().session_secret.get_secret_value() or "dev-only-not-secret"
-    data = base64.b64encode(json.dumps({"uid": uid}).encode())
+    data = base64.b64encode(json.dumps({"uid": uid, "epoch": epoch}).encode())
     return itsdangerous.TimestampSigner(secret).sign(data).decode()
 
 
@@ -5441,3 +5441,81 @@ def test_reports_from_here_and_from_other_servers_and_what_admins_do(web, monkey
     for i in range(25):
         r = web.post("/report", data={"csrf": csrf(), "actor": actor_id, "reason": f"again {i}"})
     assert r.status_code == 400 and "a lot of reports" in r.text
+
+
+async def _seed_two_devices():
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from fedisport.config import get_settings
+
+    engine = create_async_engine(get_settings().database_url)
+    async with async_sessionmaker(engine, expire_on_commit=False)() as s:
+        u = await make_user(s, "two_devices")
+        await s.commit()
+        out = u.id
+    await engine.dispose()
+    return out
+
+
+def test_sign_out_everywhere_ends_copied_sessions_too(web):
+    import anyio
+
+    uid = anyio.run(_seed_two_devices)
+    login_as(web, uid)  # this cookie stands for every copy of the session, anywhere
+    page = web.get("/settings").text
+    assert "Sign out everywhere" in page
+    token = page.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+    r = web.post("/auth/logout-everywhere", data={"csrf": token}, follow_redirects=False)
+    assert r.status_code in (302, 303)
+    login_as(web, uid)  # the same (copied) cookie again: no longer good
+    r = web.get("/settings", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/auth/login"
+    # a new sign-in carries the new epoch, and works
+    web.cookies.clear()
+    web.cookies.set("fedisport_session", session_cookie(uid, epoch=1))
+    assert web.get("/settings").status_code == 200
+
+
+def test_links_from_other_servers_are_https_only():
+    from fedisport.db.models import Actor
+    from fedisport.federation import lookup
+
+    a = Actor(uri="https://far.example/users/x", data={"url": "javascript:alert(1)"})
+    assert lookup.profile_url(a) == "https://far.example/users/x"
+    a.data = {"url": [{"href": "https://far.example/@x"}]}
+    assert lookup.profile_url(a) == "https://far.example/@x"
+    assert lookup.web_url("data:text/html,hi") is None
+
+
+def test_people_get_a_page_for_errors_and_machines_keep_json(web):
+    import anyio
+
+    uid = anyio.run(_seed_404)
+    html = {"Accept": "text/html,application/xhtml+xml"}
+    r = web.get("/activities/999999999", headers=html)
+    assert r.status_code == 404 and "text/html" in r.headers["content-type"]
+    assert "Not here" in r.text and "may have been deleted" in r.text and "Sign in" in r.text
+    r = web.get("/activities/999999999")  # a script or another server: unchanged
+    assert r.status_code == 404 and r.headers["content-type"].startswith("application/json")
+    r = web.get("/activities/not-a-number/gear", headers=html, follow_redirects=False)
+    assert r.status_code in (303, 400, 404)
+    login_as(web, uid)
+    r = web.get("/activities/999999999", headers={**html, "Referer": "http://testserver/you"})
+    assert "your feed" in r.text and 'href="/you">Go back' in r.text
+    assert web.get("/settings", headers=html, follow_redirects=False).status_code == 200
+    r = web.get("/report?actor=abc", headers=html)  # a broken link: a word for a number
+    assert r.status_code == 400 and "That didn" in r.text
+
+
+async def _seed_404():
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from fedisport.config import get_settings
+
+    engine = create_async_engine(get_settings().database_url)
+    async with async_sessionmaker(engine, expire_on_commit=False)() as s:
+        u = await make_user(s, "lost_runner")
+        await s.commit()
+        out = u.id
+    await engine.dispose()
+    return out
