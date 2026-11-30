@@ -1,0 +1,30 @@
+# An overlay: your instance. Copy this folder out of the repository, then point the base
+# at a release instead of the local path:
+#   resources: ["github.com/oculos/fedisport//deploy?ref=v0.1.0", ...]
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: fedisport
+
+resources:
+  - namespace.yaml
+  - ../../deploy          # the base (github.com/oculos/fedisport//deploy?ref=v0.1.0)
+  - ingress.yaml
+  - networkpolicy.yaml
+
+# backups (needs the fedisport-backup Secret: make-backup-secret.sh)
+# components:
+#   - ../../deploy/kubernetes/components/backup  # github.com/oculos/fedisport//deploy/kubernetes/components/backup?ref=v0.1.0
+
+images:
+  - name: ghcr.io/oculos/fedisport
+    newTag: "0.1.0"
+
+configMapGenerator:
+  - name: fedisport-env
+    envs: [settings.env]   # made by make-secrets.sh from `fedisport new-env`
+
+# your storage class, sizes, replicas…: patches, e.g.
+# patches:
+#   - target: { kind: PersistentVolumeClaim, name: uploads }
+#     patch: |-
+#       - { op: add, path: /spec/storageClassName, value: nfs-client }

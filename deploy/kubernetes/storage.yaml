@@ -1,0 +1,31 @@
+# Three volumes, from your cluster's default storage class (change it in your overlay):
+#   db       Postgres (Fedisport's and Keycloak's databases)
+#   uploads  originals, photos, exports and the logo; web, worker and Keycloak all mount
+#            it, so it must be ReadWriteMany if those pods may land on different nodes
+#   tiles    street-map regions (FEDISPORT_MAPS), worth keeping but can be fetched again
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: db
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests: { storage: 20Gi }  # big sorts spill to pgsql_tmp here: keep headroom
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: uploads
+spec:
+  accessModes: [ReadWriteMany]
+  resources:
+    requests: { storage: 20Gi }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: tiles
+spec:
+  accessModes: [ReadWriteMany]
+  resources:
+    requests: { storage: 5Gi }  # FEDISPORT_MAP_MAX_GB is the real cap

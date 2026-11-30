@@ -1,0 +1,109 @@
+# Fedisport: web (uvicorn; migrations run in its init container before a new version
+# serves) and worker (background jobs). Both mount uploads and tiles.
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  labels: { app.kubernetes.io/name: web }
+spec:
+  selector: { app.kubernetes.io/name: web }
+  ports:
+    - { name: http, port: 8000, targetPort: http }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  labels: { app.kubernetes.io/name: web }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: web }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: web }
+    spec:
+      securityContext: { runAsUser: 10001, runAsGroup: 10001, runAsNonRoot: true, fsGroup: 10001 }
+      initContainers:
+        - name: migrate
+          image: ghcr.io/oculos/fedisport
+          command: ["fedisport", "migrate"]
+          envFrom:
+            - configMapRef: { name: fedisport-env }
+            - secretRef: { name: fedisport-secrets }
+          resources:
+            limits: { memory: 512Mi }
+          volumeMounts:
+            - { name: uploads, mountPath: /data/uploads }
+      containers:
+        - name: web
+          image: ghcr.io/oculos/fedisport
+          envFrom:
+            - configMapRef: { name: fedisport-env }
+            - secretRef: { name: fedisport-secrets }
+          env:
+            # uvicorn --proxy-headers trusts X-Forwarded-For from any peer: keep the web pods
+            # reachable only from your ingress (a NetworkPolicy), or set your ingress's address
+            - { name: FORWARDED_ALLOW_IPS, value: "*" }
+          ports:
+            - { name: http, containerPort: 8000 }
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            initialDelaySeconds: 20
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 4
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 1536Mi }
+          volumeMounts:
+            - { name: uploads, mountPath: /data/uploads }
+            - { name: tiles, mountPath: /data/tiles }
+      volumes:
+        - name: uploads
+          persistentVolumeClaim: { claimName: uploads }
+        - name: tiles
+          persistentVolumeClaim: { claimName: tiles }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+  labels: { app.kubernetes.io/name: worker }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: worker }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: worker }
+    spec:
+      securityContext: { runAsUser: 10001, runAsGroup: 10001, runAsNonRoot: true, fsGroup: 10001 }
+      # imports and exports run for minutes: let a job in progress finish on a rollout
+      terminationGracePeriodSeconds: 300
+      containers:
+        - name: worker
+          image: ghcr.io/oculos/fedisport
+          command: ["procrastinate", "--app=fedisport.jobs.app", "worker",
+                    "--queues=ingest,import,maintenance,federation_out", "--concurrency=4"]
+          envFrom:
+            - configMapRef: { name: fedisport-env }
+            - secretRef: { name: fedisport-secrets }
+          livenessProbe:
+            exec:
+              command: ["python", "-c", "import os,sys; sys.exit(0 if any(b'procrastinate' in open(f'/proc/{p}/cmdline','rb').read() for p in os.listdir('/proc') if p.isdigit()) else 1)"]
+            periodSeconds: 30
+          resources:
+            requests: { cpu: 200m, memory: 256Mi }
+            limits: { memory: 2Gi }  # parsing in FEDISPORT_CPU_WORKERS processes
+          volumeMounts:
+            - { name: uploads, mountPath: /data/uploads }
+            - { name: tiles, mountPath: /data/tiles }
+      volumes:
+        - name: uploads
+          persistentVolumeClaim: { claimName: uploads }
+        - name: tiles
+          persistentVolumeClaim: { claimName: tiles }

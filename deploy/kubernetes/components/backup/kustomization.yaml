@@ -1,0 +1,14 @@
+# Add to your overlay with:  components: ["github.com/oculos/fedisport//deploy/kubernetes/components/backup?ref=v0.1.0"]
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - backup.yaml
+configMapGenerator:
+  - name: backup-scripts
+    files:
+      - scripts/alert.sh
+      - scripts/dump.sh
+      - scripts/backup.sh
+      - scripts/restore-fetch.sh
+      - scripts/restore-check.sh
+      - scripts/restore-report.sh

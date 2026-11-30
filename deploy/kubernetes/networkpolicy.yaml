@@ -1,0 +1,15 @@
+# The database only from this namespace. (Your overlay should also allow the web and
+# Keycloak pods only from your ingress controller: see the example.)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: db-from-namespace
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: db }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+      ports:
+        - { protocol: TCP, port: 5432 }

@@ -1,6 +1,6 @@
 # Install
 
-This is the Docker compose way. (Kubernetes manifests are coming to the repository.)
+This is the Docker compose way. On Kubernetes, see [Kubernetes](kubernetes.md).
 
 ## 1. Get Fedisport and make the settings
 

@@ -56,6 +56,7 @@ nav:
   - Running a server:
       - Before you start: admin/index.md
       - Install: admin/install.md
+      - Kubernetes: admin/kubernetes.md
       - Settings: admin/configuration.md
       - Sign-in (Keycloak): admin/keycloak.md
       - Who can join: admin/signups.md

@@ -1,0 +1,146 @@
+# Backups (optional component): nightly, one encrypted restic snapshot of both databases,
+# the app's Secret and the uploads volume, to the repository in the Secret fedisport-backup
+# (make-backup-secret.sh); monthly, a restore drill into a throwaway Postgres. A failure
+# posts to FEDISPORT_ALERT_WEBHOOK (if set) and leaves a failed Job. Restic's host name is
+# BACKUP_HOST (in fedisport-env), or FEDISPORT_DOMAIN.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: backup
+  labels: { app.kubernetes.io/name: backup, app.kubernetes.io/part-of: fedisport }
+spec:
+  schedule: "30 2 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 14400
+      template:
+        metadata:
+          labels: { app.kubernetes.io/name: backup, app.kubernetes.io/part-of: fedisport }
+        spec:
+          restartPolicy: Never
+          # the uploads on NFS belong to 10001 (the app's user)
+          securityContext: { runAsUser: 10001, runAsGroup: 10001, runAsNonRoot: true, fsGroup: 10001 }
+          initContainers:
+            - name: dump
+              image: postgis/postgis:16-3.5
+              command: ["sh", "/scripts/dump.sh"]
+              envFrom:
+                - configMapRef: { name: fedisport-env }
+              env:
+                - name: PGPASSWORD
+                  valueFrom: { secretKeyRef: { name: fedisport-secrets, key: POSTGRES_PASSWORD } }
+              resources:
+                requests: { cpu: 50m, memory: 128Mi }
+                limits: { memory: 512Mi }
+              volumeMounts:
+                - { name: scripts, mountPath: /scripts }
+                - { name: stage, mountPath: /stage }
+                - { name: app-secrets, mountPath: /secrets, readOnly: true }
+          containers:
+            - name: restic
+              image: restic/restic:0.17.3
+              command: ["sh", "/scripts/backup.sh"]
+              envFrom:
+                - configMapRef: { name: fedisport-env }
+                - secretRef: { name: fedisport-backup }
+              env:
+                - { name: RESTIC_CACHE_DIR, value: /cache }
+                - { name: HOME, value: /cache }
+              resources:
+                requests: { cpu: 100m, memory: 256Mi }
+                limits: { memory: 1Gi }
+              volumeMounts:
+                - { name: scripts, mountPath: /scripts }
+                - { name: stage, mountPath: /backup/stage, readOnly: true }
+                - { name: uploads, mountPath: /backup/uploads, readOnly: true }
+                - { name: cache, mountPath: /cache }
+          volumes:
+            - name: scripts
+              configMap: { name: backup-scripts }
+            - name: stage
+              emptyDir: {}
+            - name: cache
+              emptyDir: {}
+            - name: uploads
+              persistentVolumeClaim: { claimName: uploads, readOnly: true }
+            - name: app-secrets
+              secret: { secretName: fedisport-secrets, defaultMode: 0400 }
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: restore-check
+  labels: { app.kubernetes.io/name: restore-check, app.kubernetes.io/part-of: fedisport }
+spec:
+  schedule: "15 5 3 * *"  # monthly, after a night's backup
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 14400
+      template:
+        metadata:
+          labels: { app.kubernetes.io/name: restore-check, app.kubernetes.io/part-of: fedisport }
+        spec:
+          restartPolicy: Never
+          securityContext: { runAsUser: 10001, runAsGroup: 10001, runAsNonRoot: true, fsGroup: 10001 }
+          initContainers:
+            - name: fetch
+              image: restic/restic:0.17.3
+              command: ["sh", "/scripts/restore-fetch.sh"]
+              envFrom:
+                - configMapRef: { name: fedisport-env }
+                - secretRef: { name: fedisport-backup }
+              env:
+                - { name: RESTIC_CACHE_DIR, value: /cache }
+                - { name: HOME, value: /cache }
+              resources:
+                requests: { cpu: 100m, memory: 256Mi }
+                limits: { memory: 1Gi }
+              volumeMounts:
+                - { name: scripts, mountPath: /scripts }
+                - { name: work, mountPath: /work }
+                - { name: cache, mountPath: /cache }
+                - { name: uploads, mountPath: /live-uploads, readOnly: true }
+            - name: check
+              image: postgis/postgis:16-3.5
+              command: ["sh", "/scripts/restore-check.sh"]
+              # initdb needs a user that exists in the image: postgres (999)
+              securityContext: { runAsUser: 999, runAsGroup: 999 }
+              env:
+                - name: PGPASSWORD
+                  valueFrom: { secretKeyRef: { name: fedisport-secrets, key: POSTGRES_PASSWORD } }
+              resources:
+                requests: { cpu: 100m, memory: 256Mi }
+                limits: { memory: 1536Mi }
+              volumeMounts:
+                - { name: scripts, mountPath: /scripts }
+                - { name: work, mountPath: /work }
+          containers:
+            - name: report
+              image: restic/restic:0.17.3
+              command: ["sh", "/scripts/restore-report.sh"]
+              envFrom:
+                - configMapRef: { name: fedisport-env }
+                - secretRef: { name: fedisport-backup }
+              resources:
+                requests: { cpu: 10m, memory: 32Mi }
+                limits: { memory: 128Mi }
+              volumeMounts:
+                - { name: scripts, mountPath: /scripts }
+                - { name: work, mountPath: /work }
+          volumes:
+            - name: scripts
+              configMap: { name: backup-scripts }
+            - name: work
+              emptyDir: {}
+            - name: cache
+              emptyDir: {}
+            - name: uploads
+              persistentVolumeClaim: { claimName: uploads, readOnly: true }

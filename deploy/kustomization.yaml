@@ -1,0 +1,39 @@
+# Fedisport on Kubernetes: the base. Don't edit it: make an overlay that points here,
+#   resources: ["github.com/oculos/fedisport//deploy?ref=v0.1.0"]
+# with your settings, secrets, storage and ingress. See deploy/kubernetes/README.md, and
+# examples/kubernetes for a complete overlay.
+#
+# What the overlay provides:
+# - ConfigMap fedisport-env   the settings (FEDISPORT_DOMAIN, KEYCLOAK_PUBLIC_URL, …)
+# - Secret fedisport-secrets  the secrets (make-secrets.sh makes both from `fedisport new-env`)
+# - an Ingress (or your controller's equivalent) for the site and for Keycloak
+# - optionally the backup component and its Secret fedisport-backup
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+labels:
+  - pairs: { app.kubernetes.io/part-of: fedisport }
+    includeSelectors: false
+
+resources:
+  - kubernetes/storage.yaml
+  - kubernetes/database.yaml
+  - kubernetes/keycloak.yaml
+  - kubernetes/fedisport.yaml
+  - kubernetes/keycloak-setup.yaml
+  - kubernetes/networkpolicy.yaml
+
+images:
+  - name: ghcr.io/oculos/fedisport
+    newTag: latest  # pin a release in your overlay: images: [{name: ghcr.io/oculos/fedisport, newTag: "0.1.0"}]
+
+configMapGenerator:
+  - name: keycloak-theme
+    files:
+      - login.theme.properties=keycloak/themes/fedisport/login/theme.properties
+      - messages_en.properties=keycloak/themes/fedisport/login/messages/messages_en.properties
+      - fedisport.css=keycloak/themes/fedisport/login/resources/css/fedisport.css
+      - account.theme.properties=keycloak/themes/fedisport/account/theme.properties
+  - name: postgres-init
+    files:
+      - postgres-init/20-keycloak-db.sh

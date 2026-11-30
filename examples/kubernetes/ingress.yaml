@@ -1,0 +1,44 @@
+# For ingress-nginx, with TLS at the ingress (cert-manager's annotation shown). Other
+# controllers: the same two hosts, large uploads, and long timeouts.
+#
+# Keycloak behind a proxy that does TLS *in front of* the ingress: make sure it gets
+# X-Forwarded-Proto: https and X-Forwarded-Port: 443, or it rejects the browser's Origin.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: fedisport
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+    nginx.ingress.kubernetes.io/proxy-body-size: 4200m   # Strava archives, up to 4 GB
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "600"
+    nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
+spec:
+  ingressClassName: nginx
+  tls:
+    - { hosts: [run.example], secretName: fedisport-tls }
+  rules:
+    - host: run.example
+      http:
+        paths:
+          - { path: /, pathType: Prefix, backend: { service: { name: web, port: { number: 8000 } } } }
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: keycloak
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+    # the admin console and the master realm are never public (port-forward instead);
+    # ingress-nginx needs allow-snippet-annotations for this, or block them at your proxy
+    nginx.ingress.kubernetes.io/server-snippet: |
+      location ~ ^/(admin|realms/master)(/|$) { return 404; }
+spec:
+  ingressClassName: nginx
+  tls:
+    - { hosts: [auth.run.example], secretName: keycloak-tls }
+  rules:
+    - host: auth.run.example
+      http:
+        paths:
+          - { path: /, pathType: Prefix, backend: { service: { name: keycloak, port: { number: 8080 } } } }

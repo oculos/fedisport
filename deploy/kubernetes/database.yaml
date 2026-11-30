@@ -1,0 +1,65 @@
+# Postgres 16 + PostGIS 3.5, one replica, two databases: fedisport (the app) and keycloak
+# (made on first start by postgres-init/20-keycloak-db.sh).
+apiVersion: v1
+kind: Service
+metadata:
+  name: db
+  labels: { app.kubernetes.io/name: db }
+spec:
+  clusterIP: None
+  selector: { app.kubernetes.io/name: db }
+  ports:
+    - { name: postgres, port: 5432 }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: db
+  labels: { app.kubernetes.io/name: db }
+spec:
+  serviceName: db
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: db }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: db }
+    spec:
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: postgres
+          image: postgis/postgis:16-3.5
+          env:
+            - { name: POSTGRES_USER, value: fedisport }
+            - { name: POSTGRES_DB, value: fedisport }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: fedisport-secrets, key: POSTGRES_PASSWORD } }
+            - name: KEYCLOAK_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: fedisport-secrets, key: KEYCLOAK_DB_PASSWORD } }
+            # a subdirectory: initdb wants an empty directory, and some volumes aren't
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+          ports:
+            - { name: postgres, containerPort: 5432 }
+          readinessProbe:
+            exec: { command: ["pg_isready", "-h", "127.0.0.1", "-U", "fedisport", "-d", "fedisport"] }
+            periodSeconds: 5
+          livenessProbe:
+            exec: { command: ["pg_isready", "-h", "127.0.0.1", "-U", "fedisport", "-d", "fedisport"] }
+            initialDelaySeconds: 60
+            periodSeconds: 20
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 1536Mi }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+            # one file, so the image's own PostGIS init scripts stay visible
+            - { name: init, mountPath: /docker-entrypoint-initdb.d/20-keycloak-db.sh, subPath: 20-keycloak-db.sh }
+            - { name: shm, mountPath: /dev/shm }
+      volumes:
+        - name: data
+          persistentVolumeClaim: { claimName: db }
+        - name: init
+          configMap: { name: postgres-init, defaultMode: 0555 }
+        - name: shm
+          emptyDir: { medium: Memory, sizeLimit: 256Mi }

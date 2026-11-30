@@ -1,0 +1,105 @@
+# Keycloak: sign-in (passwords, passkeys, two-factor, email), production mode, on the
+# keycloak database. `fedisport setup-keycloak` (keycloak-setup.yaml) makes the realm.
+# The admin console is never public: kubectl port-forward svc/keycloak 8080:8080, then
+# http://localhost:8080/admin/ (admin, KEYCLOAK_ADMIN_PASSWORD). Your ingress must block
+# /admin and /realms/master on the public host.
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak
+  labels: { app.kubernetes.io/name: keycloak }
+spec:
+  selector: { app.kubernetes.io/name: keycloak }
+  ports:
+    - { name: http, port: 8080, targetPort: http }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+  labels: { app.kubernetes.io/name: keycloak }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }  # one instance: no cache cluster to join
+  selector:
+    matchLabels: { app.kubernetes.io/name: keycloak }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: keycloak }
+    spec:
+      initContainers:
+        # the brand folder (the logo, Admin → Site), made by the app's user if it isn't
+        # there yet: a subPath the kubelet creates would belong to root
+        - name: brand-folder
+          image: busybox:1.36
+          command: ["sh", "-c", "mkdir -p /uploads/brand"]
+          securityContext: { runAsUser: 10001, runAsGroup: 10001, runAsNonRoot: true }
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 32Mi }
+          volumeMounts:
+            - { name: uploads, mountPath: /uploads }
+      containers:
+        - name: keycloak
+          image: quay.io/keycloak/keycloak:26.4
+          args:
+            - start
+            # the logo can change at any time (Admin → Site): an hour, not a month
+            - --spi-theme--static-max-age=3600
+          env:
+            - name: KC_HOSTNAME
+              valueFrom: { configMapKeyRef: { name: fedisport-env, key: KEYCLOAK_PUBLIC_URL } }
+            - name: KC_HOSTNAME_ADMIN
+              valueFrom: { configMapKeyRef: { name: fedisport-env, key: KEYCLOAK_ADMIN_URL, optional: true } }
+            - { name: KC_HOSTNAME_BACKCHANNEL_DYNAMIC, value: "true" }
+            - { name: KC_PROXY_HEADERS, value: xforwarded }
+            - { name: KC_HTTP_ENABLED, value: "true" }
+            - { name: KC_HEALTH_ENABLED, value: "true" }
+            - { name: KC_CACHE, value: local }
+            - { name: KC_DB, value: postgres }
+            - { name: KC_DB_URL, value: "jdbc:postgresql://db:5432/keycloak" }
+            - { name: KC_DB_USERNAME, value: keycloak }
+            - name: KC_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: fedisport-secrets, key: KEYCLOAK_DB_PASSWORD } }
+            - { name: KC_BOOTSTRAP_ADMIN_USERNAME, value: admin }
+            - name: KC_BOOTSTRAP_ADMIN_PASSWORD
+              valueFrom: { secretKeyRef: { name: fedisport-secrets, key: KEYCLOAK_ADMIN_PASSWORD } }
+            - { name: JAVA_OPTS_KC_HEAP, value: "-XX:MaxRAMPercentage=65" }
+          ports:
+            - { name: http, containerPort: 8080 }
+            - { name: management, containerPort: 9000 }
+          startupProbe:
+            httpGet: { path: /health/started, port: management }
+            periodSeconds: 5
+            failureThreshold: 60  # the first start builds: give it 5 minutes
+          readinessProbe:
+            httpGet: { path: /health/ready, port: management }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health/live, port: management }
+            periodSeconds: 20
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 100m, memory: 512Mi }
+            limits: { memory: 1Gi }
+          volumeMounts:
+            # the theme file by file: mounting the ConfigMap as a folder makes it a tree of
+            # symlinks, which the brand mounts below would hide (login.ftl not found)
+            - { name: theme, subPath: login.theme.properties, readOnly: true,
+                mountPath: /opt/keycloak/themes/fedisport/login/theme.properties }
+            - { name: theme, subPath: messages_en.properties, readOnly: true,
+                mountPath: /opt/keycloak/themes/fedisport/login/messages/messages_en.properties }
+            - { name: theme, subPath: fedisport.css, readOnly: true,
+                mountPath: /opt/keycloak/themes/fedisport/login/resources/css/fedisport.css }
+            - { name: theme, subPath: account.theme.properties, readOnly: true,
+                mountPath: /opt/keycloak/themes/fedisport/account/theme.properties }
+            # the site's logo and favicon, as Fedisport writes them (domain/branding.py)
+            - { name: uploads, subPath: brand, readOnly: true,
+                mountPath: /opt/keycloak/themes/fedisport/login/resources/img }
+            - { name: uploads, subPath: brand, readOnly: true,
+                mountPath: /opt/keycloak/themes/fedisport/account/resources/brand }
+      volumes:
+        - name: uploads
+          persistentVolumeClaim: { claimName: uploads }
+        - name: theme
+          configMap: { name: keycloak-theme }
