@@ -175,13 +175,18 @@ async def _inbox(request: Request, db) -> Response:
     if not isinstance(activity, dict) or not isinstance(activity.get("actor"), str):
         return Response(status_code=400)
     if inbox.is_self_delete(activity) and not await inbox.known_actor(db, activity["actor"]):
-        return Response(status_code=202)  # an account we never knew is gone: nothing to do
+        # an account we never knew is gone (servers tell everyone): nothing to do
+        log.info("inbox: ignored Delete of %s: an account never seen here", activity["actor"])
+        return Response(status_code=202)
     headers = {k.lower(): v for k, v in request.headers.items()}
     key_id = (
         signing.parse(headers.get("signature", "")).get("keyId") if "signature" in headers else None
     )
     if inbox.blocked(activity["actor"], key_id):
-        return Response(status_code=202)  # a suspended server: taken, and dropped unread
+        # a suspended server: taken, and dropped unread
+        log.info("inbox: dropped %s from %s: its server is suspended here",
+                 activity.get("type"), activity["actor"])  # fmt: skip
+        return Response(status_code=202)
     path = request.url.path + (f"?{request.url.query}" if request.url.query else "")
     try:
         sender = await inbox.verify(db, request.method, path, headers, body)

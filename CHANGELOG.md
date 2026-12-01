@@ -3,7 +3,20 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org/); before
 1.0, a minor version may need steps on upgrade, and its notes say so.
 
-## 0.1.0 (unreleased)
+## 0.1.1 (2026-12-01)
+
+- **Domain blocks:** suggestions from followed lists can be ticked and blocked or
+  dismissed together, with quick picks for suspends and limits; switching a list to
+  "Apply at once" also applies what it has waiting.
+- **Network:** saving Admin → Site tells joinfedisport.org right away, so a change of
+  name, description or sign-up mode shows in the server list without waiting a day.
+- **Logs:** every activity the inbox drops unread is now logged with its type and
+  sender: deletions of accounts this server never knew (Mastodon tells every server it
+  knows), and anything from a suspended server.
+
+No steps needed on upgrade.
+
+## 0.1.0 (2026-11-30)
 
 The first release.
 
