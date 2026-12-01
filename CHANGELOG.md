@@ -3,6 +3,11 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org/); before
 1.0, a minor version may need steps on upgrade, and its notes say so.
 
+## 0.1.2 (2026-12-01)
+
+- **Network:** after an upgrade, a listed server tells joinfedisport.org within about
+  10 minutes, so the server list shows the new version the same day.
+
 ## 0.1.1 (2026-12-01)
 
 - **Domain blocks:** suggestions from followed lists can be ticked and blocked or

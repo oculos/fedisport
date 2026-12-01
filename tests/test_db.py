@@ -6157,3 +6157,21 @@ def test_many_block_suggestions_can_be_ticked_together(web, monkeypatch):
         from fedisport.domain import blocks
 
         blocks.invalidate()
+
+
+def test_after_an_upgrade_a_listed_server_tells_the_hub_once(monkeypatch):
+    import anyio
+
+    from fedisport import jobs
+    from fedisport.domain import network
+
+    calls = []
+
+    async def told(db, site):
+        calls.append(site.id)
+
+    monkeypatch.setattr(network, "settings_changed", told)
+    monkeypatch.setattr(jobs, "_hub_told", False)
+    anyio.run(jobs.network_after_start)
+    anyio.run(jobs.network_after_start)
+    assert len(calls) == 1

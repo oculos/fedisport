@@ -503,6 +503,28 @@ async def network_check(timestamp: int | None = None) -> None:
         await db.commit()
 
 
+_hub_told = False  # per worker process: workers restart with every upgrade
+
+
+@app.periodic(cron="*/10 * * * *")
+@app.task(name="maintenance.network_after_start", queue="maintenance",
+          queueing_lock="network_after_start")  # fmt: skip
+async def network_after_start(timestamp: int | None = None) -> None:
+    """Once after the worker starts, which is after every upgrade: a listed server asks
+    joinfedisport.org to read its NodeInfo again, so the list shows the new version
+    soon, not at the hub's next daily check."""
+    global _hub_told
+    if _hub_told:
+        return
+    from fedisport.domain import network
+    from fedisport.domain.admin import site
+
+    async with get_sessionmaker()() as db:
+        await network.settings_changed(db, await site(db))
+        await db.commit()
+    _hub_told = True
+
+
 async def _defer(task, **kwargs) -> None:
     """Queue from the web; a queue that isn't open (tests, scripts) only logs, and the
     sweep picks up anything a new activity missed."""
