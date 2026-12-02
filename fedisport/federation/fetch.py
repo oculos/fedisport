@@ -37,6 +37,20 @@ class FetchError(Exception):
     """A remote request that failed or was refused; the message is fit to show a user."""
 
 
+class DeliveryRefused(FetchError):
+    """The inbox answered, with something other than 2xx."""
+
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+
+    @property
+    def final(self) -> bool:
+        """4xx won't change by asking again (gone, not found, our signature refused),
+        except "too many requests", a timeout and "too early"; 5xx may."""
+        return 400 <= self.status < 500 and self.status not in (408, 425, 429)
+
+
 class Blocked(FetchError):
     """A server this one suspended: no requests either way."""
 
@@ -209,5 +223,6 @@ async def post_activity(inbox: str, activity: dict, signer: Signer) -> int:
     headers.update(signer("POST", inbox, host, body))
     status, _, data = await _once("POST", inbox, headers, body)
     if not 200 <= status < 300:
-        raise FetchError(f"{host} answered {status}: {data[:200].decode(errors='replace')}")
+        raise DeliveryRefused(status, f"{host} answered {status}: "
+                              f"{data[:200].decode(errors='replace')}")  # fmt: skip
     return status

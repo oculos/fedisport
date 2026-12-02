@@ -3,6 +3,22 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org/); before
 1.0, a minor version may need steps on upgrade, and its notes say so.
 
+## 0.1.3 (2026-12-02)
+
+- **Gear:** activities downloaded from Garmin history no longer get today's default
+  gear; it gave years of old runs to the current running shoes.
+- **Federation:** a server that's down gets what was sent for about three days (nine
+  tries, from a minute apart up to a day), not 15 hours; answers that won't change,
+  such as 404 or 410, are no longer retried.
+- **Boosts no longer stall the site.** When a Mastodon account boosts an activity,
+  every server with followers there fetches it at once. Each unknown server's account
+  was fetched to check its signature, holding a database connection meanwhile, which
+  used up all connections for a few seconds (error pages). Public activities, their
+  comments and likes now check only signers already known here, with no fetch; and
+  each process keeps at most 15 database connections (was 30).
+- **Updates:** the check for a new release runs every 6 hours and right after a start,
+  so the notice in Admin appears within hours and goes away right after upgrading.
+
 ## 0.1.2 (2026-12-01)
 
 - **Network:** after an upgrade, a listed server tells joinfedisport.org within about

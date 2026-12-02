@@ -16,8 +16,10 @@ def get_engine() -> AsyncEngine:
     return create_async_engine(
         get_settings().database_url,
         pool_pre_ping=True,
-        pool_size=10,
-        max_overflow=20,
+        # every process (each web pod, each worker) has its own pool, and they share
+        # Postgres's max_connections (100 by default) with Keycloak: 15 at most each
+        pool_size=5,
+        max_overflow=10,
         pool_timeout=20,
     )
 

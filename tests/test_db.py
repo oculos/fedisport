@@ -3384,6 +3384,20 @@ def test_activities_go_to_the_servers_of_followers(web, monkeypatch):
     # fetching: the Note follows the page's rules; detail needs a signature, from a follower
     AP = {"Accept": "application/activity+json"}
     assert web.get(f"/activities/{acts['pub']}", headers=AP).json()["type"] == "Note"
+    # a boost brings strangers: a public Note checks no unknown key, so fetches nothing
+    from fedisport.federation import fetch as _fetch
+
+    real_get_json, went_out = _fetch.get_json, []
+
+    async def watching(url, *a, **kw):
+        went_out.append(url)
+        return await real_get_json(url, *a, **kw)
+
+    monkeypatch.setattr(_fetch, "get_json", watching)
+    r = far.get(web, f"/activities/{acts['pub']}", key_id="https://stranger.example/actor#k")
+    assert r.status_code == 200 and r.json()["type"] == "Note"
+    assert not any("stranger.example" in u for u in went_out)
+    monkeypatch.setattr(_fetch, "get_json", real_get_json)
     assert web.get(f"/activities/{acts['fol']}", headers=AP).status_code == 404
     assert far.get(web, f"/activities/{acts['fol']}").json()["id"].endswith(str(acts["fol"]))
     assert web.get(f"/activities/{acts['fol']}/detail", headers=AP).status_code == 401
@@ -6170,8 +6184,69 @@ def test_after_an_upgrade_a_listed_server_tells_the_hub_once(monkeypatch):
     async def told(db, site):
         calls.append(site.id)
 
+    async def checked(db, site):
+        calls.append("update check")
+
     monkeypatch.setattr(network, "settings_changed", told)
+    monkeypatch.setattr(network, "check_updates", checked)
     monkeypatch.setattr(jobs, "_hub_told", False)
     anyio.run(jobs.network_after_start)
     anyio.run(jobs.network_after_start)
-    assert len(calls) == 1
+    assert len(calls) == 2 and calls[0] == "update check"  # once each
+
+
+async def test_garmin_history_downloads_get_no_default_gear(db):
+    from datetime import timedelta
+
+    from fedisport.db.models import Gear
+    from fedisport.domain.ingest import accept_upload, process_source_file
+
+    from .conftest import straight_line, to_gpx
+
+    user = await make_user(db, "historian")
+    db.add(Gear(user_id=user.id, type="shoes", name="Today's shoes", default_for_sports=["run"]))
+    await db.flush()
+    old = await accept_upload(db, user.id, "garmin-1.gpx", to_gpx(straight_line(101)),
+                              import_meta={"source": "garmin", "title": "2014 run"})  # fmt: skip
+    a = await process_source_file(db, old.source_file.id)
+    assert await a.awaitable_attrs.gear == []  # history: not today's shoes
+    later = straight_line(120)
+    for x in later:  # another run, a day later (same start would be the same activity)
+        x.time += timedelta(days=1)
+    new = await accept_upload(db, user.id, "today.gpx", to_gpx(later))
+    b = await process_source_file(db, new.source_file.id)
+    assert [g.name for g in await b.awaitable_attrs.gear] == ["Today's shoes"]
+
+
+def test_deliveries_keep_trying_for_days_but_not_for_final_answers(monkeypatch):
+    from types import SimpleNamespace
+
+    import anyio
+    import pytest
+
+    from fedisport import jobs
+    from fedisport.federation import fetch, outbox
+
+    def decide(n):
+        job = SimpleNamespace(attempts=n)
+        return jobs.DELIVERY_RETRY.get_retry_decision(exception=Exception(), job=job)
+
+    attempts = 0
+    while decide(attempts) is not None:
+        attempts += 1
+    assert attempts == len(jobs.DELIVERY_WAITS_S)
+    assert 2.5 * 86400 < sum(jobs.DELIVERY_WAITS_S) < 3.5 * 86400  # about three days
+
+    def refusing(status):
+        async def deliver_now(db, inbox, activity, sender_id):
+            raise fetch.DeliveryRefused(status, f"x answered {status}")
+
+        return deliver_now
+
+    for status in (404, 410, 401):  # final: logged, not retried
+        monkeypatch.setattr(outbox, "deliver_now", refusing(status))
+        anyio.run(lambda: jobs.deliver.func("https://x.example/inbox", {"type": "Like"}, 1))
+    for status in (429, 500, 503):  # may change: raised, so tried again later
+        monkeypatch.setattr(outbox, "deliver_now", refusing(status))
+        with pytest.raises(fetch.DeliveryRefused):
+            anyio.run(lambda: jobs.deliver.func("https://x.example/inbox", {"type": "Like"}, 1))

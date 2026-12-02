@@ -332,15 +332,32 @@ async def expire_exports_job(timestamp: int | None = None) -> None:
         log.info("expired %s exports", n)
 
 
-DELIVERY_RETRY = procrastinate.RetryStrategy(max_attempts=7, exponential_wait=6)  # ~3 h in all
+# A server that's down (an upgrade, a weekend outage) still gets what was sent: the
+# waits between tries, about 2.9 days in all before giving up, like Mastodon's patience.
+DELIVERY_WAITS_S = (60, 5 * 60, 30 * 60, 2 * 3600, 6 * 3600, 12 * 3600, 24 * 3600, 24 * 3600)
+
+
+class DeliveryRetry(procrastinate.BaseRetryStrategy):
+    def get_retry_decision(self, *, exception, job):
+        if job.attempts >= len(DELIVERY_WAITS_S):
+            return None  # given up: procrastinate logs the failure
+        return procrastinate.RetryDecision(retry_in={"seconds": DELIVERY_WAITS_S[job.attempts]})
+
+
+DELIVERY_RETRY = DeliveryRetry()
 
 
 @app.task(name="federation.deliver", queue="federation_out", retry=DELIVERY_RETRY)
 async def deliver(inbox: str, activity: dict, sender_id: int) -> None:
-    from fedisport.federation import outbox
+    from fedisport.federation import fetch, outbox
 
     async with get_sessionmaker()() as db:
-        await outbox.deliver_now(db, inbox, activity, sender_id)
+        try:
+            await outbox.deliver_now(db, inbox, activity, sender_id)
+        except fetch.DeliveryRefused as exc:
+            if not exc.final:
+                raise  # tried again later
+            log.info("delivery of %s to %s: %s; not retried", activity.get("type"), inbox, exc)
 
 
 async def enqueue_delivery(inbox: str, activity: dict, sender_id: int) -> None:
@@ -489,7 +506,7 @@ async def sweep_map_pictures(timestamp: int | None = None) -> None:
         log.info("swept %s old map pictures", n)
 
 
-@app.periodic(cron="13 5 * * *")
+@app.periodic(cron="13 */6 * * *")
 @app.task(name="maintenance.network", queue="maintenance", queueing_lock="network")
 async def network_check(timestamp: int | None = None) -> None:
     """Is there a newer Fedisport? And our membership in the network, if any."""
@@ -510,7 +527,8 @@ _hub_told = False  # per worker process: workers restart with every upgrade
 @app.task(name="maintenance.network_after_start", queue="maintenance",
           queueing_lock="network_after_start")  # fmt: skip
 async def network_after_start(timestamp: int | None = None) -> None:
-    """Once after the worker starts, which is after every upgrade: a listed server asks
+    """Once after the worker starts, which is after every upgrade: check for updates
+    (the notice in Admin goes away once upgraded), and a listed server asks
     joinfedisport.org to read its NodeInfo again, so the list shows the new version
     soon, not at the hub's next daily check."""
     global _hub_told
@@ -520,7 +538,9 @@ async def network_after_start(timestamp: int | None = None) -> None:
     from fedisport.domain.admin import site
 
     async with get_sessionmaker()() as db:
-        await network.settings_changed(db, await site(db))
+        s = await site(db)
+        await network.check_updates(db, s)
+        await network.settings_changed(db, s)
         await db.commit()
     _hub_told = True
 

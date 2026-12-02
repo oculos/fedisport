@@ -62,14 +62,23 @@ def _first(value):
     return lookup._first(value)
 
 
-async def _key_owner(db: AsyncSession, key_id: str, refresh: bool) -> Actor:
-    """The remote actor that owns key_id, from cache unless refreshing."""
+class UnknownKey(SignatureError):
+    """A key we haven't seen, and weren't asked to go and fetch."""
+
+
+async def _key_owner(db: AsyncSession, key_id: str, refresh: bool,
+                     known_only: bool = False) -> Actor:  # fmt: skip
+    """The remote actor that owns key_id, from cache unless refreshing; known_only: never
+    fetched (a public object needs no proof, and a boost brings dozens of servers at
+    once: a fetch each would hold a database connection for seconds)."""
     uri = key_id.split("#", 1)[0]
     if lookup.is_ours((urlsplit(uri).hostname or "").lower()):
         raise SignatureError("a key on our own host")
     actor = await db.scalar(select(Actor).where(Actor.uri == uri, Actor.user_id.is_(None)))
     if actor is not None and actor.public_key_pem and not refresh:
         return actor
+    if known_only:
+        raise UnknownKey(f"{uri} isn't known here")
     if wait := limit("keys").take((urlsplit(uri).hostname or "").lower()):
         raise Throttled(wait)  # a burst of keys we don't know: not a fetch each
     sign = await instance.signer(db)
@@ -95,17 +104,24 @@ async def _key_owner(db: AsyncSession, key_id: str, refresh: bool) -> Actor:
 
 
 async def verify(
-    db: AsyncSession, method: str, path: str, headers: dict[str, str], body: bytes
+    db: AsyncSession,
+    method: str,
+    path: str,
+    headers: dict[str, str],
+    body: bytes,
+    known_only: bool = False,
 ) -> Actor:
-    """The remote actor whose key signed this request, or SignatureError."""
+    """The remote actor whose key signed this request, or SignatureError. known_only:
+    only actors already known here, never a fetch (UnknownKey otherwise)."""
     fields = signing.parse(headers.get("signature", ""))
     host = lookup.our_host()
-    actor = await _key_owner(db, fields["keyId"], refresh=False)
+    actor = await _key_owner(db, fields["keyId"], refresh=False, known_only=known_only)
     try:
         signing.check(method, path, headers, body, actor.public_key_pem or "", host)
         return actor
     except SignatureError:
-        if actor.fetched_at and datetime.now(UTC) - actor.fetched_at < KEY_REFRESH:
+        if known_only or (actor.fetched_at
+                          and datetime.now(UTC) - actor.fetched_at < KEY_REFRESH):  # fmt: skip
             raise
     actor = await _key_owner(db, fields["keyId"], refresh=True)  # they may have a new key
     signing.check(method, path, headers, body, actor.public_key_pem or "", host)

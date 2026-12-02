@@ -173,9 +173,10 @@ async def process_source_file(db: AsyncSession, source_file_id: int) -> Activity
         ],
         laps=lap_rows(parsed.laps, s.start_time),
     )
-    if sf.import_id is not None or "gear_ids" in meta:
-        # history: only the gear the source recorded, never today's defaults; or the
-        # gear they picked before saving (none at all is a choice too)
+    if sf.import_id is not None or "gear_ids" in meta or meta.get("source"):
+        # history (an archive import, or a Garmin history download: meta["source"]):
+        # only the gear the source recorded, never today's defaults; or the gear they
+        # picked before saving (none at all is a choice too)
         ids = meta.get("gear_ids") or []
         activity.gear = (
             list((await db.scalars(select(Gear).where(Gear.id.in_(ids)))).all()) if ids else []

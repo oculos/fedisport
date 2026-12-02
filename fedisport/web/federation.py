@@ -225,18 +225,29 @@ async def instance_inbox(request: Request, db: DB):
 # --- activities, for other servers ----------------------------------------------------------
 
 
-async def signer_of(request: Request, db) -> Actor | None:
-    """Who signed this GET, if anyone (and if the signature holds)."""
+async def signer_of(request: Request, db, known_only: bool = False) -> Actor | None:
+    """Who signed this GET, if anyone (and if the signature holds). known_only: only an
+    account already known here counts, nothing is fetched (see fetcher_of)."""
     if "signature" not in request.headers:
         return None
     headers = {k.lower(): v for k, v in request.headers.items()}
     path = request.url.path + (f"?{request.url.query}" if request.url.query else "")
     try:
         inbox.check_not_blocked(signing.parse(headers.get("signature", "")).get("keyId"))
-        return await inbox.verify(db, "GET", path, headers, b"")
+        return await inbox.verify(db, "GET", path, headers, b"", known_only=known_only)
+    except inbox.UnknownKey:
+        return None  # a stranger fetching something public: fine as it is
     except SignatureError as e:
         log.info("signed GET %s refused: %s", path, e)
         return None
+
+
+async def fetcher_of(request: Request, db, a: Activity, owner: User) -> Actor | None:
+    """The signer, as far as may_fetch needs one. For something public, only accounts
+    already known here (that's where blocks live), with no fetch: when an activity is
+    boosted, every server with followers of the booster fetches it at once."""
+    public = notes.shared_visibility(a, owner) == "public"
+    return await signer_of(request, db, known_only=public)
 
 
 async def _shared(db, activity_id: int) -> tuple[Activity, User]:
@@ -254,7 +265,7 @@ async def _shared(db, activity_id: int) -> tuple[Activity, User]:
 
 async def activity_object(request: Request, db, activity_id: int):
     a, owner = await _shared(db, activity_id)
-    signer = await signer_of(request, db)
+    signer = await fetcher_of(request, db, a, owner)
     if not await notes.may_fetch(db, a, owner, signer):
         raise HTTPException(404)
     cache = "public, max-age=300" if a.visibility == "public" else "private, no-store"
@@ -286,7 +297,7 @@ async def activity_likes(request: Request, db: DB, activity_id: int):
 async def _thread(request: Request, db, activity_id: int, collection: str):
     """Its comments and likes, by the same rule as the activity itself."""
     a, owner = await _shared(db, activity_id)
-    if not await notes.may_fetch(db, a, owner, await signer_of(request, db)):
+    if not await notes.may_fetch(db, a, owner, await fetcher_of(request, db, a, owner)):
         raise HTTPException(404)
     if collection == "replies":
         doc = await conversation.replies_collection(db, a)
@@ -328,7 +339,7 @@ async def comment_object(request: Request, db: DB, comment_id: int):
     if built is None:
         raise HTTPException(404)
     n, a, owner, _ = built
-    if not await notes.may_fetch(db, a, owner, await signer_of(request, db)):
+    if not await notes.may_fetch(db, a, owner, await fetcher_of(request, db, a, owner)):
         raise HTTPException(404)
     return ap(n, "public, max-age=300" if a.visibility == "public" else "private, no-store")
 
