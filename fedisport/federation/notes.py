@@ -423,3 +423,79 @@ async def welcome(db: AsyncSession, owner_id: int, follower_actor_id: int) -> in
         n += 1
     await db.commit()
     return n
+
+
+# --- a boost brings a crowd -----------------------------------------------------------------
+# When an activity is boosted, every server with followers of the booster fetches its Note
+# within seconds: 200 in 6 s on fedisport.no, each the same document. Building it costs
+# ~20 ms of CPU (the row, then the Note), which fills a web process's one core. Public
+# Notes are kept for a minute, per process; any change to the activity forgets it here
+# (jobs.enqueue_sync), and other processes catch up within the minute, well inside the
+# five minutes the response already allows other servers to cache it.
+NOTE_CACHE_S = 60.0
+_note_cache: dict[int, tuple[float, dict, int]] = {}
+
+
+def cached_note(activity_id: int) -> tuple[dict, int] | None:
+    """(the Note, its owner's user id), if a fresh copy is kept."""
+    import time
+
+    hit = _note_cache.get(activity_id)
+    if hit is None or hit[0] < time.monotonic():
+        return None
+    return hit[1], hit[2]
+
+
+def keep_note(activity_id: int, doc: dict, owner_id: int) -> None:
+    import time
+
+    now = time.monotonic()
+    if len(_note_cache) > 1000:  # a long tail of old posts: drop what's stale
+        for k in [k for k, v in _note_cache.items() if v[0] < now]:
+            _note_cache.pop(k, None)
+    _note_cache[activity_id] = (now + NOTE_CACHE_S, doc, owner_id)
+
+
+def forget_note(activity_id: int) -> None:
+    _note_cache.pop(activity_id, None)
+    for k in [k for k in _short_cache if k[1] == activity_id]:
+        _short_cache.pop(k, None)
+
+
+# The same crowd takes the comments, the likes and the map picture: kept briefly too.
+# Comments may be up to 30 s late for other servers; the map's file name (its storage
+# key, a fingerprint of the whole picture) for a minute.
+_short_cache: dict[tuple[str, int, str], tuple[float, object]] = {}
+
+
+def _short_get(kind: str, activity_id: int, part: str):
+    import time
+
+    hit = _short_cache.get((kind, activity_id, part))
+    return hit[1] if hit is not None and hit[0] >= time.monotonic() else None
+
+
+def _short_put(kind: str, activity_id: int, part: str, value, seconds: float) -> None:
+    import time
+
+    now = time.monotonic()
+    if len(_short_cache) > 2000:
+        for k in [k for k, v in _short_cache.items() if v[0] < now]:
+            _short_cache.pop(k, None)
+    _short_cache[(kind, activity_id, part)] = (now + seconds, value)
+
+
+def cached_collection(activity_id: int, collection: str) -> dict | None:
+    return _short_get("collection", activity_id, collection)
+
+
+def keep_collection(activity_id: int, collection: str, doc: dict) -> None:
+    _short_put("collection", activity_id, collection, doc, 30.0)
+
+
+def cached_map_key(activity_id: int, token: str) -> str | None:
+    return _short_get("map", activity_id, token)
+
+
+def keep_map_key(activity_id: int, token: str, key: str) -> None:
+    _short_put("map", activity_id, token, key, 60.0)

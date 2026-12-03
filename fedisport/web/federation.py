@@ -11,7 +11,7 @@ import logging
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from sqlalchemy import func, select
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import aliased, load_only
 
 from fedisport.config import get_settings
 from fedisport.db.models import Activity, Actor, Comment, Follow, User
@@ -250,6 +250,32 @@ async def fetcher_of(request: Request, db, a: Activity, owner: User) -> Actor | 
     return await signer_of(request, db, known_only=public)
 
 
+async def _shared_light(db, activity_id: int) -> tuple[Activity, User]:
+    """The activity's id, owner and visibility only: enough for may_fetch and the
+    picture links. The whole row carries the recorded streams and the full route (~10 ms
+    to load), and a boost brings hundreds of requests for photos and comments."""
+    row = (
+        await db.execute(
+            select(Activity, User)
+            .options(
+                load_only(
+                    Activity.id,
+                    Activity.user_id,
+                    Activity.visibility,
+                    Activity.comment_policy,
+                    raiseload=True,
+                )
+            )  # fmt: skip
+            .join(User, User.id == Activity.user_id)
+            .where(Activity.id == activity_id)
+            .execution_options(populate_existing=True)
+        )
+    ).one_or_none()
+    if row is None:
+        raise HTTPException(404)
+    return row
+
+
 async def _shared(db, activity_id: int) -> tuple[Activity, User]:
     row = (
         await db.execute(
@@ -264,12 +290,24 @@ async def _shared(db, activity_id: int) -> tuple[Activity, User]:
 
 
 async def activity_object(request: Request, db, activity_id: int):
+    if (hit := notes.cached_note(activity_id)) is not None:  # public, built moments ago
+        doc, owner_id = hit
+        signer = await signer_of(request, db, known_only=True)
+        if signer is not None and signer.user_id is None:
+            from fedisport.domain import blocking
+
+            if await blocking.blocks(db, owner_id, signer.id):
+                raise HTTPException(404)  # blocked, public or not
+        return ap(doc, "public, max-age=300")
     a, owner = await _shared(db, activity_id)
     signer = await fetcher_of(request, db, a, owner)
     if not await notes.may_fetch(db, a, owner, signer):
         raise HTTPException(404)
-    cache = "public, max-age=300" if a.visibility == "public" else "private, no-store"
-    return ap(await notes.note_for(db, a, owner), cache)
+    doc = await notes.note_for(db, a, owner)
+    public = notes.shared_visibility(a, owner) == "public"
+    if public:
+        notes.keep_note(activity_id, doc, owner.id)
+    return ap(doc, "public, max-age=300" if a.visibility == "public" else "private, no-store")
 
 
 @router.get("/activities/{activity_id:int}/detail")
@@ -296,13 +334,18 @@ async def activity_likes(request: Request, db: DB, activity_id: int):
 
 async def _thread(request: Request, db, activity_id: int, collection: str):
     """Its comments and likes, by the same rule as the activity itself."""
-    a, owner = await _shared(db, activity_id)
+    a, owner = await _shared_light(db, activity_id)
     if not await notes.may_fetch(db, a, owner, await fetcher_of(request, db, a, owner)):
         raise HTTPException(404)
+    public = notes.shared_visibility(a, owner) == "public"
+    if public and (doc := notes.cached_collection(activity_id, collection)) is not None:
+        return ap(doc, "private, no-store")
     if collection == "replies":
         doc = await conversation.replies_collection(db, a)
     else:
         doc = await conversation.likes_collection(db, a)
+    if public:
+        notes.keep_collection(activity_id, collection, doc)
     return ap(doc, "private, no-store")
 
 
@@ -384,19 +427,26 @@ async def activity_map(request: Request, db: DB, activity_id: int, token: str):
     from fedisport.domain.card import render as render_card
     from fedisport.web.picture import card_spec
 
-    a, owner = await _shared(db, activity_id)
+    a, owner = await _shared_light(db, activity_id)
     if (
         notes.shared_visibility(a, owner) is None
         or not owner.federate_map
         or not hmac.compare_digest(token, notes.map_token(a))
     ):
         raise HTTPException(404)
+    headers = {"Cache-Control": "public, max-age=86400"}
+    if (known := notes.cached_map_key(activity_id, token)) and storage.exists(known):
+        await db.rollback()
+        return Response(b"" if request.method == "HEAD" else storage.get(known),
+                        media_type="image/png", headers=headers)  # fmt: skip
+    a, owner = await _shared(db, activity_id)  # the whole row, for the picture
     spec = await card_spec(db, a, owner)
     key = (
-        f"federated-maps/{a.id}-{token}-{await _map_fingerprint(db, a, owner, spec.tile_paths)}.png"
+        f"federated-maps/{a.id}-{token}-{await _map_fingerprint(db, a, owner, spec.tile_paths)}"
+        "-p8.png"  # p8: the 256-colour pictures; older, larger ones are drawn again
     )
-    headers = {"Cache-Control": "public, max-age=86400"}
     if storage.exists(key):
+        notes.keep_map_key(activity_id, token, key)
         await db.rollback()
         return Response(
             b"" if request.method == "HEAD" else storage.get(key),
@@ -413,6 +463,7 @@ async def activity_map(request: Request, db: DB, activity_id: int, token: str):
                 raise HTTPException(503, "Busy, try again") from None
             storage.put(key, png)
     _render_locks.pop(key, None)
+    notes.keep_map_key(activity_id, token, key)
     return Response(
         b"" if request.method == "HEAD" else storage.get(key),
         media_type="image/png",
@@ -430,7 +481,7 @@ async def activity_photo(request: Request, db: DB, activity_id: int, photo_id: i
     from fedisport import storage
     from fedisport.db.models import ActivityPhoto
 
-    a, owner = await _shared(db, activity_id)
+    a, owner = await _shared_light(db, activity_id)
     photo = await db.get(ActivityPhoto, photo_id)
     if (
         photo is None

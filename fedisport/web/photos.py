@@ -41,9 +41,17 @@ async def upload_photos(
         except PhotoError as exc:
             notes.append(f"{f.filename}: {exc}")
     await db.commit()
+    _forget_note(activity_id)
     if notes:
         request.session["flash"] = notes
     return RedirectResponse(f"/activities/{activity_id}/edit#photos", status_code=303)
+
+
+def _forget_note(activity_id: int) -> None:
+    """The Note lists the photos: drop the copy kept for other servers."""
+    from fedisport.federation import notes as federated
+
+    federated.forget_note(activity_id)
 
 
 @router.post("/photos/{photo_id}/delete")
@@ -61,6 +69,7 @@ async def remove_photo(
     activity_id = photo.activity_id
     await delete_photo(db, photo)
     await db.commit()
+    _forget_note(activity_id)
     return RedirectResponse(f"/activities/{activity_id}/edit#photos", status_code=303)
 
 
@@ -79,6 +88,7 @@ async def set_alt(
         raise HTTPException(404)
     photo.alt = alt.strip()[:500] or None
     await db.commit()
+    _forget_note(photo.activity_id)
     return RedirectResponse(f"/activities/{photo.activity_id}/edit#photos", status_code=303)
 
 

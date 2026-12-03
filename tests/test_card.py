@@ -116,11 +116,15 @@ def test_picture_has_map_route_and_stats(tmp_path):
     )
     img = Image.open(io.BytesIO(render(spec))).convert("RGB")
     assert img.size == (1200, 800)
-    assert img.getpixel((20, 20)) == Image.new("RGB", (1, 1), WATER).getpixel((0, 0))
+
+    def near(a, b):  # 256 colours: a shade off is the same colour
+        return all(abs(x - y) <= 4 for x, y in zip(a, b, strict=True))
+
+    assert near(img.getpixel((20, 20)), Image.new("RGB", (1, 1), WATER).getpixel((0, 0)))
     colours = {img.getpixel((x, 285)) for x in range(0, 1200, 2)}
     assert any(c[1] > 100 and c[0] < 40 for c in colours)  # the fast (green) half
     assert any(c[0] > 170 and c[1] < 90 for c in colours)  # the slow (red) half
-    assert img.getpixel((600, 760)) == (251, 250, 247)  # stats panel background
+    assert near(img.getpixel((600, 760)), (251, 250, 247))  # stats panel background
 
     # without tiles: the same picture on plain paper, and no map credit needed
     spec.tile_paths = []

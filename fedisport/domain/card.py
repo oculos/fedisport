@@ -468,5 +468,9 @@ def render(spec: CardSpec) -> bytes:
                 )
 
     out = io.BytesIO()
-    img.resize((W, H), Image.LANCZOS).save(out, "PNG", optimize=True)
+    # 256 colours: looks the same, a fifth of the size (a map picture went from ~1 MB to
+    # ~200 KB). It matters: a boosted post is fetched by every server that sees it, a
+    # hundred or more within minutes, and each takes the picture.
+    small = img.resize((W, H), Image.LANCZOS).convert("RGB")
+    small.quantize(256, method=Image.Quantize.FASTOCTREE).save(out, "PNG", optimize=True)
     return out.getvalue()

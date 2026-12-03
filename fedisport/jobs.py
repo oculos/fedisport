@@ -555,6 +555,9 @@ async def _defer(task, **kwargs) -> None:
 
 
 async def enqueue_sync(activity_id: int) -> None:
+    from fedisport.federation import notes
+
+    notes.forget_note(activity_id)  # changed: other servers get the new version
     await _defer(sync_activity, activity_id=activity_id)
 
 

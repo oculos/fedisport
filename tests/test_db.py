@@ -1862,6 +1862,13 @@ def test_follows_requests_and_what_followers_see(web):
     # logged out: the photo/picture/activity rules are the same one
     web.cookies.clear()
     assert web.get(f"/activities/{ids['ana_public']}").status_code == 200  # ana is open now
+    pic = web.get(f"/activities/{ids['ana_public']}/picture.png")
+    assert pic.status_code == 200 and pic.headers["content-type"] == "image/png"
+    import io as _io
+
+    from PIL import Image as _Image
+
+    assert _Image.open(_io.BytesIO(pic.content)).mode == "P"  # 256 colours: small to share
     assert web.get(f"/activities/{ids['ana_followers']}").status_code == 404
     assert web.get(f"/activities/{ids['ana_followers']}/picture.png").status_code == 404
     assert web.get("/following", follow_redirects=False).status_code in (302, 303, 401)
@@ -3384,6 +3391,26 @@ def test_activities_go_to_the_servers_of_followers(web, monkeypatch):
     # fetching: the Note follows the page's rules; detail needs a signature, from a follower
     AP = {"Accept": "application/activity+json"}
     assert web.get(f"/activities/{acts['pub']}", headers=AP).json()["type"] == "Note"
+    # the crowd gets one copy; a change drops it
+    from fedisport import jobs as _jobs
+
+    built = []
+    real_note_for = notes.note_for
+
+    async def counting(db, a, owner):
+        built.append(a.id)
+        return await real_note_for(db, a, owner)
+
+    notes.forget_note(acts["pub"])
+    monkeypatch.setattr(notes, "note_for", counting)
+    for _ in range(5):
+        assert web.get(f"/activities/{acts['pub']}", headers=AP).status_code == 200
+    assert built == [acts["pub"]]
+    anyio.run(_jobs.enqueue_sync, acts["pub"])
+    assert notes.cached_note(acts["pub"]) is None
+    monkeypatch.setattr(notes, "note_for", real_note_for)
+    assert web.get(f"/activities/{acts['fol']}", headers=AP).status_code == 404  # not kept
+    assert notes.cached_note(acts["fol"]) is None
     # a boost brings strangers: a public Note checks no unknown key, so fetches nothing
     from fedisport.federation import fetch as _fetch
 
@@ -3436,6 +3463,7 @@ def test_activities_go_to_the_servers_of_followers(web, monkeypatch):
             return p.id
 
     pid = anyio.run(add_photo)
+    notes.forget_note(acts["pub"])  # added behind the web's back: as the upload route does
     n = web.get(f"/activities/{acts['pub']}", headers=AP).json()
     photo = [x for x in n["attachment"] if x["mediaType"] == "image/webp"][0]
     assert photo["name"] == "At the finish" and f"/photos/{pid}/" in photo["url"]

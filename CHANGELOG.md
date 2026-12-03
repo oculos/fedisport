@@ -3,6 +3,20 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org/); before
 1.0, a minor version may need steps on upgrade, and its notes say so.
 
+## 0.1.4 (2026-12-03)
+
+- **Smaller map pictures.** The picture attached to federated activities (and the
+  share picture) is saved with 256 colours: it looks the same at a fifth of the size,
+  about 200 KB instead of 1 MB. A boost makes every server that sees it download the
+  picture at once; 166 servers took one picture within minutes on fedisport.no.
+- **Boosts, part two:** a public activity's Note is built once and kept for a minute,
+  so the crowd a boost brings (200 servers in 6 seconds) no longer fills the web
+  process's CPU. Editing the activity drops the copy at once. The same crowd takes the
+  photos, the map and the comments (900 requests in 20 seconds for a post with three
+  photos): those now check only the activity's id and visibility instead of loading
+  its whole recorded track, the comments are kept 30 seconds and the map's file name a
+  minute.
+
 ## 0.1.3 (2026-12-02)
 
 - **Gear:** activities downloaded from Garmin history no longer get today's default
