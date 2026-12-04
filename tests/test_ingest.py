@@ -119,6 +119,13 @@ def test_real_fit_files_agree_with_the_watch(path):
         assert raw.elevation_gain_m == pytest.approx(dev.ascent_m, rel=0.15, abs=5)
     final = summarize(activity.samples, device=dev)
     assert final.source == "device" and final.distance_m == dev.distance_m
+    # the temperature is kept, with the device that measured it: the owner decides
+    from fedisport.domain.ingest import _streams
+
+    assert activity.recorded_by and activity.recorded_by.startswith("Garmin ")
+    streams = _streams(activity.samples, activity.recorded_by)
+    if "temp" in streams:
+        assert streams["temp_by"] == activity.recorded_by
     assert final.moving_s <= dev.timer_s
     if not any(s.has_position for s in activity.samples):
         assert activity.indoor
@@ -172,3 +179,12 @@ def test_zone_trims_reversed_odometer_tracks_correctly():
 def test_activity_entirely_inside_a_zone_has_no_public_route():
     samples = straight_line(10)
     assert trim(samples, [PrivacyZone(60.0, 10.0, radius_m=500)]) == []
+
+
+def test_the_recording_device_gets_a_readable_name():
+    from fedisport.ingest.parsers import _device_label
+
+    assert _device_label("garmin", "edge_1040") == "Garmin Edge 1040"
+    assert _device_label("garmin", "fr945_lte") == "Garmin FR945 LTE"
+    assert _device_label("wahoo_fitness", None) == "Wahoo"
+    assert _device_label(None, "edge_1040") is None and _device_label(255, 12) is None

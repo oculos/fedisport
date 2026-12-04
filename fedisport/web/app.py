@@ -412,8 +412,8 @@ def create_app(with_queue: bool = True) -> FastAPI:
 
     @app.get("/", response_class=HTMLResponse)
     async def home(request: Request, db: DB):
-        """Signed in: what the people you follow did, or everyone on the server until you
-        follow someone. Your own feed, with its search and filters, lives at /you."""
+        """Signed in: Everyone, what people on this server did (the first tab). What the
+        people you follow did is at /following, your own feed at /you."""
         user = await oidc.current_user(request, db)
         if not user:
             from fedisport.domain.admin import site as site_settings
@@ -421,8 +421,6 @@ def create_app(with_queue: bool = True) -> FastAPI:
             return render(request, "home.html", {"site": await site_settings(db)})
         if request.query_params:  # links from before your own feed moved to /you
             return RedirectResponse(f"/you?{request.url.query}", status_code=307)
-        if (await social.counts(db, user))[1]:
-            return await social_routes.following_response(request, db, user)
         return await social_routes.everyone_response(request, db, user)
 
     @app.get("/you", response_class=HTMLResponse)
@@ -601,6 +599,20 @@ def create_app(with_queue: bool = True) -> FastAPI:
             raise HTTPException(404)
         return await _activity_response(request, db, row, viewer, acc.is_owner)
 
+    def _splits_for(request: Request, a, streams: dict) -> tuple[int, list[dict]]:
+        """The split length asked for (?splits=5), else the last one chosen for this
+        sport (kept in the session), else the sport's default; and the splits."""
+        from fedisport.web.views import SPLIT_KM, default_split_km, splits_every
+
+        key = f"splits:{a.sport}"
+        asked = request.query_params.get("splits", "")
+        if asked.isdigit() and int(asked) in SPLIT_KM:
+            request.session[key] = int(asked)
+        km = request.session.get(key) or default_split_km(a.sport)
+        if km == 1 and a.splits:
+            return 1, a.splits  # from the full-resolution track
+        return km, splits_every(streams, km * 1000) or ([] if km != 1 else a.splits or [])
+
     async def _activity_response(
         request: Request, db, row, viewer, is_owner: bool, example: bool = False
     ):
@@ -619,6 +631,7 @@ def create_app(with_queue: bool = True) -> FastAPI:
             show_hidden=is_owner,  # owners see their whole route; nobody else gets these parts
         )
         streams = a.streams or {}
+        split_km, splits = _splits_for(request, a, streams)
         view = activity_view(
             title=a.title,
             sport=a.sport,
@@ -633,7 +646,10 @@ def create_app(with_queue: bool = True) -> FastAPI:
             avg_hr=a.avg_hr,
             route_view=route,
             streams=streams,
-            splits=a.splits or [],
+            splits=splits,
+            split_km=split_km,
+            avg_power=a.avg_power,
+            show_temperature=owner.show_temperature,
             laps=a.laps,
             show_health=is_owner,
             indoor=a.indoor or (not public and map_shown),

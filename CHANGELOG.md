@@ -3,6 +3,22 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org/); before
 1.0, a minor version may need steps on upgrade, and its notes say so.
 
+## 0.1.5 (2026-12-05)
+
+- **Rides:**
+  - The speed chart shows the fast stretches. Before, it capped the scale at the
+    98th percentile, about 34 km/h on a typical ride, while hovering showed more.
+  - Power and cadence get their own charts and readouts, from a power meter or
+    cadence sensor, with average and maximum power.
+  - Temperature gets a chart too, labelled with the device that measured it (for
+    example "measured by Garmin Edge 1040"). A watch on the wrist mostly measures its
+    wearer, so Settings → Temperature turns it off for someone whose device reads
+    them rather than the air. Earlier activities get it with `fedisport reprocess`.
+- **Splits** can be every 1, 2, 5 or 10 km. Rides default to 5 km and show speed;
+  the last choice is remembered per sport.
+- **The home page opens on Everyone**, the first tab, also for people who follow
+  someone.
+
 ## 0.1.4 (2026-12-03)
 
 - **Smaller map pictures.** The picture attached to federated activities (and the

@@ -6278,3 +6278,42 @@ def test_deliveries_keep_trying_for_days_but_not_for_final_answers(monkeypatch):
         monkeypatch.setattr(outbox, "deliver_now", refusing(status))
         with pytest.raises(fetch.DeliveryRefused):
             anyio.run(lambda: jobs.deliver.func("https://x.example/inbox", {"type": "Like"}, 1))
+
+
+def test_the_owner_turns_the_temperature_off_in_settings(web):
+    import anyio
+
+    async def seed():
+        from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+        from fedisport.config import get_settings
+
+        engine = create_async_engine(get_settings().database_url)
+        async with async_sessionmaker(engine, expire_on_commit=False)() as s:
+            u = await make_user(s, "thermo_owner")
+            await s.commit()
+            out = u.id
+        await engine.dispose()
+        return out
+
+    async def shown(uid):
+        from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+        from fedisport.config import get_settings
+        from fedisport.db.models import User
+
+        engine = create_async_engine(get_settings().database_url)
+        async with async_sessionmaker(engine)() as s:
+            out = (await s.get(User, uid)).show_temperature
+        await engine.dispose()
+        return out
+
+    uid = anyio.run(seed)
+    login_as(web, uid)
+    page = web.get("/settings").text
+    assert 'id="temperature"' in page and anyio.run(shown, uid) is True  # on by default
+    csrf = page.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+    r = web.post("/settings/temperature", data={"csrf": csrf}, follow_redirects=False)
+    assert r.status_code == 303 and anyio.run(shown, uid) is False
+    web.post("/settings/temperature", data={"csrf": csrf, "show": "yes"})
+    assert anyio.run(shown, uid) is True

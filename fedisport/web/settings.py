@@ -209,6 +209,18 @@ async def save_privacy(
     return RedirectResponse("/settings?saved=privacy#privacy", status_code=303)
 
 
+@router.post("/settings/temperature")
+async def save_temperature(
+    request: Request, db: DB, csrf: Annotated[str, Form()],
+    show: Annotated[str, Form()] = "", uid: int = oidc.RequireUser,
+):  # fmt: skip
+    oidc.check_csrf(request, csrf)
+    user = await db.get(User, uid)
+    user.show_temperature = show == "yes"
+    await db.commit()
+    return RedirectResponse("/settings?saved=temperature#temperature", status_code=303)
+
+
 @router.post("/settings/map-sharing")
 async def save_map_sharing(
     request: Request, db: DB, csrf: Annotated[str, Form()],

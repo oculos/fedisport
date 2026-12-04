@@ -1,6 +1,11 @@
+{% if a.split_choices|length > 1 %}
+<nav class="split-choice" aria-label="Split length">Every
+  {% for k in a.split_choices %}<a href="?splits={{ k }}#splits"{% if k == a.split_km %} aria-current="true" class="current"{% endif %}>{{ k }} km</a>{% if not loop.last %} · {% endif %}{% endfor %}
+</nav>
+{% endif %}
 <table class="splits">
   {% set has_hr = a.splits|selectattr("hr")|list|length > 0 %}
-  <thead><tr><th>Km</th><th>Pace</th>{% if has_hr %}<th>HR</th>{% endif %}<th class="bar-col"></th></tr></thead>
+  <thead><tr><th>Km</th><th>{{ a.split_head }}</th>{% if has_hr %}<th>HR</th>{% endif %}<th class="bar-col"></th></tr></thead>
   <tbody>
   {% for sp in a.splits %}
     <tr{% if sp.fastest %} class="fastest"{% endif %}>

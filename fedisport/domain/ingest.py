@@ -74,12 +74,14 @@ async def accept_upload(
     return UploadResult(row, duplicate=False)
 
 
-def _streams(samples: list[Sample]) -> dict:
-    """Chart data without positions: time, distance, elevation, HR, cadence, power."""
+def _streams(samples: list[Sample], recorded_by: str | None = None) -> dict:
+    """Chart data without positions: time, distance, elevation, HR, cadence, power and
+    temperature, with the device that measured it ("temp_by"). Whether a temperature is
+    worth showing (a watch reads the wrist) is the owner's call, made when it's shown."""
     thin = downsample(samples, step_m=10)
     dist = cumulative_distance(thin)
     t0 = thin[0].time
-    return {
+    out = {
         "t": [round((s.time - t0).total_seconds()) for s in thin],
         "d": [round(d, 1) for d in dist],
         "ele": [None if s.ele is None else round(s.ele, 1) for s in thin],
@@ -87,6 +89,11 @@ def _streams(samples: list[Sample]) -> dict:
         "cad": [s.cadence for s in thin],
         "power": [s.power for s in thin],
     }
+    if any(s.temp is not None for s in thin):
+        out["temp"] = [None if s.temp is None else round(s.temp, 1) for s in thin]
+        if recorded_by:
+            out["temp_by"] = recorded_by
+    return out
 
 
 async def process_source_file(db: AsyncSession, source_file_id: int) -> Activity | None:
@@ -166,7 +173,7 @@ async def process_source_file(db: AsyncSession, source_file_id: int) -> Activity
         route_public=None
         if route is None
         else public_route(parsed.samples, zones, user.privacy_trim_m if user else 0.0),
-        streams=_streams(parsed.samples),
+        streams=_streams(parsed.samples, parsed.recorded_by),
         splits=[
             {"i": x.index, "m": round(x.distance_m, 1), "s": round(x.elapsed_s, 1)}
             for x in s.splits
@@ -246,7 +253,7 @@ async def reprocess_activity(db: AsyncSession, activity: Activity) -> bool:
     activity.route_public = (
         None if route is None else public_route(parsed.samples, zones, user.privacy_trim_m)
     )
-    activity.streams = _streams(parsed.samples)
+    activity.streams = _streams(parsed.samples, parsed.recorded_by)
     activity.splits = [
         {"i": x.index, "m": round(x.distance_m, 1), "s": round(x.elapsed_s, 1)} for x in s.splits
     ]

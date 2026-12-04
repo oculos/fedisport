@@ -89,6 +89,9 @@ class User(Base):
     # "server" (people here only: other servers get the numbers, splits and photos) or
     # "owner" (nobody else, anywhere). See domain/social.py shows_map / federates_map.
     map_audience: Mapped[str] = mapped_column(Text, default="everyone", server_default="everyone")
+    # show the recorded temperature on their activities: a bike computer's reads the air,
+    # a watch's mostly the wrist; the owner knows which they have
+    show_temperature: Mapped[bool] = mapped_column(default=True, server_default="true")
     # in every session cookie; "Sign out everywhere" bumps it, and older sessions end
     session_epoch: Mapped[int] = mapped_column(default=0, server_default="0")
 

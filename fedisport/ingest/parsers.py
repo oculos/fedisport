@@ -160,16 +160,36 @@ def _fit_lap(frame) -> Lap | None:
     )
 
 
+def _device_label(manufacturer, product) -> str | None:
+    """A readable name from the FIT file's creator: garmin/edge_1040 → "Garmin Edge 1040".
+    Only a label: nothing is decided from it."""
+    if not isinstance(manufacturer, str) or not manufacturer:
+        return None
+    maker = manufacturer.replace("_fitness", "").replace("_", " ").title()
+    if not isinstance(product, str) or not product:
+        return maker
+    words = [w.upper() if any(c.isdigit() for c in w) or len(w) <= 3 else w.capitalize()
+             for w in product.replace("_", " ").split()]  # fmt: skip
+    return f"{maker} {' '.join(words)}"[:60]
+
+
 def parse_fit(data: bytes) -> ParsedActivity:
     samples: list[Sample] = []
     sport = sub_sport = None
     device: DeviceTotals | None = None
     utc_offset_min: int | None = None
     laps: list[Lap] = []
+    recorded_by = None
     with fitdecode.FitReader(io.BytesIO(data), check_crc=fitdecode.CrcCheck.WARN) as fit:
         for frame in fit:
             if frame.frame_type != fitdecode.FIT_FRAME_DATA:
                 continue
+            if frame.name == "file_id" and recorded_by is None:
+                recorded_by = _device_label(
+                    frame.get_value("manufacturer", fallback=None),
+                    frame.get_value("garmin_product", fallback=None)
+                    or frame.get_value("product", fallback=None),
+                )
             if frame.name in ("session", "sport"):
                 sport = sport or frame.get_value("sport", fallback=None)
                 sub_sport = sub_sport or frame.get_value("sub_sport", fallback=None)
@@ -213,6 +233,7 @@ def parse_fit(data: bytes) -> ParsedActivity:
                         cadence=frame.get_value("cadence", fallback=None),
                         power=frame.get_value("power", fallback=None),
                         distance=frame.get_value("distance", fallback=None),
+                        temp=_num(frame.get_value("temperature", fallback=None)),
                     ),
                 )
     return ParsedActivity(
@@ -224,6 +245,7 @@ def parse_fit(data: bytes) -> ParsedActivity:
         sub_sport=str(sub_sport) if sub_sport else None,
         utc_offset_min=utc_offset_min,
         laps=sorted(laps, key=lambda lap: lap.start),
+        recorded_by=recorded_by,
     )
 
 
@@ -239,6 +261,13 @@ def _ext_values(extensions) -> dict[str, str]:
             if el.text and el.text.strip():
                 out[tag] = el.text.strip()
     return out
+
+
+def _float(v: str | None) -> float | None:
+    try:
+        return float(v) if v is not None else None
+    except ValueError:
+        return None
 
 
 def _int(v: str | None) -> int | None:
@@ -273,6 +302,7 @@ def parse_gpx(data: bytes) -> ParsedActivity:
                         hr=_int(ext.get("hr")),
                         cadence=_int(ext.get("cad")),
                         power=_int(ext.get("power")),
+                        temp=_float(ext.get("atemp")),
                     ),
                 )
     return ParsedActivity(

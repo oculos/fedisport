@@ -14,6 +14,7 @@ class Sample:
     cadence: int | None = None
     power: int | None = None  # watts
     distance: float | None = None  # cumulative metres, when the device recorded it
+    temp: float | None = None  # °C, as the device measured it
 
     @property
     def has_position(self) -> bool:
@@ -60,6 +61,9 @@ class ParsedActivity:
     sub_sport: str | None = None  # device's own label, e.g. "treadmill"
     utc_offset_min: int | None = None  # local time offset the watch recorded (FIT only)
     laps: list[Lap] = field(default_factory=list)
+    # the device that recorded it, e.g. "Garmin Edge 1040" (FIT only): shown with the
+    # temperature, so people can judge it themselves (a watch reads the wrist)
+    recorded_by: str | None = None
 
 
 class ParseError(ValueError):

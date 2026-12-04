@@ -189,14 +189,14 @@
       </tbody>
     </table>
     {% if a.splits %}
-    <details class="more-splits">
-      <summary>Km splits</summary>
+    <details class="more-splits" id="splits"{% if request and request.query_params.get("splits") %} open{% endif %}>
+      <summary>Splits every {{ a.split_km }} km</summary>
       {% include "_splits_table.html" %}
     </details>
     {% endif %}
   </section>
   {% elif a.splits %}
-  <section class="card">
+  <section class="card" id="splits">
     <h2 class="card-title">Splits</h2>
     {% include "_splits_table.html" %}
   </section>

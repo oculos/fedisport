@@ -909,3 +909,7 @@ img.avatar { object-fit: cover; padding: 0; background: var(--accent-soft); }
 .bulk-actions { display: inline-flex; flex-wrap: wrap; gap: .5rem .9rem; align-items: center; margin-left: auto; }
 .block-list .pick { display: flex; gap: .7rem; align-items: flex-start; min-width: 0; cursor: pointer; }
 .block-list .pick input { margin-top: .3rem; accent-color: var(--accent); flex: none; }
+/* split length choice */
+.split-choice { font-size: .85rem; color: var(--ink-3); margin: 0 0 .5rem; }
+.split-choice a { font-weight: 600; }
+.split-choice a.current { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }

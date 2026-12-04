@@ -79,9 +79,34 @@ def _line(xs: list[float], ys: list[float | None], lo: float, hi: float) -> str:
     return " ".join(parts)
 
 
-def stream_charts(streams: dict, sport: str) -> dict | None:
-    """Elevation, heart rate and pace/speed over distance, as SVG paths plus the thinned
-    numbers the crosshair needs. None when there's nothing worth charting."""
+def _buckets(values: list, idx: list[int], keep=lambda v: v is not None) -> list[float | None]:
+    """The mean of each stretch between thinned points, not just the sample at the point:
+    power and cadence jump from second to second, and one sample in thirty is noise."""
+    out, start = [], 0
+    for i in idx:
+        vals = [v for v in values[start : i + 1] if keep(v)]
+        out.append(sum(vals) / len(vals) if vals else None)
+        start = i + 1
+    return out
+
+
+def _time_mean(values: list, t: list, keep=lambda v: v is not None) -> float | None:
+    """The average over time. The chart data has a point every 10 m, not every second, so
+    a plain mean counts fast stretches more than slow climbs (93 W became 107 W)."""
+    num = den = 0.0
+    for i in range(1, min(len(values), len(t))):
+        v, dt = values[i], t[i] - t[i - 1]
+        if keep(v) and 0 < dt <= 60:  # a long gap is a pause, not a minute of this value
+            num += v * dt
+            den += dt
+    return num / den if den else None
+
+
+def stream_charts(streams: dict, sport: str, avg_power: float | None = None,
+                  show_temp: bool = True) -> dict | None:  # fmt: skip
+    """Elevation, heart rate, pace/speed, power, cadence (rides) and temperature over
+    distance, as SVG paths plus the thinned numbers the crosshair needs. None when there's
+    nothing worth charting. show_temp: the owner's setting (a watch reads the wrist)."""
     from fedisport.domain import sports
     from fedisport.web.routeviz import percentile, rate_label, smoothed_speeds
 
@@ -143,8 +168,11 @@ def stream_charts(streams: dict, sport: str) -> dict | None:
         speeds = smoothed_speeds(d, t)
         moving = sorted(v for v in speeds if v and v >= 0.5)
         if len(moving) >= 10:
-            # clamp to the 2nd–98th percentile: stops and GPS spikes don't squash the scale
-            lo, hi = percentile(moving, 0.02), percentile(moving, 0.98)
+            # pace: clamp to the 2nd–98th percentile, so stops and GPS spikes don't squash
+            # the scale. Speed: a ride's fast stretches (descents) are the point, so only
+            # the very top is cut, against GPS spikes; 98% capped a ride at 34 km/h.
+            lo = percentile(moving, 0.02)
+            hi = percentile(moving, 0.998 if rate == "speed" else 0.98)
             ys = [speeds[i] if speeds[i] and speeds[i] >= 0.5 else None for i in idx]
             charts.append(
                 {
@@ -158,6 +186,71 @@ def stream_charts(streams: dict, sport: str) -> dict | None:
             )
             data["v"] = [None if v is None else round(v, 3) for v in ys]
             data["rate"] = rate
+
+    power = streams.get("power") or []
+    if len(power) == len(d) and sum(1 for v in power if v) >= 10:
+        vals = [v for v in power if v is not None]
+        top = max(vals)
+        avg = _time_mean(power, t) if len(t) == len(d) else None  # with the zeros, as devices do
+        avg = avg if avg is not None else sum(vals) / len(vals)
+        if avg_power:  # from every second of the file, as the device counts it (10 m
+            avg = avg_power  # samples leave out time standing still: 108 W, not 94)
+        ys = _buckets(power, idx)
+        hi = max(1.0, percentile(sorted(v for v in ys if v is not None), 0.995) * 1.05)
+        avg_y = CHART_H - 6 - min(avg, hi) / hi * (CHART_H - 12)
+        charts.append(
+            {
+                "key": "power",
+                "title": "Power",
+                "path": _line(xs, ys, 0, hi),
+                "avg_y": round(avg_y, 1),
+                "top": f"{hi:.0f} W",
+                "bottom": "0 W",
+                "summary": f"avg {avg:.0f} · max {top:.0f} W",
+            }
+        )
+        data["power"] = [None if v is None else round(v) for v in ys]
+
+    cad = streams.get("cad") or []
+    if "bike" in sports.get(sport).gear_types and len(cad) == len(d):
+        pedalling = [v for v in cad if v]
+        if len(pedalling) >= 10:
+            avg = (_time_mean(cad, t, keep=bool) if len(t) == len(d) else None) or (
+                sum(pedalling) / len(pedalling)
+            )  # coasting left out, as devices do
+            ys = _buckets(cad, idx, keep=bool)
+            ordered = sorted(pedalling)
+            lo, hi = percentile(ordered, 0.02), percentile(ordered, 0.995)
+            charts.append(
+                {
+                    "key": "cad",
+                    "title": "Cadence",
+                    "path": _line(xs, ys, lo - 5, hi + 5),
+                    "top": f"{hi + 5:.0f} rpm",
+                    "bottom": f"{max(0, lo - 5):.0f} rpm",
+                    "summary": f"avg {avg:.0f} rpm, while pedalling",
+                }
+            )
+            data["cad"] = [None if v is None else round(v) for v in ys]
+
+    temp = streams.get("temp") or []
+    temps = [v for v in temp if v is not None]
+    if show_temp and len(temp) == len(d) and len(temps) >= 10:
+        lo, hi = min(temps), max(temps)
+        t_avg = (_time_mean(temp, t) if len(t) == len(d) else None) or sum(temps) / len(temps)
+        ys = _buckets(temp, idx)
+        charts.append(
+            {
+                "key": "temp",
+                "title": "Temperature",
+                "path": _line(xs, ys, lo - 1, hi + 1),
+                "top": f"{hi:.0f} °C",
+                "bottom": f"{lo:.0f} °C",
+                "summary": f"{lo:.0f}–{hi:.0f} °C, avg {t_avg:.0f}"
+                + (f" · measured by {streams['temp_by']}" if streams.get("temp_by") else ""),
+            }
+        )
+        data["temp"] = [None if v is None else round(v, 1) for v in ys]
     if not charts:
         return None
     return {"charts": charts, "data": data, "axis_km": _axis_ticks(total)}

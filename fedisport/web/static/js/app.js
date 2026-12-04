@@ -99,6 +99,9 @@
       if (data.ele && data.ele[i] != null) parts.push(data.ele[i] + " m");
       if (data.hr && data.hr[i] != null) parts.push(data.hr[i] + " bpm");
       if (data.v) { var r = rateText(data.rate, data.v[i]); if (r) parts.push(r); }
+      if (data.power && data.power[i] != null) parts.push(data.power[i] + " W");
+      if (data.cad && data.cad[i] != null) parts.push(data.cad[i] + " rpm");
+      if (data.temp && data.temp[i] != null) parts.push(data.temp[i] + " °C");
       if (readout) readout.textContent = parts.join(" · ");
       if (dot && track.length) {
         var inside = km >= track[0][0] && km <= track[track.length - 1][0];

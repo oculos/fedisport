@@ -59,18 +59,55 @@ def _split_hr(splits: list[dict], streams: dict) -> list[int | None]:
     return out
 
 
-def split_rows(splits: list[dict], streams: dict | None = None) -> list[dict]:
-    """splits: [{"m": metres, "s": seconds}] → rows with pace, avg HR and a relative bar."""
+SPLIT_KM = (1, 2, 5, 10)  # the lengths to choose from
+
+
+def default_split_km(sport: str) -> int:
+    """Kilometre splits on foot; on a bike they come every couple of minutes, so 5."""
+    return 5 if sports.get(sport).rate == "speed" else 1
+
+
+def splits_every(streams: dict, step_m: float) -> list[dict]:
+    """Splits of any length from the chart data: [{"m", "s"}], the last one partial.
+    (Kilometre splits come from the full-resolution track at upload; these are as close
+    as 10-metre samples allow, which is well within a second at any length.)"""
+    d, t = streams.get("d") or [], streams.get("t") or []
+    if len(d) < 2 or len(d) != len(t) or d[-1] < step_m:
+        return []
+    out, mark, t_prev, d_prev = [], step_m, 0.0, 0.0
+    for i in range(1, len(d)):
+        while d[i] >= mark:
+            f = (mark - d[i - 1]) / ((d[i] - d[i - 1]) or 1)
+            at = t[i - 1] + f * (t[i] - t[i - 1])
+            out.append({"m": round(mark - d_prev, 1), "s": round(at - t_prev, 1)})
+            t_prev, d_prev, mark = at, mark, mark + step_m
+    if d[-1] - d_prev >= 50:  # what's left past the last whole split
+        out.append({"m": round(d[-1] - d_prev, 1), "s": round(t[-1] - t_prev, 1)})
+    return out
+
+
+def split_rows(splits: list[dict], streams: dict | None = None, sport: str = "run",
+               split_km: int = 1) -> list[dict]:  # fmt: skip
+    """splits: [{"m": metres, "s": seconds}] → rows with pace (speed on a bike), avg HR
+    and a relative bar."""
     if not splits:
         return []
     hrs = _split_hr(splits, streams or {})
+    step = split_km * 1000
+    speed = sports.get(sport).rate == "speed"
     paces = [sp["s"] / (sp["m"] / 1000) for sp in splits]
-    full = [p for sp, p in zip(splits, paces, strict=True) if sp["m"] >= 1000] or paces
+    full = [p for sp, p in zip(splits, paces, strict=True) if sp["m"] >= step * 0.999] or paces
     fastest, slowest = min(full), max(paces)
+    done = 0.0
+    labels = []
+    for sp in splits:
+        done += sp["m"]
+        labels.append(f"{round(done / 1000):g}" if sp["m"] >= step * 0.999
+                      else f"{done / 1000:.1f}")  # fmt: skip
     return [
         {
-            "label": str(i) if sp["m"] >= 1000 else f"{sp['m'] / 1000:.1f}",
-            "pace": fmt.pace(p),
+            "label": labels[i - 1],
+            "pace": f"{3600 / p:.1f}" if speed else fmt.pace(p),
             # faster is longer, scaled into 35–100 so slow splits stay visible
             "bar": round(35 + 65 * (slowest - p) / ((slowest - fastest) or 1), 1),
             "fastest": p == fastest and len(splits) > 1,
@@ -163,6 +200,9 @@ def activity_view(
     privacy: str | None,  # "trimmed" | "exposed" (owner only) | None
     laps: list[dict] | None = None,
     show_health: bool = False,
+    split_km: int = 1,
+    avg_power: float | None = None,
+    show_temperature: bool = True,
 ) -> dict:
     """show_health: heart rate is health data (a GDPR special category), so it's the
     owner's only. It's dropped here, before tiles, charts, splits and laps are built,
@@ -181,8 +221,14 @@ def activity_view(
         "tiles": stat_tiles(sport, distance_m, moving_s, elevation_gain_m, avg_hr),
         "route": None if indoor or not route_view.outline else route_view,
         "privacy": privacy,
-        "charts": charts.stream_charts(streams, sport),
-        "splits": split_rows(splits, streams),
+        "charts": charts.stream_charts(streams, sport, avg_power, show_temperature),
+        "splits": split_rows(splits, streams, sport, split_km),
+        "split_km": split_km,
+        "split_head": "km/h" if sports.get(sport).rate == "speed" else "Pace",
+        # the lengths that give at least two splits; none to choose from without a track
+        "split_choices": [k for k in SPLIT_KM if (distance_m or 0) >= 2 * k * 1000]
+        if len(streams.get("d") or []) > 1
+        else [],
         "laps": lap_rows(laps, sport, show_health),
         # tell the owner who sees it (needless on an activity only they can see)
         "health_private": show_health and has_hr and visibility != "private",
