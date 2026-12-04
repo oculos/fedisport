@@ -25,6 +25,10 @@
     <ul class="block-list">{% for b in moderated %}<li><span><strong>{{ b.domain }}</strong> <em class="rec">{{ severities[b.severity] }}</em>{% if b.comment %} <small>{{ b.comment }}</small>{% endif %}</span></li>{% endfor %}</ul>
   </section>
   {% endif %}
+  <section class="card">
+    <h2 class="card-title">Built with</h2>
+    <p class="hint">Fedisport is free software under the <a href="https://www.gnu.org/licenses/agpl-3.0.html" rel="noopener">GNU AGPL, version 3</a>: get its <a href="{{ source_url }}" rel="noopener">source code</a>. It stands on other people's free software: Python, FastAPI, SQLAlchemy, PostgreSQL and PostGIS, Procrastinate, Keycloak, htmx, MapLibre and Protomaps, among <a href="https://docs.fedisport.org/credits/" rel="noopener">many others</a>. Map data © <a href="https://www.openstreetmap.org/copyright" rel="noopener">OpenStreetMap contributors</a>.</p>
+  </section>
   <p class="hint">{% if site.registrations == "open" %}Anyone can <a href="/join">join</a>.{% elif site.registrations == "approval" %}You can <a href="/join">ask to join</a>; the admins approve new accounts.{% else %}Joining is by invitation.{% endif %} Fedisport is free software; your activities stay on this server.</p>
 </section>
 {% endblock %}

@@ -14,6 +14,7 @@ from markupsafe import Markup, escape
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fedisport.auth import oidc
+from fedisport.config import get_settings
 from fedisport.db import get_sessionmaker
 from fedisport.db.models import User
 from fedisport.domain import format as fmt
@@ -84,6 +85,7 @@ def render(request: Request, name: str, ctx: dict, user: User | None = None, sta
         "csrf": oidc.csrf_token(request),
         "theme": theme_for(request, user),
         "path": request.url.path,
+        "source_url": get_settings().source_url,
         "follow_requests": getattr(request.state, "follow_requests", 0),
         "notifications": getattr(request.state, "notifications", 0),
         "garmin_waiting": getattr(request.state, "garmin_waiting", 0),

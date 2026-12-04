@@ -4,7 +4,7 @@ site_description: Using Fedisport, and running a Fedisport server.
 repo_url: https://github.com/oculos/fedisport
 repo_name: oculos/fedisport
 edit_uri: edit/main/docs/
-copyright: Fedisport is free software (MIT). <a href="https://joinfedisport.org">joinfedisport.org</a>
+copyright: Fedisport is free software (AGPL-3.0). <a href="https://joinfedisport.org">joinfedisport.org</a>
 theme:
   name: material
   font: false  # no Google Fonts: the system font, nothing fetched elsewhere
@@ -64,3 +64,4 @@ nav:
       - Backups: admin/backups.md
       - Upgrading: admin/upgrading.md
       - The Fedisport network: admin/network.md
+  - Credits: credits.md

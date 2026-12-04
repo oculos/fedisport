@@ -3,6 +3,15 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org/); before
 1.0, a minor version may need steps on upgrade, and its notes say so.
 
+## Unreleased
+
+- **Licence: Fedisport is now under the GNU AGPL, version 3 or later** (it was MIT). You can
+  still use, change and share it freely; if you run a changed version for other people, you
+  must offer them its source code. Releases up to 0.1.6 stay available under MIT.
+- Every page links to the source code, and the new `FEDISPORT_SOURCE_URL` setting says where
+  (set it if you run a changed version). The About page credits the software Fedisport is
+  built on, and the documentation has a full Credits page.
+
 ## 0.1.6 (2026-12-05)
 
 - Small version fix

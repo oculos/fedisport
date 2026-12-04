@@ -10,6 +10,7 @@ Everything is set in `.env` (or a ConfigMap and Secret on Kubernetes).
 | `FEDISPORT_DOMAIN` | | the server's name; people are `@name@domain` |
 | `FEDISPORT_PUBLIC_URL` | | where browsers reach it, `https://domain` |
 | `FEDISPORT_NAME` | `Fedisport` | the name until an admin sets one in Admin → Site |
+| `FEDISPORT_SOURCE_URL` | `https://github.com/oculos/fedisport` | where every page's "Source code" link goes. If you run a changed Fedisport, the AGPL asks you to offer your users its source: point this at where you publish your changes |
 | `FEDISPORT_KEY_ENCRYPTION_KEY` | | encrypts stored files and keys; **never lose or change it** |
 | `FEDISPORT_SESSION_SECRET` | | signs sign-in cookies |
 | `POSTGRES_PASSWORD` | | the database password |

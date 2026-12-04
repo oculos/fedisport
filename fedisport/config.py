@@ -89,6 +89,9 @@ class Settings(BaseSettings):
     # opt-in registry live; FEDISPORT_UPDATE_CHECK=false stops the check
     hub_url: str = "https://api.joinfedisport.org"
     update_check: bool = True
+    # where people can get this server's source code (AGPL-3.0, section 13). If you run
+    # a changed Fedisport, point this at where your changes are published.
+    source_url: str = "https://github.com/oculos/fedisport"
     inbox_per_minute: int = 300
     key_fetches_per_minute: int = 30
 

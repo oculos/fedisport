@@ -1,9 +1,9 @@
 [project]
 name = "fedisport"
-version = "0.1.6"
+version = "0.1.7"
 description = "A federated, self-owned home for your sport activities"
 readme = "README.md"
-license = "MIT"
+license = "AGPL-3.0-or-later"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115",

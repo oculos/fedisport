@@ -40,5 +40,5 @@ Not in public issues: see [SECURITY.md](SECURITY.md).
 
 ## Licence
 
-By contributing you agree your contribution is released under the MIT licence of this
-project.
+By contributing you agree your contribution is released under this project's licence,
+the GNU Affero General Public License, version 3 or later (AGPL-3.0-or-later).

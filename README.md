@@ -209,4 +209,21 @@ with `pg_restore -d fedisport --clean --if-exists` and `stage/keycloak.dump` wit
 (Snapshots from before the move off `start-dev` have `keycloak-data.tar` instead:
 untar it into the `keycloak-data` volume.)
 
-License: MIT (see LICENSE). The font (Inter, OFL) and map libraries (MapLibre, Protomaps, go-pmtiles; BSD) fetched by scripts/fetch_map_assets.py keep their own licences, and their licence files come along with them.
+## Licence
+
+Fedisport is free software under the GNU Affero General Public License, version 3 or
+later (see [LICENSE](LICENSE)). You may use, change and share it; if you run a changed
+version for other people, you must offer them its source code too, under the same
+licence. Point `FEDISPORT_SOURCE_URL` at where your changes are published: every page
+links to it.
+
+Fedisport comes with no warranty, and its authors accept no liability for its use (see
+sections 15 and 16 of the licence).
+
+## Credits
+
+Fedisport is built on other people's free software and open data; the full list is in
+[docs/credits.md](docs/credits.md). Map data © OpenStreetMap contributors (ODbL). The
+fonts (Inter, Noto Sans; OFL) and map libraries (MapLibre, Protomaps, go-pmtiles; BSD)
+fetched by scripts/fetch_map_assets.py keep their own licences, and their licence files
+come along with them.
