@@ -3,6 +3,10 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org/); before
 1.0, a minor version may need steps on upgrade, and its notes say so.
 
+## 0.1.6 (2026-12-05)
+
+- Small version fix
+
 ## 0.1.5 (2026-12-05)
 
 - **Rides:**
