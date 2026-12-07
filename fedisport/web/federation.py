@@ -141,16 +141,40 @@ async def _count(db, user, kind: str) -> int:
     )
 
 
+# A boost also makes every server look its author up again (Mastodon refreshes an account
+# it hasn't checked for a day): WebFinger, the actor, then its followers, following and
+# outbox, 175 times each within 13 s on fedisport.no. The person is looked up every time,
+# so a suspension, a deletion or a change of privacy takes effect at once; the counts and
+# the outbox are kept a minute per process, well inside the five minutes the response
+# lets other servers keep them anyway.
+COLLECTION_CACHE_S = 60.0
+_collections: dict[tuple[int, str], tuple[float, dict]] = {}
+
+
+async def _collection_doc(db, user: User, collection: str, page: bool) -> dict:
+    import time
+
+    key, now = (user.id, f"{collection}:{page}"), time.monotonic()
+    hit = _collections.get(key)
+    if hit is not None and hit[0] > now:
+        return hit[1]
+    if collection == "outbox":
+        doc = await notes.outbox(db, user, page=page)
+    else:
+        uri = f"{publish.social.actor_uri(user.username)}/{collection}"
+        doc = publish.collection(uri, await _count(db, user, collection))
+    if len(_collections) > 1000:
+        _collections.clear()
+    _collections[key] = (now + COLLECTION_CACHE_S, doc)
+    return doc
+
+
 @router.get("/users/{username}/{collection}")
 async def person_collection(request: Request, db: DB, username: str, collection: str):
     user = await publish.by_username(db, username)
     if user is None or collection not in ("outbox", "followers", "following"):
         raise HTTPException(404)
-    if collection == "outbox":
-        return ap(await notes.outbox(db, user, page="page" in request.query_params))
-    uri = f"{publish.social.actor_uri(user.username)}/{collection}"
-    total = 0 if collection == "outbox" else await _count(db, user, collection)
-    return ap(publish.collection(uri, total))
+    return ap(await _collection_doc(db, user, collection, "page" in request.query_params))
 
 
 # --- inboxes ------------------------------------------------------------------------------

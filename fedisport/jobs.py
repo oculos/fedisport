@@ -375,11 +375,12 @@ async def sync_activity(activity_id: int) -> None:
 
 
 @app.task(name="federation.retract", queue="federation_out", retry=RETRY)
-async def retract_activity(owner_id: int, activity_id: int, visibility: str) -> None:
+async def retract_activity(owner_id: int, activity_id: int, visibility: str,
+                           reached: list[str] | None = None) -> None:  # fmt: skip
     from fedisport.federation import notes
 
     async with get_sessionmaker()() as db:
-        await notes.retract(db, owner_id, activity_id, visibility)
+        await notes.retract(db, owner_id, activity_id, visibility, reached or ())
 
 
 @app.task(name="federation.backfill", queue="federation_out", retry=RETRY)
@@ -561,10 +562,10 @@ async def enqueue_sync(activity_id: int) -> None:
     await _defer(sync_activity, activity_id=activity_id)
 
 
-async def enqueue_retract(owner_id: int, activity_id: int, visibility: str) -> None:
-    await _defer(
-        retract_activity, owner_id=owner_id, activity_id=activity_id, visibility=visibility
-    )
+async def enqueue_retract(owner_id: int, activity_id: int, visibility: str,
+                          reached: list[str] | None = None) -> None:  # fmt: skip
+    await _defer(retract_activity, owner_id=owner_id, activity_id=activity_id,
+                 visibility=visibility, reached=reached or [])  # fmt: skip
 
 
 async def enqueue_backfill(actor_id: int, user_id: int) -> None:

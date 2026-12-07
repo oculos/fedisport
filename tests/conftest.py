@@ -19,6 +19,16 @@ from fedisport.devdata import sample_run  # noqa: E402
 from fedisport.ingest.model import Sample  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _no_collection_cache(monkeypatch):
+    """Live followers/following/outbox in tests, which change them and look at once; the
+    minute's cache in production has its own test."""
+    from fedisport.web import federation
+
+    monkeypatch.setattr(federation, "COLLECTION_CACHE_S", 0.0)
+    federation._collections.clear()
+
+
 @pytest.fixture
 def run():
     return sample_run()

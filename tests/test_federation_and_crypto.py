@@ -140,3 +140,47 @@ def test_new_env_makes_a_complete_env_with_fresh_secrets(capsys):
         "FEDISPORT_OIDC_CLIENT_SECRET",
     ):
         assert len(lines[key]) >= 32 and f"{key}={lines[key]}" not in second
+
+
+def test_no_link_in_the_text_when_the_page_is_closed():
+    """Mastodon fetches a link in the text for a preview card, every server at once: only
+    link the page when strangers can open it. The Note keeps its url either way."""
+    opened = build_note(workout(), "public")
+    assert '<a href="https://fedisports.no/@francis/workouts/1">' in opened["content"]
+    closed = build_note(workout(page_url=None), "public")
+    assert "<a " not in closed["content"]
+    assert closed["url"] == closed["id"]
+
+
+def test_person_collections_kept_a_minute(monkeypatch):
+    """A boost brings every server for the author's followers, following and outbox:
+    built once a minute per process, not each time."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from fedisport.web import federation
+
+    monkeypatch.setattr(federation, "COLLECTION_CACHE_S", 60.0)
+    calls = []
+
+    async def outbox(db, user, page):
+        calls.append(page)
+        return {"type": "OrderedCollection", "page": page}
+
+    monkeypatch.setattr(federation.notes, "outbox", outbox)
+    user = SimpleNamespace(id=4242, username="crowd")
+
+    async def go():
+        for _ in range(5):
+            await federation._collection_doc(None, user, "outbox", False)
+        await federation._collection_doc(None, user, "outbox", True)
+
+    asyncio.run(go())
+    assert calls == [False, True]
+
+
+def test_an_edit_says_when():
+    """Mastodon applies an Update only when the Note says when it changed."""
+    assert "updated" not in build_note(workout(), "public")
+    when = datetime(2026, 12, 6, 11, 0, tzinfo=UTC)
+    assert build_note(workout(updated=when), "public")["updated"] == "2026-12-06T11:00:00Z"

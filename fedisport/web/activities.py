@@ -224,12 +224,15 @@ async def remove_activity(
         request.session["flash"] = ["Tick the box to delete it with its comments and likes"]
         return RedirectResponse(f"/activities/{a.id}/edit", status_code=303)
     sent = a.federated_visibility
+    from fedisport.federation import notes
+
+    reached = await notes.reached_inboxes(db, a.id) if sent else []  # before they go with it
     await delete_activity(db, a)
     await db.commit()
     if sent:
         from fedisport import jobs
 
-        await jobs.enqueue_retract(uid, activity_id, sent)
+        await jobs.enqueue_retract(uid, activity_id, sent, reached)
     return RedirectResponse("/you", status_code=303)
 
 

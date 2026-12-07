@@ -6317,3 +6317,90 @@ def test_the_owner_turns_the_temperature_off_in_settings(web):
     assert r.status_code == 303 and anyio.run(shown, uid) is False
     web.post("/settings/temperature", data={"csrf": csrf, "show": "yes"})
     assert anyio.run(shown, uid) is True
+
+
+def test_edits_reach_those_who_boosted_liked_or_commented(web, monkeypatch):
+    """Like Mastodon: an edit (or a deletion) goes to followers' servers and to the servers
+    of everyone who boosted, liked or commented, with the Note's `updated`, without which
+    Mastodon drops an edit. A new photo is an edit."""
+    import anyio
+
+    from fedisport import db as dbmod
+    from fedisport import jobs
+    from fedisport.config import get_settings
+    from fedisport.db.models import Activity, Boost
+    from fedisport.federation import fetch, notes
+
+    from .conftest import make_jpeg
+
+    ids = anyio.run(_seed_fed)
+    far = _FarServer()
+    monkeypatch.setattr(fetch, "get_json", far.get_json)
+    sent, synced = [], []
+
+    async def capture(inbox, activity, sender_id):
+        sent.append((inbox, activity))
+
+    async def queued(*args):
+        synced.append(args[0])
+
+    monkeypatch.setattr(jobs, "enqueue_delivery", capture)
+    monkeypatch.setattr(jobs, "enqueue_welcome", queued)
+    base = get_settings().public_url
+    follow = {"id": "https://far.example/f/ed", "type": "Follow", "actor": far.uri,
+              "object": f"{base}/users/fed_open"}  # fmt: skip
+    far.post(web, "/inbox", follow)  # rita follows; max on masto.example doesn't
+    acts = anyio.run(_activities_for, ids["fed_open"])
+    note = f"{base}/activities/{acts['pub']}"
+
+    async def sync(change=None):
+        async with dbmod.get_sessionmaker()() as s:
+            if change:
+                a = await s.get(Activity, acts["pub"])
+                for k, v in change.items():
+                    setattr(a, k, v)
+            r = await notes.sync(s, acts["pub"])
+            await s.commit()
+            return r
+
+    async def boosts():
+        from sqlalchemy import func as _func
+        from sqlalchemy import select as _select
+
+        async with dbmod.get_sessionmaker()() as s:
+            return await s.scalar(_select(_func.count(Boost.id)))
+
+    assert anyio.run(sync) == "Create"
+    assert "updated" not in sent.pop()[1]["object"]  # not edited: no "Edited" mark
+
+    masto = {"key": _masto_key(), "key_id": far.masto["publicKey"]["id"]}
+    boost = {"id": "https://masto.example/users/max/statuses/1/activity", "type": "Announce",
+             "actor": far.masto["id"], "object": note,
+             "to": ["https://www.w3.org/ns/activitystreams#Public"]}  # fmt: skip
+    assert far.post(web, "/inbox", boost, **masto).status_code == 202
+    assert far.post(web, "/inbox", boost, **masto).status_code == 202  # once is enough
+    assert anyio.run(boosts) == 1
+    sent.clear()
+
+    assert anyio.run(sync, {"title": "Fedrun renamed"}) == "Update"
+    to = {inbox: act for inbox, act in sent}
+    assert set(to) == {"https://far.example/inbox", "https://masto.example/users/max/inbox"}
+    edited = to["https://masto.example/users/max/inbox"]["object"]
+    assert edited["workout"]["name"] == "Fedrun renamed" and edited["updated"] > edited["published"]
+    fetched = web.get(f"/activities/{acts['pub']}", headers={"Accept": "application/activity+json"})
+    assert fetched.json()["updated"] == edited["updated"]  # a fetch says the same
+
+    # a new photo is an edit: the activity is synced again
+    synced.clear()
+    monkeypatch.setattr(jobs, "enqueue_sync", queued)
+    login_as(web, ids["fed_open"])
+    r = web.post(f"/activities/{acts['pub']}/photos", data={"csrf": _token(web)},
+                 files={"photos": ("p.jpg", make_jpeg(), "image/jpeg")})  # fmt: skip
+    assert r.status_code == 200 and synced == [acts["pub"]]  # back on the edit page
+
+    undo = {"id": boost["id"] + "#undo", "type": "Undo", "actor": far.masto["id"], "object": boost}
+    assert far.post(web, "/inbox", undo, **masto).status_code == 202
+    assert anyio.run(boosts) == 0
+    sent.clear()
+    assert anyio.run(sync, {"title": "Fedrun again"}) == "Update"
+    assert [inbox for inbox, _ in sent] == ["https://far.example/inbox"]

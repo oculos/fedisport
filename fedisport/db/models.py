@@ -246,6 +246,9 @@ class Activity(Base):
     # what followers' servers currently hold (federation/notes.py); NULL: nothing sent
     federated_visibility: Mapped[str | None] = mapped_column(Text)
     federated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # when other servers were last sent a change to it: the Note's `updated`, without
+    # which Mastodon ignores an edit
+    edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     splits: Mapped[list | None] = mapped_column(JSONB)
     # the device's laps (domain/laps.py); NULL = not read from the original yet
     laps: Mapped[list | None] = mapped_column(JSONB)
@@ -486,6 +489,20 @@ class Like(Base):
     activity_id: Mapped[int] = mapped_column(ForeignKey("activities.id", ondelete="CASCADE"))
     actor_id: Mapped[int] = mapped_column(ForeignKey("actors.id", ondelete="CASCADE"))
     ap_id: Mapped[str | None] = mapped_column(Text, unique=True)  # the Like activity (M3)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Boost(Base):
+    """Someone elsewhere boosted (Announced) an activity: an edit or a deletion goes to
+    their server too, as Mastodon does for reblogs."""
+
+    __tablename__ = "boosts"
+    __table_args__ = (UniqueConstraint("activity_id", "actor_id", name="boosts_once"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    activity_id: Mapped[int] = mapped_column(ForeignKey("activities.id", ondelete="CASCADE"))
+    actor_id: Mapped[int] = mapped_column(ForeignKey("actors.id", ondelete="CASCADE"))
+    ap_id: Mapped[str | None] = mapped_column(Text, unique=True)  # the Announce activity
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

@@ -8,6 +8,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import extract, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only
 from starlette.middleware.sessions import SessionMiddleware
 
 from fedisport.auth import oidc
@@ -581,6 +582,7 @@ def create_app(with_queue: bool = True) -> FastAPI:
                 )
                 .join(User, User.id == Activity.user_id)
                 .where(Activity.id == activity_id)
+                .execution_options(populate_existing=True)  # after a light load of it
             )
         ).one_or_none()
 
@@ -591,11 +593,23 @@ def create_app(with_queue: bool = True) -> FastAPI:
         if fed.wants_activitypub(request):  # another server fetching the Note
             return await fed.activity_object(request, db, activity_id)
         viewer = await oidc.current_user(request, db)
+        # who may see it first, from the light columns: the whole row (streams, both
+        # routes) costs ~20 ms, and link-preview crawlers come by the hundred after a boost
+        light = (
+            await db.execute(
+                select(Activity, User)
+                .options(load_only(Activity.id, Activity.user_id, Activity.visibility))
+                .join(User, User.id == Activity.user_id)
+                .where(Activity.id == activity_id)
+            )
+        ).one_or_none()
+        if light is None:
+            raise HTTPException(404)
+        acc = await social.access(db, viewer, light[1])
+        if not social.can_see(light[0], light[1], acc):
+            raise HTTPException(404)
         row = await _activity_row(db, activity_id)
         if row is None:
-            raise HTTPException(404)
-        acc = await social.access(db, viewer, row[1])
-        if not social.can_see(row[0], row[1], acc):
             raise HTTPException(404)
         return await _activity_response(request, db, row, viewer, acc.is_owner)
 

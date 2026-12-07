@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from fedisport.config import get_settings
-from fedisport.db.models import Activity, Actor, Follow, User
+from fedisport.db.models import Activity, Actor, Boost, Comment, Follow, Like, User
 from fedisport.domain import social
 from fedisport.domain.privacy import parse_linestring_m
 from fedisport.federation import publish
@@ -165,7 +165,9 @@ def note(a: Activity, owner: User, photos: tuple = ()) -> dict:
     me = social.actor_uri(owner.username)
     w = WorkoutPublic(
         note_id=note_id(a),
-        page_url=note_id(a),
+        # every server that gets the Note fetches a link in it for a preview card (178 on
+        # one boost): only link the page when a stranger may open it
+        page_url=note_id(a) if social.can_see(a, owner, social.Access()) else None,
         actor_id=me,
         followers_id=f"{me}/followers",
         detail_id=f"{note_id(a)}/detail",
@@ -185,6 +187,7 @@ def note(a: Activity, owner: User, photos: tuple = ()) -> dict:
         comment_policy=a.comment_policy,
         replies_id=f"{note_id(a)}/replies",
         likes_id=f"{note_id(a)}/likes",
+        updated=a.edited_at,
     )
     return build_note(w, vis)
 
@@ -238,10 +241,31 @@ async def follower_inboxes(db: AsyncSession, owner: User) -> list[str]:
     return sorted({shared or inbox for shared, inbox in rows.all()})
 
 
-async def _deliver(db: AsyncSession, owner: User, activity: dict) -> int:
+async def reached_inboxes(db: AsyncSession, activity_id: int) -> list[str]:
+    """The servers of everyone elsewhere who boosted, liked or commented on it: they hold
+    a copy too, so an edit or a deletion goes to them as well as to followers (what
+    Mastodon does for its own posts)."""
+    from sqlalchemy import union
+
+    who = union(
+        select(Boost.actor_id).where(Boost.activity_id == activity_id),
+        select(Like.actor_id).where(Like.activity_id == activity_id),
+        select(Comment.author_id).where(Comment.activity_id == activity_id),
+    )
+    rows = await db.execute(
+        select(Actor.shared_inbox, Actor.inbox).where(
+            Actor.id.in_(select(who.subquery().c[0])),
+            Actor.user_id.is_(None),
+            Actor.suspended_at.is_(None),
+        )
+    )
+    return sorted({shared or inbox for shared, inbox in rows.all()})
+
+
+async def _deliver(db: AsyncSession, owner: User, activity: dict, also=()) -> int:
     from fedisport import jobs
 
-    inboxes = await follower_inboxes(db, owner)
+    inboxes = sorted(set(await follower_inboxes(db, owner)) | set(also))
     for inbox in inboxes:
         await jobs.enqueue_delivery(inbox, activity, owner.id)
     return len(inboxes)
@@ -262,10 +286,13 @@ async def sync(db: AsyncSession, activity_id: int) -> str | None:
         await _deliver(db, owner, create(await note_for(db, a, owner)))
         sent = "Create"
     elif want and had:
-        await _deliver(db, owner, update(await note_for(db, a, owner)))
+        a.edited_at = datetime.now(UTC)
+        reached = await reached_inboxes(db, a.id)
+        await _deliver(db, owner, update(await note_for(db, a, owner)), reached)
+        forget_note(a.id)  # the copy kept for fetches lacks the new `updated`
         sent = "Update"
     elif had and not want:
-        await _deliver(db, owner, delete(owner, a.id, had))
+        await _deliver(db, owner, delete(owner, a.id, had), await reached_inboxes(db, a.id))
         sent = "Delete"
     if sent:
         a.federated_visibility = want
@@ -289,11 +316,13 @@ async def recently_sent(db: AsyncSession, owner: User, limit: int = 100) -> list
     )
 
 
-async def retract(db: AsyncSession, owner_id: int, activity_id: int, visibility: str) -> None:
-    """An activity that was sent is gone: tell the same servers."""
+async def retract(db: AsyncSession, owner_id: int, activity_id: int, visibility: str,
+                  reached=()) -> None:  # fmt: skip
+    """An activity that was sent is gone: tell the same servers. reached: the servers
+    of those who boosted, liked or commented, found before it (and they) went."""
     owner = await db.get(User, owner_id)
     if owner is not None:
-        await _deliver(db, owner, delete(owner, activity_id, visibility))
+        await _deliver(db, owner, delete(owner, activity_id, visibility), reached)
 
 
 async def may_fetch(db: AsyncSession, a: Activity, owner: User, signer: Actor | None) -> bool:

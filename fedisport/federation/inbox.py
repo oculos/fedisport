@@ -268,12 +268,20 @@ async def receive(db: AsyncSession, sender: Actor, activity: dict) -> None:
             await jobs.enqueue_backfill(sender.id, follower_id)
     elif kind == "Like":
         await replies.receive_like(db, sender, activity)
+    elif kind == "Announce":
+        await replies.receive_boost(db, sender, activity)
     elif kind == "Undo":
         if isinstance(obj, dict) and obj.get("type") == "Follow":
             await social.receive_undo_follow(db, sender, obj)
         elif isinstance(obj, dict) and obj.get("type") == "Like":
             await replies.receive_undo_like(db, sender, obj)
-        elif isinstance(obj, str) and not await replies.receive_undo_like(db, sender, obj):
+        elif isinstance(obj, dict) and obj.get("type") == "Announce":
+            await replies.receive_undo_boost(db, sender, obj)
+        elif (
+            isinstance(obj, str)
+            and not await replies.receive_undo_like(db, sender, obj)
+            and not await replies.receive_undo_boost(db, sender, obj)
+        ):
             await social.receive_undo_follow(db, sender, {"id": obj})
     elif kind in ("Create", "Update") and isinstance(obj, dict) and obj.get("type") == "Note":
         handled, ours = await replies.receive_reply(

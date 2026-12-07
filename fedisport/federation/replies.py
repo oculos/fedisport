@@ -14,7 +14,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from fedisport.db.models import Activity, Actor, Comment, CommentLike, Follow, Like, User
+from fedisport.db.models import Activity, Actor, Boost, Comment, CommentLike, Follow, Like, User
 from fedisport.domain.interactions import MAX_COMMENT, comment_audience, may_read, notify, reach_of
 from fedisport.federation import lookup, notes
 
@@ -75,6 +75,50 @@ async def receive_like(db: AsyncSession, sender: Actor, activity: dict) -> None:
     db.add(Like(activity_id=a.id, actor_id=sender.id, ap_id=ap_id))
     await db.flush()
     await notify(db, owner.id, "like", sender, activity_id=a.id)
+
+
+async def receive_boost(db: AsyncSession, sender: Actor, activity: dict) -> None:
+    """A boost of one of ours: remembered, so an edit or a deletion reaches its server."""
+    found = await _ours(db, lookup._first(activity.get("object")))
+    if found is None:
+        return  # someone we follow boosting something else: nothing to keep
+    a, owner = found
+    from fedisport.domain import blocking
+
+    if await blocking.blocks(db, owner.id, sender.id):
+        return
+    if not await notes.may_fetch(db, a, owner, sender):
+        return
+    if await db.scalar(
+        select(Boost.id).where(Boost.activity_id == a.id, Boost.actor_id == sender.id)
+    ):
+        return
+    ap_id = activity.get("id") if isinstance(activity.get("id"), str) else None
+    if ap_id and _host(ap_id) != _host(sender.uri):
+        ap_id = None  # not theirs to name
+    if ap_id and await db.scalar(select(Boost.id).where(Boost.ap_id == ap_id)):
+        return
+    db.add(Boost(activity_id=a.id, actor_id=sender.id, ap_id=ap_id))
+    await db.flush()
+
+
+async def receive_undo_boost(db: AsyncSession, sender: Actor, obj) -> bool:
+    """True if it was a boost of ours (by id, or by what it boosted)."""
+    boost_id = obj if isinstance(obj, str) else obj.get("id") if isinstance(obj, dict) else None
+    if boost_id:
+        r = await db.execute(
+            delete(Boost).where(Boost.ap_id == boost_id, Boost.actor_id == sender.id)
+        )
+        if r.rowcount:
+            return True
+    if isinstance(obj, dict) and obj.get("type") == "Announce":
+        found = await _ours(db, lookup._first(obj.get("object")))
+        if found:
+            await db.execute(
+                delete(Boost).where(Boost.activity_id == found[0].id, Boost.actor_id == sender.id)
+            )
+            return True
+    return False
 
 
 async def _comment(db: AsyncSession, url) -> Comment | None:

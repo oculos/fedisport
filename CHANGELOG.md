@@ -3,7 +3,32 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org/); before
 1.0, a minor version may need steps on upgrade, and its notes say so.
 
-## Unreleased
+## 0.1.8 (2026-12-07)
+
+- **Boosts weigh less on the server.**
+  - A boost also makes every server look its author up again: their followers, following
+    and outbox. These are now built once a minute per web process, not once per server.
+    Counts seen by other servers may be up to a minute behind.
+  - The link to the activity page is left out of the post text when strangers can't open
+    the page (a profile that isn't open). Every Mastodon server fetched that link for a
+    preview card and got "not found".
+  - Such a "not found" no longer loads the whole activity first.
+- **Edits reach Mastodon.** Changing an activity (its title, notes, photos or who can see the
+  map) now shows up on Mastodon as an edit. Before, Mastodon dropped every edit, because the
+  Note didn't say when it changed (`updated`), which Mastodon requires.
+  - Adding, removing or captioning a photo is now an edit too. Before, it wasn't sent at all.
+  - Edits and deletions go to the servers of everyone who boosted, liked or commented, as
+    well as to followers' servers, the way Mastodon does it. Boosts are remembered for this
+    from this version on; earlier boosts weren't kept.
+
+### Upgrade notes
+
+- One web process handles about 60–90 requests a second, and a boost brings about 100 a
+  second for 10–20 s. Run two or three web processes if your posts get boosted (on
+  Kubernetes, `replicas: 3` on the web Deployment). The uploads volume must then be
+  ReadWriteMany, as in the base.
+
+## 0.1.7 (2026-12-04)
 
 - **Licence: Fedisport is now under the GNU AGPL, version 3 or later** (it was MIT). You can
   still use, change and share it freely; if you run a changed version for other people, you

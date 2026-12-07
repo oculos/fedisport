@@ -39,7 +39,7 @@ class WorkoutPublic:
     """Exactly the fields allowed to leave the instance."""
 
     note_id: str
-    page_url: str
+    page_url: str | None  # None: the page isn't open to strangers, so no link
     actor_id: str
     followers_id: str
     detail_id: str
@@ -60,6 +60,7 @@ class WorkoutPublic:
     comment_policy: str | None = None  # everyone, followers or nobody
     replies_id: str | None = None
     likes_id: str | None = None
+    updated: datetime | None = None  # the last change sent out: Mastodon needs it
 
 
 def build_note(w: WorkoutPublic, visibility: str) -> dict:
@@ -78,7 +79,8 @@ def build_note(w: WorkoutPublic, visibility: str) -> dict:
         content = f"<p><strong>{escape(headline)}</strong></p>"
     if caption:
         content += f"<p>{escape(caption)}</p>"
-    content += f'<p><a href="{escape(w.page_url)}">{escape(w.page_url)}</a></p>'
+    if w.page_url:  # a link only where it opens: Mastodon fetches it for a preview card
+        content += f'<p><a href="{escape(w.page_url)}">{escape(w.page_url)}</a></p>'
 
     note: dict = {
         "@context": CONTEXT,
@@ -88,7 +90,7 @@ def build_note(w: WorkoutPublic, visibility: str) -> dict:
         "published": w.published.isoformat().replace("+00:00", "Z"),
         "to": to,
         "cc": cc,
-        "url": w.page_url,
+        "url": w.page_url or w.note_id,
         "summary": None,
         "content": content,
         "attachment": [],
@@ -127,6 +129,8 @@ def build_note(w: WorkoutPublic, visibility: str) -> dict:
         note["replies"] = w.replies_id
     if w.likes_id:
         note["likes"] = w.likes_id
+    if w.updated:  # without it Mastodon takes an Update for a poll refresh, and drops it
+        note["updated"] = w.updated.isoformat().replace("+00:00", "Z")
     if w.map_png_url:
         note["attachment"].append(
             {

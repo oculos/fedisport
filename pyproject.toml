@@ -1,6 +1,6 @@
 [project]
 name = "fedisport"
-version = "0.1.7"
+version = "0.1.8"
 description = "A federated, self-owned home for your sport activities"
 readme = "README.md"
 license = "AGPL-3.0-or-later"
