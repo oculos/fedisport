@@ -1101,6 +1101,19 @@ def test_year_in_review_counts_what_the_viewer_may_see_in_local_time(web):
     anyio.run(tidy)
 
 
+def test_head_is_answered_wherever_get_is(web):
+    """Preview fetchers ask HEAD first: the same status and headers, no body."""
+    import anyio
+
+    anyio.run(_seed_profile, "headcheck", "open")
+    for path in ("/about", "/@headcheck", "/@headcheck/year/2026", "/healthz"):
+        get, head = web.get(path), web.head(path)
+        assert head.status_code == get.status_code == 200, path
+        assert head.content == b"" and head.headers["content-type"] == get.headers["content-type"]
+    assert web.head("/@nobody-here").status_code == 404
+    assert web.post("/about").status_code == 405  # other methods as before
+
+
 # --- import scheduling: pump, cancel, progress -----------------------------------------
 
 

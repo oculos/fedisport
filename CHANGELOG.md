@@ -3,6 +3,12 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org/); before
 1.0, a minor version may need steps on upgrade, and its notes say so.
 
+## 0.1.11 (2026-12-26)
+
+- **Pages answer `HEAD`.** Some servers making a link preview, and link checkers, ask with
+  `HEAD` first, and every page refused it ("405 Method Not Allowed"). They now get the same
+  answer as a normal visit, without the page itself.
+
 ## 0.1.10 (2026-12-26)
 
 - **A year in review can be made public.** A switch on your own year page, one year at a

@@ -104,6 +104,28 @@ async def lifespan(app: FastAPI):
         yield
 
 
+class HeadAsGet:
+    """HEAD answered wherever GET is: the same status and headers, without the body.
+    Link-preview fetchers and link checkers ask HEAD first, and FastAPI's GET routes
+    refused it (405)."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["method"] != "HEAD":
+            return await self.app(scope, receive, send)
+
+        async def no_body(message):
+            if message["type"] == "http.response.body":
+                if message.get("more_body"):
+                    return  # the rest of a streamed body: dropped too
+                message = {"type": "http.response.body", "body": b"", "more_body": False}
+            await send(message)
+
+        await self.app({**scope, "method": "GET"}, receive, no_body)
+
+
 def create_app(with_queue: bool = True) -> FastAPI:
     from fedisport.domain import branding
 
@@ -788,6 +810,7 @@ def create_app(with_queue: bool = True) -> FastAPI:
         )
         return render(request, "activity.html", {"a": view})
 
+    app.add_middleware(HeadAsGet)  # last added: outermost
     return app
 
 
