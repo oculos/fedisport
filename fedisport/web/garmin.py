@@ -11,7 +11,7 @@ from sqlalchemy import delete, select, text
 
 from fedisport import storage
 from fedisport.auth import oidc
-from fedisport.db.models import VISIBILITIES, Activity, GarminActivity, GarminLink, User
+from fedisport.db.models import SHARES, VISIBILITIES, Activity, GarminActivity, GarminLink, User
 from fedisport.domain import garmin
 from fedisport.web.common import DB, render
 
@@ -154,6 +154,24 @@ async def garmin_page(request: Request, db: DB, uid: int = oidc.RequireUser):
     return render(request, "garmin.html", await _ctx(request, db, uid, link), me)
 
 
+BANNER_TRIES = 15  # every 2 s: half a minute for Garmin to answer
+
+
+@router.get("/garmin/banner", response_class=HTMLResponse)
+async def banner_part(
+    request: Request, db: DB, was: str = "", tries: int = 0, uid: int = oidc.RequireUser
+):
+    """The banner alone, polled from a page drawn while Garmin was being asked: the
+    answer is in once the look's stamp differs from the one the page saw."""
+    link = await db.get(GarminLink, uid)
+    if link is None:
+        return HTMLResponse("")
+    done = garmin.stamp(link.checked_at) != was or tries + 1 >= BANNER_TRIES
+    ctx = {"waiting": await garmin.waiting(db, uid), "was": None if done else was,
+           "tries": tries + 1}  # fmt: skip
+    return render(request, "_garmin_banner.html", ctx, await db.get(User, uid))
+
+
 @router.get("/garmin/history", response_class=HTMLResponse)
 async def history_part(request: Request, db: DB, uid: int = oidc.RequireUser):
     """The history card alone: polled while a comparison runs."""
@@ -176,6 +194,7 @@ async def save(
     request: Request, db: DB, row_id: int, csrf: Annotated[str, Form()],
     title: Annotated[str, Form()] = "", notes: Annotated[str, Form()] = "",
     visibility: Annotated[str, Form()] = "followers",
+    shares: Annotated[str, Form()] = "both",
     effort: Annotated[str, Form()] = "",
     gear: Annotated[list[int] | None, Form()] = None,
     gear_shown: Annotated[str, Form()] = "",
@@ -197,6 +216,8 @@ async def save(
         await asyncio.to_thread(storage.put, key, data)
         held.append({"key": key, "alt": None})
     meta = {"visibility": visibility if visibility in VISIBILITIES else "followers"}
+    if shares in SHARES and shares != "both":
+        meta["shares"] = shares
     if title.strip():
         meta["title"] = title.strip()[:120]
     if notes.strip():

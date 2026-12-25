@@ -156,6 +156,7 @@ async def process_source_file(db: AsyncSession, source_file_id: int) -> Activity
         notes=meta.get("notes"),
         effort=meta.get("effort"),
         visibility=meta.get("visibility", "followers"),
+        shares=meta.get("shares", "both"),
         extra={"imported_from": meta["source"]} if meta.get("source") else {},
         start_time=s.start_time,
         elapsed_s=s.elapsed_s,

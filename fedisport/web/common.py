@@ -89,6 +89,7 @@ def render(request: Request, name: str, ctx: dict, user: User | None = None, sta
         "follow_requests": getattr(request.state, "follow_requests", 0),
         "notifications": getattr(request.state, "notifications", 0),
         "garmin_waiting": getattr(request.state, "garmin_waiting", 0),
+        "garmin_asked": getattr(request.state, "garmin_asked", None),
         "admin_waiting": getattr(request.state, "admin_waiting", 0),
         "admin_reports": getattr(request.state, "admin_reports", 0),
         **ctx,

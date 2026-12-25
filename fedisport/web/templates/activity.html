@@ -95,7 +95,8 @@
         <span class="pace-legend-mid">typical {{ r.legend.typical }}{% if r.markers %} · numbers mark {{ "each km" if r.marker_every_km == 1 else "every " ~ r.marker_every_km ~ " km" }}{% endif %}</span>
       </div>
       {% endif %}
-      {% if is_owner and owner.federate_map %}<p class="map-note"><a href="/activities/{{ activity_id }}/picture.png" target="_blank" rel="noopener">Picture for other servers</a> · what Mastodon and others will see</p>
+      {% if is_owner and a_shares == "photos" %}<p class="map-note">Others see the photos only, not this map (<a href="/activities/{{ activity_id }}/edit">change</a>)</p>
+      {% elif is_owner and owner.federate_map %}<p class="map-note"><a href="/activities/{{ activity_id }}/picture.png" target="_blank" rel="noopener">Picture for other servers</a> · what Mastodon and others will see</p>
       {% elif is_owner and owner.map_audience == "owner" %}<p class="map-note">Only you see this map (<a href="/settings#map-sharing">change</a>)</p>
       {% elif is_owner %}<p class="map-note">Your maps stay on this server: other servers get the numbers without them (<a href="/settings#map-sharing">change</a>)</p>{% endif %}
       {% if a.privacy == "trimmed" and r.hidden %}<p class="map-note"><span class="hidden-key" aria-hidden="true"></span> Dashed: hidden from everyone else by your privacy settings. Only you see it.</p>
@@ -137,7 +138,9 @@
   {% elif a.indoor and a.source_note != "Entered manually" %}
   <p class="muted">Indoor activity · no route</p>
   {% endif %}
-  {% if map_withheld and not a.indoor %}<p class="muted">{{ owner.display_name }} keeps their maps private</p>{% endif %}
+  {% if map_withheld and not a.indoor %}<p class="muted">{{ owner.display_name }} keeps their maps private</p>
+  {% elif route_withheld and not a.indoor %}<p class="muted">{{ owner.display_name }} shared the photos of this one, not the map</p>{% endif %}
+  {% if is_owner and a_shares == "map" and photos %}<p class="muted">Others see the map only, not these photos (<a href="/activities/{{ activity_id }}/edit">change</a>)</p>{% endif %}
 
   {% if a.charts %}
   {% set c = a.charts %}

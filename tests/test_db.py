@@ -922,6 +922,143 @@ def test_photos_follow_activity_visibility_and_show_in_feed(web):
     web.cookies.clear()
 
 
+def test_an_activity_shares_its_map_its_photos_or_both(web):
+    """The owner picks what others see of one activity: here, in feeds, and in the Note
+    other servers get (and the files behind its links). The owner always sees both."""
+    import json
+    import re
+
+    import anyio
+    from geoalchemy2 import WKTElement
+
+    from fedisport import db as dbmod
+    from fedisport.db.models import Activity, User
+    from fedisport.federation import notes
+
+    from .conftest import make_jpeg
+
+    owner = anyio.run(_seed_profile, "sharer", "open")
+    login_as(web, owner)
+    aid = int(re.search(r'href="/activities/(\d+)" class="feed-card">.*?Shared run',
+                        web.get("/you").text, re.S).group(1))  # fmt: skip
+    line = "LINESTRING M (10.70 59.92 0, 10.71 59.925 300, 10.72 59.93 600)"
+
+    async def give_route():
+        async with dbmod.get_sessionmaker()() as s:
+            a = await s.get(Activity, aid)
+            a.route = a.route_public = WKTElement(line, srid=4326)
+            await s.commit()
+
+    async def the_note():
+        async with dbmod.get_sessionmaker()() as s:
+            a = await s.get(Activity, aid)
+            return json.dumps(await notes.note_for(s, a, await s.get(User, owner)))
+
+    anyio.run(give_route)
+    csrf = web.get(f"/activities/{aid}/edit").text.split('name="csrf" value="', 1)[1]
+    csrf = csrf.split('"', 1)[0]
+    web.post(f"/activities/{aid}/photos", data={"csrf": csrf},
+             files=[("photos", ("p.jpg", make_jpeg()))])  # fmt: skip
+    photo = re.search(r"/photos/(\d+)/display.webp", web.get(f"/activities/{aid}").text).group(1)
+    edit = {"csrf": csrf, "title": "Shared run", "visibility": "public"}
+    assert 'name="shares"' in web.get(f"/activities/{aid}/edit").text
+    note = anyio.run(the_note)
+    assert "/map/" in note and "/photos/" in note  # both, by default
+
+    # map only: the photos stay with the owner
+    assert web.post(f"/activities/{aid}/edit", data={**edit, "shares": "map"}).status_code == 200
+    assert "Others see the map only" in web.get(f"/activities/{aid}").text
+    assert "feed-photo" in web.get("/you").text
+    note = anyio.run(the_note)
+    assert "/map/" in note and "/photos/" not in note
+    web.cookies.clear()
+    assert f"/photos/{photo}/" not in web.get(f"/activities/{aid}").text
+    assert web.get(f"/photos/{photo}/display.webp").status_code == 404
+    assert "feed-photo" not in web.get("/@sharer").text
+    assert web.get(f"/activities/{aid}/picture.png").status_code != 404
+
+    # photos only: no route, no map picture, for anyone else
+    login_as(web, owner)
+    csrf = web.get(f"/activities/{aid}/edit").text.split('name="csrf" value="', 1)[1]
+    edit["csrf"] = csrf.split('"', 1)[0]  # a new session
+    r = web.post(f"/activities/{aid}/edit", data={**edit, "shares": "photos"})
+    assert r.status_code == 200
+    assert "Others see the photos only" in web.get(f"/activities/{aid}").text
+    note = anyio.run(the_note)
+    assert "/map/" not in note and "/photos/" in note
+    web.cookies.clear()
+    page = web.get(f"/activities/{aid}").text
+    assert "shared the photos of this one, not the map" in page and f"/photos/{photo}/" in page
+    assert web.get(f"/photos/{photo}/display.webp").status_code == 200
+    assert web.get(f"/activities/{aid}/picture.png").status_code == 404
+    titles = r'feed-card-title">([^<]+)<'
+    assert "Shared run" not in re.findall(titles, web.get("/@sharer?near=59.925,10.71").text)
+    login_as(web, owner)  # their own search still finds it by where it went
+    assert "Shared run" in re.findall(titles, web.get("/?near=59.925,10.71").text)
+    web.cookies.clear()
+
+
+def test_year_in_review_counts_what_the_viewer_may_see_in_local_time(web):
+    import re
+    from datetime import UTC, datetime
+
+    import anyio
+
+    from fedisport import db as dbmod
+    from fedisport.db.models import Activity
+
+    owner = anyio.run(_seed_profile, "yearling", "open")  # a public and a followers run, 2 Nov
+    anyio.run(_seed_profile, "shyyear", "approval")
+    anyio.run(_seed_profile, "hiddenyear", "private")
+
+    async def more():
+        async with dbmod.get_sessionmaker()() as s:
+            for when, offset, sport, metres in (
+                (datetime(2026, 11, 3, 7, tzinfo=UTC), None, "ride", 40000),  # 2 days in a row
+                (datetime(2025, 12, 31, 23, 30, tzinfo=UTC), 60, "run", 21100),  # 00:30 on 1 Jan
+                (datetime(2026, 12, 31, 23, 30, tzinfo=UTC), 60, "run", 9000),  # next year's
+            ):
+                s.add(Activity(user_id=owner, source="manual", sport=sport, title=f"{sport} {metres}",  # noqa: E501
+                               start_time=when, utc_offset_min=offset, elapsed_s=3600,
+                               moving_s=3600, distance_m=metres, visibility="public"))  # fmt: skip
+            await s.commit()
+
+    anyio.run(more)
+    stat = lambda html, label: re.search(  # noqa: E731
+        rf"<dt>{label}</dt><dd>([^<]+)", html
+    ).group(1)
+
+    page = web.get("/@yearling/year/2026").text  # a stranger: the public ones
+    assert stat(page, "Activities") == "3"
+    assert 'property="og:image" content="' in page and "/@yearling/year/2026.png" in page
+    login_as(web, owner)
+    page = web.get("/@yearling/year/2026").text
+    assert stat(page, "Activities") == "4" and stat(page, "Distance") == "71.1"
+    assert "2 days</strong> in a row" in page and "<strong>November</strong>" in page
+    assert "21.1 km" in page  # the longest run, linked
+    assert 'href="/@yearling/year/2025"' in page  # the New Year run was 2025 in UTC
+    r = web.get("/@yearling/year/2026.png")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png"
+    assert r.content[:8] == b"\x89PNG\r\n\x1a\n"
+    assert 'href="/@yearling/year/2026"' in web.get("/@yearling").text
+    web.cookies.clear()
+
+    assert "followers only" in web.get("/@shyyear/year/2026").text
+    assert web.get("/@shyyear/year/2026.png").status_code == 404
+    assert web.get("/@hiddenyear/year/2026").status_code == 404
+    assert web.get("/@yearling/year/1999").status_code == 404
+    assert "No activities in 2024" in web.get("/@yearling/year/2024").text
+
+    async def tidy():  # other tests count every public activity by month
+        from sqlalchemy import delete as _delete
+
+        async with dbmod.get_sessionmaker()() as s:
+            await s.execute(_delete(Activity).where(Activity.user_id == owner))
+            await s.commit()
+
+    anyio.run(tidy)
+
+
 # --- import scheduling: pump, cancel, progress -----------------------------------------
 
 
@@ -4243,7 +4380,20 @@ def test_garmin_new_activities_wait_for_notes_and_history_is_compared_first(web,
 
     # a new run shows up when they next use the site, and waits for notes
     listing.append(item(13, "Evening Run", now + timedelta(minutes=5), "running", 5000.0, 1500.0))
+
+    # the first page after a while is drawn before Garmin answers: it asks again
+    async def stale(s, u):
+        (await s.get(GarminLink, u)).checked_at = now - timedelta(hours=1)
+
+    anyio.run(run, stale, uid)
+    page = web.get("/settings").text
+    assert "new activity from Garmin" not in page
+    was = re.search(r'/garmin/banner\?was=([^&"]+)', page).group(1)
+    assert 'hx-get="/garmin/banner' in web.get(f"/garmin/banner?was={was}&tries=0").text
+    assert "hx-get" not in web.get(f"/garmin/banner?was={was}&tries=14").text  # gives up
     assert anyio.run(run, garmin.check, uid) == 1
+    part = web.get(f"/garmin/banner?was={was}&tries=1").text
+    assert "1 new activity from Garmin" in part and "hx-get" not in part  # answered: stop
     assert "1 new activity from Garmin" in web.get("/settings").text
     page = web.get("/garmin").text
     new_id = int(re.search(r"/garmin/(\d+)/save", page).group(1))
@@ -5262,7 +5412,7 @@ def test_maps_can_be_kept_off_other_servers(web, monkeypatch):
         engine = create_async_engine(get_settings().database_url)
         async with async_sessionmaker(engine)() as s:
             a, u = await s.get(Activity, ids["run"]), await s.get(User, ids["user"])
-            note, detail, url = notes.note(a, u), await notes.detail(s, a, u), notes.map_url(a)
+            note, detail, url = notes.note(a, u), await notes.detail(s, a, u), notes.map_url(a, u)
         await engine.dispose()
         return note, detail, url
 
@@ -5271,7 +5421,29 @@ def test_maps_can_be_kept_off_other_servers(web, monkeypatch):
     assert any("/map/" in (x.get("url") or "") for x in note["attachment"])
     assert "route" in detail and "splits" in detail
     path = url.split("://", 1)[1].split("/", 1)[1]
-    assert web.get("/" + path).status_code == 200
+    first = web.get("/" + path)
+    assert first.status_code == 200
+
+    # a new title is a new picture behind a new link: Mastodon keeps a link it has
+    async def retitle(title):
+        from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+        from fedisport.config import get_settings
+        from fedisport.db.models import Activity
+
+        engine = create_async_engine(get_settings().database_url)
+        async with async_sessionmaker(engine)() as s:
+            (await s.get(Activity, ids["run"])).title = title
+            await s.commit()
+        await engine.dispose()
+
+    anyio.run(retitle, "Renamed run")
+    _, _, url2 = anyio.run(outgoing)
+    assert url2 != url and url2.rsplit("/", 1)[0] == url.rsplit("/", 1)[0]
+    second = web.get("/" + url2.split("://", 1)[1].split("/", 1)[1])
+    assert second.status_code == 200 and second.content != first.content
+    _, _, url3 = anyio.run(outgoing)
+    assert url3 == url2  # the same picture keeps its link
 
     # kept here: no picture, no route, no place name; the link stops working; the
     # servers that have the run get it again, without

@@ -38,7 +38,7 @@
 
 {% if totals %}
 <section class="year-strip" aria-label="{{ year }} so far">
-  <span class="year-strip-label">{{ year }}</span>
+  <a class="year-strip-label" href="/@{{ user.username }}/year/{{ year }}" title="Your year in review">{{ year }}</a>
   {% for sport, n, dist, moving, elev in totals %}
   <span class="year-strip-item">
     <strong>{% if dist and sport == "swim" %}{{ "{:,.0f}".format(dist) }} m{% elif dist %}{{ ("{:,.1f}" if dist < 100000 else "{:,.0f}").format(dist / 1000) }} km{% else %}{{ fmt.duration(moving) }}{% endif %}</strong>

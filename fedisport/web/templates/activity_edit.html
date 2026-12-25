@@ -28,6 +28,14 @@
         {% endfor %}
       </select>
     </label>
+    <label>What others see
+      <select name="shares">
+        {% for key, text in [("both", "Map and photos"), ("map", "Map only"), ("photos", "Photos only")] %}
+        <option value="{{ key }}"{% if a.shares == key %} selected{% endif %}>{{ text }}</option>
+        {% endfor %}
+      </select>
+      <small>Here and on other servers. You always see both.</small>
+    </label>
     <label>Who can comment
       <select name="comment_policy">
         {% for key, text in [("followers", "Followers"), ("everyone", "Anyone who can see it"), ("nobody", "Nobody: comments off")] %}

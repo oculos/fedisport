@@ -104,7 +104,9 @@ async def serve_photo(request: Request, db: DB, photo_id: int, size: str):
     activity = await db.get(Activity, photo.activity_id)
     owner = await db.get(User, activity.user_id)
     viewer = await oidc.current_user(request, db)
-    if not social.can_see(activity, owner, await social.access(db, viewer, owner)):
+    if not social.can_see(
+        activity, owner, await social.access(db, viewer, owner)
+    ) or not social.shows_photos(activity, owner, viewer.id if viewer else None):
         raise HTTPException(404)
     etag = f'"{photo.sha256[:20]}-{size}"'
     public = social.cacheable_publicly(activity, owner)

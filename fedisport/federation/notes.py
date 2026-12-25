@@ -65,8 +65,24 @@ def map_token(a: Activity) -> str:
     return hmac.new(key, msg, hashlib.sha256).hexdigest()[:32]
 
 
-def map_url(a: Activity) -> str:
-    return f"{note_id(a)}/map/{map_token(a)}.png"
+def picture_version(a: Activity, owner: User) -> str:
+    """Changes with anything the map picture shows. Mastodon keeps an attachment whose
+    link it already has, even from an Update, so a changed picture needs a new link."""
+    route = a.route_public
+    parts = (
+        a.title, a.distance_m, a.moving_s, a.elevation_gain_m, a.location_name,
+        a.start_time.isoformat(), a.utc_offset_min, owner.username, owner.timezone,
+    )  # fmt: skip
+    digest = hashlib.sha256(repr(parts).encode())
+    if route is not None:
+        data = route.data  # WKB from the database; WKT if just set in this session
+        digest.update(data.encode() if isinstance(data, str) else bytes(data))
+    return digest.hexdigest()[:10]
+
+
+def map_url(a: Activity, owner: User) -> str:
+    """The token is the key; the version after it only makes the link new."""
+    return f"{note_id(a)}/map/{map_token(a)}-{picture_version(a, owner)}.png"
 
 
 MAX_PHOTOS = 3  # Mastodon shows four images: the map and three photos
@@ -86,7 +102,7 @@ async def note_for(db: AsyncSession, a: Activity, owner: User) -> dict:
     """The Note, with the owner's photos attached (behind links like the map's)."""
     from fedisport.domain.photos import photos_for
 
-    photos = (await photos_for(db, a.id))[:MAX_PHOTOS]
+    photos = (await photos_for(db, a.id))[:MAX_PHOTOS] if a.shares != "map" else []
     return note(a, owner, tuple((photo_url(a, p.id), p.alt, p.width, p.height) for p in photos))
 
 
@@ -158,6 +174,11 @@ def map_alt(a: Activity, owner: User) -> str:
     return text + (". " + ", ".join(stats) + "." if stats else ".")
 
 
+def _map_out(a: Activity, owner: User) -> bool:
+    """Other servers get the route and map picture: the owner's rule and this activity's."""
+    return owner.federate_map and a.shares != "photos"
+
+
 def note(a: Activity, owner: User, photos: tuple = ()) -> dict:
     vis = shared_visibility(a, owner)
     if vis is None:
@@ -178,8 +199,10 @@ def note(a: Activity, owner: User, photos: tuple = ()) -> dict:
         elapsed_s=a.elapsed_s or 0.0,
         elevation_gain_m=a.elevation_gain_m or 0.0,
         caption=a.notes,
-        map_png_url=map_url(a) if a.route_public is not None and owner.federate_map else None,
-        map_alt=map_alt(a, owner) if owner.federate_map else None,
+        map_png_url=map_url(a, owner)
+        if a.route_public is not None and _map_out(a, owner)
+        else None,
+        map_alt=map_alt(a, owner) if _map_out(a, owner) else None,
         title=a.title,
         photos=photos,
         start_time=a.start_time,
@@ -379,7 +402,7 @@ async def detail(db: AsyncSession, a: Activity, owner: User | None = None) -> di
         "type": "fedisport:WorkoutDetail",
         "workout": note_id(a),
     }
-    if len(coords) >= 2 and owner.federate_map:
+    if len(coords) >= 2 and _map_out(a, owner):
         doc["route"] = {"type": "LineString", "coordinates": coords}
     splits = [
         {"m": round(sp["m"], 1), "s": round(sp["s"], 1)}

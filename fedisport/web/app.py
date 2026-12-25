@@ -633,8 +633,9 @@ def create_app(with_queue: bool = True) -> FastAPI:
         """example: the instance's chosen activity on the public example page, shown as
         a stranger would see it if it were public, minus notes and photos."""
         a, owner, full_wkt, public_wkt, n_full, n_public = row
-        map_shown = social.shows_map(owner, viewer.id if viewer and not example else None)
-        if not map_shown:  # the owner keeps maps to themselves: no route, no place
+        viewer_id = viewer.id if viewer and not example else None
+        map_shown = social.shows_map(owner, viewer_id)
+        if not social.shows_route(a, owner, viewer_id):  # no route (and maybe no place)
             full_wkt = public_wkt = None
         public = parse_linestring_m(public_wkt)
         route = routeviz.build(
@@ -666,7 +667,7 @@ def create_app(with_queue: bool = True) -> FastAPI:
             show_temperature=owner.show_temperature,
             laps=a.laps,
             show_health=is_owner,
-            indoor=a.indoor or (not public and map_shown),
+            indoor=a.indoor or (not public and social.shows_route(a, owner, viewer_id)),
             visibility=a.visibility,
             source_note="Entered manually" if a.source == "manual" else "Recorded on a device",
             # honest about privacy: only claim trimming when points were actually removed
@@ -722,8 +723,12 @@ def create_app(with_queue: bool = True) -> FastAPI:
                 "badges": badges,
                 "location": a.location_name if map_shown else None,
                 "map_withheld": not map_shown,
+                "a_shares": a.shares,
+                "route_withheld": map_shown and not social.shows_route(a, owner, viewer_id),
                 "location_source": a.location_source,
-                "photos": [] if example else await photos_for(db, a.id),
+                "photos": await photos_for(db, a.id)
+                if not example and social.shows_photos(a, owner, viewer_id)
+                else [],
                 "basemap": basemap,
                 "effort": a.effort,
                 "extra": a.extra or {},

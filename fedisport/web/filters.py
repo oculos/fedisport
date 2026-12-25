@@ -133,7 +133,7 @@ class Filters:
             )
         if self.near:
             clauses.append(
-                and_(maps_shown,
+                and_(maps_shown, true() if full_route else Activity.shares != "photos",
                      _passes(self.near, Activity.route if full_route else Activity.route_public))
             )  # fmt: skip
         return and_(true(), *clauses)

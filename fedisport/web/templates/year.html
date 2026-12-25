@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% block title %}{{ owner.display_name }}'s {{ year }} · {{ site_name }}{% endblock %}
+{% block head %}
+  {% if view %}
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="{{ owner.display_name }}'s {{ year }}{% if so_far %} so far{% endif %}">
+  <meta property="og:description" content="{{ summary }}">
+  <meta property="og:url" content="{{ page_url }}">
+  <meta property="og:image" content="{{ picture_url }}">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  {% endif %}
+{% endblock %}
+{% block content %}
+<section class="review-head">
+  <p class="review-kicker"><a href="/@{{ owner.username }}">{{ owner.display_name }}</a> · year in review</p>
+  <h1 class="review-year">
+    {% if prev_year %}<a class="review-step" href="/@{{ owner.username }}/year/{{ prev_year }}" aria-label="{{ prev_year }}">‹</a>{% endif %}
+    {{ year }}{% if so_far %}<small> so far</small>{% endif %}
+    {% if next_year %}<a class="review-step" href="/@{{ owner.username }}/year/{{ next_year }}" aria-label="{{ next_year }}">›</a>{% endif %}
+  </h1>
+</section>
+
+{% if not shown %}
+<p class="muted">{{ owner.display_name }} shares their activities with followers only.</p>
+{% elif not view %}
+<p class="muted">No activities in {{ year }}{% if not is_owner %} that you can see{% endif %}.</p>
+{% else %}
+<dl class="stats review-stats">
+  {% for label, value, unit in view.stats %}
+  <div><dt>{{ label }}</dt><dd>{{ value }}{% if unit %}<small>{{ unit }}</small>{% endif %}</dd></div>
+  {% endfor %}
+</dl>
+
+<ul class="review-facts">
+  {% if view.streak > 1 %}<li><strong>{{ view.streak }} days</strong> in a row, at best</li>{% endif %}
+  {% if view.busiest_month %}<li><strong>{{ view.busiest_month }}</strong> was the busiest month</li>{% endif %}
+  {% if view.favourite_day %}<li><strong>{{ view.favourite_day }}s</strong> were the favourite</li>{% endif %}
+</ul>
+
+<section class="card">
+  <h2 class="card-title">Month by month</h2>
+  <svg class="review-months" viewBox="0 0 240 118" role="img" aria-label="Time each month">
+    {% for m in view.months %}
+    <g><title>{{ m.name }}: {{ m.time }}{% if m.distance %} · {{ m.distance }}{% endif %}</title>
+      <rect class="review-bar{% if not m.pct %} empty{% endif %}" x="{{ loop.index0 * 20 + 3 }}" y="{{ 100 - [m.pct, 2]|max }}" width="14" height="{{ [m.pct, 2]|max }}" rx="2" />
+      <text class="review-month" x="{{ loop.index0 * 20 + 10 }}" y="114" text-anchor="middle">{{ m.name[0] }}</text>
+    </g>
+    {% endfor %}
+  </svg>
+</section>
+
+<div class="review-sports">
+  {% for s in view.sports %}
+  <section class="card review-sport">
+    <h2 class="year-sport">{{ s.sport }}</h2>
+    <dl class="review-sport-stats">
+      <div><dt>Activities</dt><dd>{{ s.count }}</dd></div>
+      {% if s.distance %}<div><dt>Distance</dt><dd>{{ s.distance }}</dd></div>{% endif %}
+      <div><dt>Time</dt><dd>{{ s.time }}</dd></div>
+      {% if s.rate %}<div><dt>Average</dt><dd>{{ s.rate }}</dd></div>{% endif %}
+      {% if s.climb %}<div><dt>Climbed</dt><dd>{{ s.climb }}</dd></div>{% endif %}
+    </dl>
+    {% if s.tops %}
+    <ul class="review-tops">
+      {% for t in s.tops %}<li><span>{{ t.label }}</span> <a href="{{ t.url }}">{{ t.title }}</a> <strong>{{ t.value }}</strong> <small>{{ t.when }}</small></li>{% endfor %}
+    </ul>
+    {% endif %}
+  </section>
+  {% endfor %}
+</div>
+
+{% if bests %}
+<h2 class="card-title">Fastest this year</h2>
+<div class="bests-grid">
+  {% for card in bests %}
+  <section class="bests-card">
+    <h3 class="year-sport">{{ card.sport }}</h3>
+    <table class="bests">
+      <tbody>
+      {% for r in card.rows %}
+        <tr>
+          <th scope="row">{{ r.label }}</th>
+          <td class="best-value"><a href="{{ r.url }}" title="{{ r.title }}">{{ r.value }}</a></td>
+          <td class="best-rate">{{ r.rate }}</td>
+          <td class="best-when">{{ r.when }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </section>
+  {% endfor %}
+</div>
+{% endif %}
+
+<section class="card review-share">
+  <h2 class="card-title">Share it</h2>
+  <img class="review-picture" src="/@{{ owner.username }}/year/{{ year }}.png" alt="{{ owner.display_name }}'s {{ year }}: {{ summary }}" width="1200" height="630" loading="lazy">
+  <p>Post this link anywhere: Mastodon and others show the picture with it.{% if is_owner %} Each person sees only the activities they're allowed to see, so strangers get your public ones.{% endif %}</p>
+  <input class="review-link" type="text" readonly value="{{ page_url }}" aria-label="Link to this page">
+  <p><a href="/@{{ owner.username }}/year/{{ year }}.png" download="{{ owner.username }}-{{ year }}.png">Download the picture</a></p>
+</section>
+{% endif %}
+{% endblock %}

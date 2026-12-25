@@ -77,9 +77,10 @@ async def feed_page(
 
     # owners who keep maps to themselves: no route and no place on others' cards
     rows = [
-        (a, wkt if audience != "owner" or a.user_id == viewer_id else None, audience)
+        (a, wkt if (audience != "owner" and a.shares != "photos") or a.user_id == viewer_id
+         else None, audience)
         for a, wkt, audience in rows
-    ]
+    ]  # fmt: skip
     ids = [a.id for a, _, _ in rows]
     first_photo: dict[int, tuple[int, int]] = {}  # activity → (photo id, count)
     if ids:
@@ -95,6 +96,9 @@ async def feed_page(
             )
         ).all():
             first_photo[activity_id] = (photo_id, n)
+    for a, _, _ in rows:  # shared as map only: the photos stay with the owner
+        if a.shares == "map" and a.user_id != viewer_id:
+            first_photo.pop(a.id, None)
 
     people: dict[int, User] = {}
     if authors and ids:  # the Following feed: whose activity each card is

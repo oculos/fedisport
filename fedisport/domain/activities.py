@@ -3,7 +3,7 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fedisport import storage
-from fedisport.db.models import Activity, SourceFile
+from fedisport.db.models import SHARES, Activity, SourceFile
 from fedisport.domain.photos import photos_for
 
 
@@ -20,6 +20,7 @@ def update_details(
     location: str | None = None,
     counts_for_records: bool = True,
     comment_policy: str | None = None,
+    shares: str | None = None,
 ) -> None:
     if visibility not in ("public", "followers", "private"):
         raise ActivityError("Pick who can see it")
@@ -31,6 +32,10 @@ def update_details(
         if comment_policy not in ("everyone", "followers", "nobody"):
             raise ActivityError("Pick who can comment")
         activity.comment_policy = comment_policy
+    if shares is not None:
+        if shares not in SHARES:
+            raise ActivityError("Pick what to share")
+        activity.shares = shares
     activity.notes = notes.strip()[:5000] or None
     activity.visibility = visibility
     activity.effort = effort

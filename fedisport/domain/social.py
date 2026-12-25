@@ -176,6 +176,18 @@ def shows_map(owner: User, viewer_id: int | None) -> bool:
     return owner.map_audience != "owner" or viewer_id == owner.id
 
 
+def shows_route(a: Activity, owner: User, viewer_id: int | None) -> bool:
+    """The route and map pictures of this activity: the owner's map rule, and the
+    activity's own choice to share its photos only."""
+    if viewer_id == owner.id:
+        return True
+    return shows_map(owner, viewer_id) and a.shares != "photos"
+
+
+def shows_photos(a: Activity, owner: User, viewer_id: int | None) -> bool:
+    return viewer_id == owner.id or a.shares != "map"
+
+
 def cacheable_publicly(activity: Activity, owner: User) -> bool:
     """Whether a shared cache may keep its pictures: only what strangers may see."""
     return can_see(activity, owner, Access())

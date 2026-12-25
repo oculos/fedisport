@@ -41,6 +41,8 @@ def _check(column: str, values: tuple[str, ...]) -> CheckConstraint:
 PROFILE_MODES = ("open", "approval", "private")
 VISIBILITIES = ("public", "followers", "private")
 COMMENT_POLICIES = ("everyone", "followers", "nobody")
+# what an activity shows others (here and on other servers): the owner always sees both
+SHARES = ("both", "map", "photos")
 GEAR_TYPES = ("shoes", "bike", "skis", "other")
 SPORTS = ("run", "ride", "swim", "walk", "hike", "ski", "strength", "yoga", "other")
 
@@ -189,6 +191,7 @@ class Activity(Base):
         _check("sport", SPORTS),
         _check("visibility", VISIBILITIES),
         _check("comment_policy", COMMENT_POLICIES),
+        _check("shares", SHARES),
         CheckConstraint("effort IS NULL OR effort BETWEEN 1 AND 10", name="effort_range"),
         CheckConstraint(
             "(source = 'file') = (source_file_id IS NOT NULL)", name="source_consistent"
@@ -259,6 +262,8 @@ class Activity(Base):
 
     visibility: Mapped[str] = mapped_column(Text, default="followers")
     comment_policy: Mapped[str] = mapped_column(Text, default="followers")
+    # "map": the photos stay with the owner; "photos": the route and map pictures do
+    shares: Mapped[str] = mapped_column(Text, default="both", server_default="both")
     ap_id: Mapped[str | None] = mapped_column(Text, unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(

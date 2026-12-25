@@ -166,6 +166,7 @@ async def save_activity(
     location: Annotated[str | None, Form()] = None,
     no_records: Annotated[str, Form()] = "",  # a checkbox: absent = counts
     comment_policy: Annotated[str | None, Form()] = None,
+    shares: Annotated[str | None, Form()] = None,
     uid: int = oidc.RequireUser,
 ):
     oidc.check_csrf(request, csrf)
@@ -180,6 +181,7 @@ async def save_activity(
             location,
             not no_records,
             comment_policy,
+            shares,
         )
     except ActivityError as exc:
         user = await db.get(User, uid)

@@ -1,0 +1,4 @@
+{# The banner, or (while a look at Garmin is under way) a placeholder that asks again #}
+{% if was %}<div id="garmin-banner" hx-get="/garmin/banner?was={{ was | urlencode }}&amp;tries={{ tries }}" hx-trigger="load delay:2s" hx-swap="outerHTML">{% else %}<div id="garmin-banner">{% endif %}
+{% if waiting %}<p class="garmin-banner" role="status"><a href="/garmin">{{ waiting }} new {{ "activity" if waiting == 1 else "activities" }} from Garmin: add notes and photos</a></p>{% endif %}
+</div>

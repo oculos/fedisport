@@ -52,7 +52,7 @@
   {% endif %}
 
   {% if year_totals %}
-  <h2 class="card-title">{{ year }}</h2>
+  <h2 class="card-title"><a class="year-title-link" href="/@{{ owner.username }}/year/{{ year }}">{{ year }}</a> <small><a href="/@{{ owner.username }}/year/{{ year }}">Year in review</a></small></h2>
   <div class="year-grid">
     {% for sport, n, dist, moving in year_totals %}
     <div class="year-card">
@@ -63,6 +63,10 @@
     </div>
     {% endfor %}
   </div>
+  {% endif %}
+
+  {% if show_activities and all_time and all_time[0] and all_time[3].year < year %}
+  <p class="muted"><a href="/@{{ owner.username }}/year/{{ year - 1 }}">{{ year - 1 }} in review</a></p>
   {% endif %}
 
   {% if bests %}

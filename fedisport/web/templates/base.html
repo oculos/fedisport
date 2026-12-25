@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="{{ asset('/static/css/app.css') }}">
   <script src="{{ asset('/static/js/htmx.min.js') }}" defer></script>
   <script src="{{ asset('/static/js/app.js') }}" defer></script>
+  {% block head %}{% endblock %}
 </head>
 <body>
   <header class="topbar">
@@ -71,8 +72,12 @@
       {% endif %}
     </nav>
   </header>
-  {% if garmin_waiting and not path.startswith("/garmin") %}
-  <p class="garmin-banner" role="status"><a href="/garmin">{{ garmin_waiting }} new {{ "activity" if garmin_waiting == 1 else "activities" }} from Garmin: add notes and photos</a></p>
+  {% if not path.startswith("/garmin") %}
+  {% if garmin_asked %}{# Garmin is being asked right now: this page was drawn first #}
+  {% with waiting=garmin_waiting, was=garmin_asked, tries=0 %}{% include "_garmin_banner.html" %}{% endwith %}
+  {% elif garmin_waiting %}
+  {% with waiting=garmin_waiting %}{% include "_garmin_banner.html" %}{% endwith %}
+  {% endif %}
   {% endif %}
   <main class="page">{% block content %}{% endblock %}</main>
   {% block scripts %}{% endblock %}

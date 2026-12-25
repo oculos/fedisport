@@ -153,3 +153,189 @@ async def profile(request: Request, db: DB, username: str):
         },
         viewer,
     )
+
+
+# --- the year in review ------------------------------------------------------------------
+
+YEAR_PICTURE_KEEP_S = 600.0  # a shared link brings every server that sees it at once
+_year_pictures: dict[tuple, tuple[float, bytes]] = {}
+
+
+async def _year_of(request: Request, db, username: str, year: int):
+    """Owner, viewer, access and the year as this viewer may see it; 404 as the profile."""
+    from fedisport.domain.review import year_review
+
+    viewer = await oidc.current_user(request, db)
+    owner = await db.scalar(select(User).where(User.username == username.lower()))
+    if owner is None or not 2000 <= year <= datetime.now(UTC).year + 1:
+        raise HTTPException(404)
+    acc = await social.access(db, viewer, owner)
+    if not social.profile_exists(owner, acc):
+        raise HTTPException(404)
+    tz = viewer.timezone if viewer else owner.timezone
+    review = first = None
+    if social.shows_activities(owner, acc):
+        cond = social.activities_condition(owner, acc)
+        review = await year_review(db, cond, year, tz)
+        first = await db.scalar(select(func.min(Activity.start_time)).where(cond))
+    return owner, viewer, acc, review, tz, first
+
+
+def _km(metres: float) -> str:
+    km = metres / 1000
+    return f"{km:,.0f}" if km >= 100 else f"{km:,.1f}"
+
+
+def _hours(seconds: float) -> tuple[str, str]:
+    if seconds < 3600:
+        return f"{seconds / 60:.0f}", "min"
+    return f"{seconds / 3600:,.0f}" if seconds >= 36000 else f"{seconds / 3600:.1f}", "h"
+
+
+def _sport_distance(sport: str, metres: float) -> str:
+    return f"{metres:,.0f} m" if sport == "swim" else f"{_km(metres)} km"
+
+
+def _year_stats(r) -> list[tuple[str, str, str]]:
+    t, unit = _hours(r.seconds)
+    stats = [("Activities", f"{r.count:,}", ""), ("Time", t, unit)]
+    if r.metres:
+        stats.append(("Distance", _km(r.metres), "km"))
+    if r.climb_m:
+        stats.append(("Climbed", f"{r.climb_m:,.0f}", "m"))
+    stats.append(("Active days", f"{r.days}", ""))
+    return stats
+
+
+def _summary(stats) -> str:
+    """ "120 activities · 94 h · 1,204 km": the preview's words."""
+    return " · ".join(f"{v} {u}" if u else f"{v} {label.lower()}" for label, v, u in stats[:3])
+
+
+def _sport_line(s) -> str:
+    t, unit = _hours(s.seconds)
+    parts = [_sport_distance(s.sport, s.metres)] if s.metres else []
+    return " · ".join([*parts, f"{t} {unit}"])
+
+
+def _year_view(r) -> dict:
+    from fedisport.domain import format as fmt
+    from fedisport.domain import sports
+    from fedisport.web.views import _rate
+
+    peak = max((s for _, s, _ in r.months), default=0) or 1
+    cards = []
+    for s in r.sports:
+        has_distance = sports.get(s.sport).distance != "none" and s.metres
+        tops = []
+        if s.longest and has_distance and s.count > 1:
+            tops.append(("Longest", s.longest, _sport_distance(s.sport, s.longest.metres)))
+        if s.longest_time and s.count > 1:
+            tops.append(("Longest time", s.longest_time, fmt.duration(s.longest_time.seconds)))
+        cards.append({
+            "sport": sports.label(s.sport),
+            "count": s.count,
+            "distance": _sport_distance(s.sport, s.metres) if has_distance else None,
+            "time": "{} {}".format(*_hours(s.seconds)),
+            "climb": f"{s.climb_m:,.0f} m" if s.climb_m >= 1 else None,
+            "rate": _rate(s.sport, s.metres, s.seconds) if has_distance else None,
+            "tops": [{"label": label, "title": t.title, "url": f"/activities/{t.activity_id}",
+                      "value": value, "when": t.when.strftime("%-d %b")}
+                     for label, t, value in tops],
+        })  # fmt: skip
+    return {
+        "stats": _year_stats(r),
+        "streak": r.streak,
+        "busiest_month": r.busiest_month,
+        "favourite_day": r.favourite_day,
+        "months": [
+            {
+                "name": name,
+                "pct": round(100 * s / peak),
+                "time": "{} {}".format(*_hours(s)),
+                "distance": f"{_km(m)} km" if m else "",
+            }
+            for name, s, m in r.months
+        ],  # fmt: skip
+        "sports": cards,
+    }
+
+
+@router.get("/@{username}/year/{year:int}", response_class=HTMLResponse)
+async def year_page(request: Request, db: DB, username: str, year: int):
+    from fedisport.domain.analysis.bests import personal_bests
+
+    owner, viewer, acc, review, tz, first = await _year_of(request, db, username, year)
+    view = _year_view(review) if review and review.count else None
+    bests = []
+    if view:
+        bests = bests_view(await personal_bests(db, Activity.id.in_(review.activity_ids)), tz)
+    now = datetime.now(UTC).year
+    settings = get_settings()
+    return render(
+        request,
+        "year.html",
+        {
+            "owner": owner,
+            "handle": f"@{owner.username}@{settings.domain}",
+            "year": year,
+            "so_far": year == now,
+            "prev_year": year - 1 if first and first.year < year else None,
+            "next_year": year + 1 if year < now else None,
+            "shown": review is not None,
+            "view": view,
+            "bests": bests,
+            "is_owner": acc.is_owner,
+            "page_url": f"{settings.public_url}/@{owner.username}/year/{year}",
+            "picture_url": f"{settings.public_url}/@{owner.username}/year/{year}.png",
+            "summary": _summary(view["stats"]) if view else None,
+        },
+        viewer,
+    )
+
+
+@router.get("/@{username}/year/{year:int}.png")
+async def year_picture(request: Request, db: DB, username: str, year: int):
+    """The picture link previews show: the year as this viewer may see it (a stranger,
+    like a server making a preview, gets the public activities only)."""
+    import time
+
+    from fedisport.cpu import TooSlow, run_cpu
+    from fedisport.domain.yearcard import YearCardSpec, render_year
+    from fedisport.web.common import HERE
+
+    owner, viewer, acc, review, _tz, _first = await _year_of(request, db, username, year)
+    if review is None:
+        raise HTTPException(404)
+    tier = "owner" if acc.is_owner else "follower" if acc.follower else "anyone"
+    key = (owner.id, year, tier, review.count, round(review.seconds), owner.display_name)
+    public = tier == "anyone"
+    headers = {"Cache-Control": f"{'public' if public else 'private'}, max-age=3600"}
+    now = time.monotonic()
+    hit = _year_pictures.get(key)
+    if hit and hit[0] > now:
+        return Response(hit[1], media_type="image/png", headers=headers)
+    spec = YearCardSpec(
+        year=year,
+        name=owner.display_name,
+        byline=f"@{owner.username}@{get_settings().domain}",
+        stats=_year_stats(review)[:4],
+        sports=[(sports_label(s.sport), _sport_line(s)) for s in review.sports[:4]],
+        months=[s for _, s, _ in review.months],
+        fonts_dir=str(HERE / "static" / "vendor" / "inter"),
+    )
+    await db.rollback()  # drawing takes a moment: let go of the connection first
+    try:
+        png = await run_cpu(render_year, spec, timeout=30)
+    except TooSlow:
+        raise HTTPException(503, "Busy, try again") from None
+    if len(_year_pictures) > 500:
+        _year_pictures.clear()
+    _year_pictures[key] = (now + YEAR_PICTURE_KEEP_S, png)
+    return Response(png, media_type="image/png", headers=headers)
+
+
+def sports_label(key: str) -> str:
+    from fedisport.domain import sports
+
+    return sports.label(key)

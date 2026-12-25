@@ -3,6 +3,28 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org/); before
 1.0, a minor version may need steps on upgrade, and its notes say so.
 
+## 0.1.9 (2026-12-25)
+
+- **Year in review.** Click the year on a profile (or on your dashboard) for the whole
+  year: totals, active days and the longest streak, the busiest month, each sport with its
+  average and longest activities, the year's fastest efforts, and a bar for each month.
+  Each person sees only the activities they may see. The page has a picture made for
+  sharing: post its link and Mastodon shows the picture with it. Past years have their own
+  pages, and a profile links last year's.
+- **Choose what an activity shows: map and photos, map only, or photos only.** On the edit
+  page and when saving a new Garmin activity. It applies everywhere: this server's pages,
+  feeds and searches by place, and the posts other servers get. You always see both.
+- **The map picture follows edits.** A new title (or anything else the picture shows)
+  now changes the picture on Mastodon too. The picture was redrawn here, but its link
+  stayed the same, and Mastodon keeps an image whose link it already has.
+- **New Garmin activities show up on the first page.** The look at Garmin happens while a
+  page loads, so the first page after a while was drawn before Garmin answered, and the
+  banner appeared only on the next one. The page now asks again until the answer is in.
+
+### Upgrade notes
+
+- One database migration (`activities.shares`). It runs on its own at start.
+
 ## 0.1.8 (2026-12-07)
 
 - **Boosts weigh less on the server.**

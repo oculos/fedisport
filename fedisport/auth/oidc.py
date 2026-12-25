@@ -89,7 +89,8 @@ async def current_user(request: Request, db: AsyncSession) -> User | None:
             request.state.admin_waiting = request.state.admin_reports + asking
         from fedisport.domain import garmin
 
-        request.state.garmin_waiting = await garmin.maybe_check(db, user.id)
+        waiting, asked = await garmin.maybe_check(db, user.id)
+        request.state.garmin_waiting, request.state.garmin_asked = waiting, asked
         await _consent_gate(request, db, user)
     return user
 

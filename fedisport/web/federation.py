@@ -287,6 +287,7 @@ async def _shared_light(db, activity_id: int) -> tuple[Activity, User]:
                     Activity.user_id,
                     Activity.visibility,
                     Activity.comment_policy,
+                    Activity.shares,
                     raiseload=True,
                 )
             )  # fmt: skip
@@ -455,7 +456,8 @@ async def activity_map(request: Request, db: DB, activity_id: int, token: str):
     if (
         notes.shared_visibility(a, owner) is None
         or not owner.federate_map
-        or not hmac.compare_digest(token, notes.map_token(a))
+        or a.shares == "photos"
+        or not hmac.compare_digest(token.split("-", 1)[0], notes.map_token(a))
     ):
         raise HTTPException(404)
     headers = {"Cache-Control": "public, max-age=86400"}
@@ -511,6 +513,7 @@ async def activity_photo(request: Request, db: DB, activity_id: int, photo_id: i
         photo is None
         or photo.activity_id != a.id
         or notes.shared_visibility(a, owner) is None
+        or a.shares == "map"
         or not hmac.compare_digest(token, notes.photo_token(a, photo_id))
     ):
         raise HTTPException(404)

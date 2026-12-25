@@ -365,19 +365,27 @@ async def waiting(db: AsyncSession, user_id: int) -> int:
     )
 
 
-async def maybe_check(db: AsyncSession, user_id: int) -> int:
+async def maybe_check(db: AsyncSession, user_id: int) -> tuple[int, str | None]:
     """On every page for someone with Garmin connected: queue a look when the last one
-    is over CHECK_EVERY old, and say how many activities wait for review."""
+    is over CHECK_EVERY old, and say how many activities wait for review. When a look
+    was queued, also the stamp it will replace: the page asks again until it changes,
+    since this page is drawn before Garmin answers."""
     link = await db.get(GarminLink, user_id)
     if link is None:
-        return 0
+        return 0, None
+    asked = None
     if link.status == "ok" and (
         link.checked_at is None or link.checked_at < datetime.now(UTC) - CHECK_EVERY
     ):
         from fedisport import jobs  # not at import: it opens the queue from settings
 
         await jobs.enqueue_garmin_check(user_id)
-    return await waiting(db, user_id)
+        asked = stamp(link.checked_at)
+    return await waiting(db, user_id), asked
+
+
+def stamp(when: datetime | None) -> str:
+    return when.isoformat() if when else "never"
 
 
 async def manual_from_summary(db: AsyncSession, row: GarminActivity) -> Activity | None:
@@ -402,6 +410,7 @@ async def manual_from_summary(db: AsyncSession, row: GarminActivity) -> Activity
         notes=meta.get("notes"),
         effort=meta.get("effort"),
         visibility=meta.get("visibility", "followers"),
+        shares=meta.get("shares", "both"),
         start_time=row.start_time,
         elapsed_s=row.duration_s,
         moving_s=row.duration_s,
