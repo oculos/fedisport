@@ -22,6 +22,20 @@
   </h1>
 </section>
 
+{% if is_owner %}
+<form class="card review-public" method="post" action="/@{{ owner.username }}/year/{{ year }}/public">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if is_public %}
+  <p><strong>Public.</strong> Anyone with the link sees this year as your followers do: the totals of your public and followers-only activities. Titles and links show only for activities each person may open. "Only me" activities never count.</p>
+  <button class="btn btn-quiet btn-small" type="submit">Make it followers-only again</button>
+  {% else %}
+  <p>{% if owner.profile_mode == "open" %}Strangers see this year with your public activities only.{% else %}Only your followers see this year.{% endif %} Make it public to share it: anyone with the link then sees it as your followers do, without the titles of activities they can't open.</p>
+  <input type="hidden" name="public" value="1">
+  <button class="btn btn-small" type="submit">Make this year public</button>
+  {% endif %}
+</form>
+{% endif %}
+
 {% if not shown %}
 <p class="muted">{{ owner.display_name }} shares their activities with followers only.</p>
 {% elif not view %}
@@ -64,7 +78,7 @@
     </dl>
     {% if s.tops %}
     <ul class="review-tops">
-      {% for t in s.tops %}<li><span>{{ t.label }}</span> <a href="{{ t.url }}">{{ t.title }}</a> <strong>{{ t.value }}</strong> <small>{{ t.when }}</small></li>{% endfor %}
+      {% for t in s.tops %}<li><span>{{ t.label }}</span> {% if t.url %}<a href="{{ t.url }}">{{ t.title }}</a>{% else %}{{ t.title }}{% endif %} <strong>{{ t.value }}</strong> <small>{{ t.when }}</small></li>{% endfor %}
     </ul>
     {% endif %}
   </section>
@@ -82,7 +96,7 @@
       {% for r in card.rows %}
         <tr>
           <th scope="row">{{ r.label }}</th>
-          <td class="best-value"><a href="{{ r.url }}" title="{{ r.title }}">{{ r.value }}</a></td>
+          <td class="best-value">{% if r.url %}<a href="{{ r.url }}" title="{{ r.title }}">{{ r.value }}</a>{% else %}{{ r.value }}{% endif %}</td>
           <td class="best-rate">{{ r.rate }}</td>
           <td class="best-when">{{ r.when }}</td>
         </tr>
@@ -97,7 +111,7 @@
 <section class="card review-share">
   <h2 class="card-title">Share it</h2>
   <img class="review-picture" src="/@{{ owner.username }}/year/{{ year }}.png" alt="{{ owner.display_name }}'s {{ year }}: {{ summary }}" width="1200" height="630" loading="lazy">
-  <p>Post this link anywhere: Mastodon and others show the picture with it.{% if is_owner %} Each person sees only the activities they're allowed to see, so strangers get your public ones.{% endif %}</p>
+  <p>Post this link anywhere: Mastodon and others show the picture with it.{% if is_owner and not is_public %} Each person sees only the activities they're allowed to see.{% endif %}</p>
   <input class="review-link" type="text" readonly value="{{ page_url }}" aria-label="Link to this page">
   <p><a href="/@{{ owner.username }}/year/{{ year }}.png" download="{{ owner.username }}-{{ year }}.png">Download the picture</a></p>
 </section>

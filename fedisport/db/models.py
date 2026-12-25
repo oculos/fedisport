@@ -94,6 +94,10 @@ class User(Base):
     # show the recorded temperature on their activities: a bike computer's reads the air,
     # a watch's mostly the wrist; the owner knows which they have
     show_temperature: Mapped[bool] = mapped_column(default=True, server_default="true")
+    # years whose review anyone may see as their followers do (never "only me" ones)
+    public_years: Mapped[list[int]] = mapped_column(
+        ARRAY(SmallInteger), default=list, server_default="{}"
+    )
     # in every session cookie; "Sign out everywhere" bumps it, and older sessions end
     session_epoch: Mapped[int] = mapped_column(default=0, server_default="0")
 

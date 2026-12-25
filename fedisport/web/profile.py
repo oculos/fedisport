@@ -1,10 +1,12 @@
 """Public profile: /@username."""
 
 import asyncio
+from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Request, Response
-from fastapi.responses import HTMLResponse
+from fastapi import APIRouter, Form, HTTPException, Request, Response
+from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import extract, func, select
 
 from fedisport import storage
@@ -161,8 +163,22 @@ YEAR_PICTURE_KEEP_S = 600.0  # a shared link brings every server that sees it at
 _year_pictures: dict[tuple, tuple[float, bytes]] = {}
 
 
-async def _year_of(request: Request, db, username: str, year: int):
-    """Owner, viewer, access and the year as this viewer may see it; 404 as the profile."""
+@dataclass
+class _YearSeen:
+    owner: User
+    viewer: User | None
+    acc: social.Access
+    review: object | None  # domain.review.Year
+    tz: str
+    first: datetime | None
+    opened: bool  # seen as a follower would, because the owner made the year public
+    visible: set[int]  # of the year's activities, the ones this viewer may open
+
+
+async def _year_of(request: Request, db, username: str, year: int) -> _YearSeen:
+    """The year as this viewer may see it; 404 as the profile. A year the owner made
+    public is counted as their followers see it, for anyone; titles and links still
+    only for the activities each viewer may open."""
     from fedisport.domain.review import year_review
 
     viewer = await oidc.current_user(request, db)
@@ -173,12 +189,21 @@ async def _year_of(request: Request, db, username: str, year: int):
     if not social.profile_exists(owner, acc):
         raise HTTPException(404)
     tz = viewer.timezone if viewer else owner.timezone
-    review = first = None
-    if social.shows_activities(owner, acc):
-        cond = social.activities_condition(owner, acc)
-        review = await year_review(db, cond, year, tz)
-        first = await db.scalar(select(func.min(Activity.start_time)).where(cond))
-    return owner, viewer, acc, review, tz, first
+    opened = not acc.is_owner and not acc.follower and year in (owner.public_years or [])
+    counted = social.Access(follower=True) if opened else acc
+    seen = _YearSeen(owner, viewer, acc, None, tz, None, opened, set())
+    if social.shows_activities(owner, counted):
+        cond = social.activities_condition(owner, counted)
+        seen.review = await year_review(db, cond, year, tz)
+        seen.first = await db.scalar(select(func.min(Activity.start_time)).where(cond))
+        ids = seen.review.activity_ids
+        if not opened:
+            seen.visible = set(ids)
+        elif ids:
+            own = social.activities_condition(owner, acc)
+            mine = select(Activity.id).where(own, Activity.id.in_(ids))
+            seen.visible = set(await db.scalars(mine))
+    return seen
 
 
 def _km(metres: float) -> str:
@@ -218,7 +243,7 @@ def _sport_line(s) -> str:
     return " · ".join([*parts, f"{t} {unit}"])
 
 
-def _year_view(r) -> dict:
+def _year_view(r, visible: set[int]) -> dict:
     from fedisport.domain import format as fmt
     from fedisport.domain import sports
     from fedisport.web.views import _rate
@@ -239,8 +264,10 @@ def _year_view(r) -> dict:
             "time": "{} {}".format(*_hours(s.seconds)),
             "climb": f"{s.climb_m:,.0f} m" if s.climb_m >= 1 else None,
             "rate": _rate(s.sport, s.metres, s.seconds) if has_distance else None,
-            "tops": [{"label": label, "title": t.title, "url": f"/activities/{t.activity_id}",
-                      "value": value, "when": t.when.strftime("%-d %b")}
+            "tops": [{"label": label, "value": value, "when": t.when.strftime("%-d %b"),
+                      **({"title": t.title, "url": f"/activities/{t.activity_id}"}
+                         if t.activity_id in visible
+                         else {"title": f"a {sports.get(s.sport).noun}", "url": None})}
                      for label, t, value in tops],
         })  # fmt: skip
     return {
@@ -265,11 +292,23 @@ def _year_view(r) -> dict:
 async def year_page(request: Request, db: DB, username: str, year: int):
     from fedisport.domain.analysis.bests import personal_bests
 
-    owner, viewer, acc, review, tz, first = await _year_of(request, db, username, year)
-    view = _year_view(review) if review and review.count else None
+    seen = await _year_of(request, db, username, year)
+    owner, viewer, acc, review, tz, first = (
+        seen.owner,
+        seen.viewer,
+        seen.acc,
+        seen.review,
+        seen.tz,
+        seen.first,
+    )
+    view = _year_view(review, seen.visible) if review and review.count else None
     bests = []
     if view:
         bests = bests_view(await personal_bests(db, Activity.id.in_(review.activity_ids)), tz)
+        for card in bests:  # what this viewer can't open: the time, without title or link
+            for row in card["rows"]:
+                if int(row["url"].rsplit("/", 1)[1]) not in seen.visible:
+                    row["url"] = row["title"] = None
     now = datetime.now(UTC).year
     settings = get_settings()
     return render(
@@ -286,6 +325,8 @@ async def year_page(request: Request, db: DB, username: str, year: int):
             "view": view,
             "bests": bests,
             "is_owner": acc.is_owner,
+            "is_public": year in (owner.public_years or []),
+            "opened": seen.opened,
             "page_url": f"{settings.public_url}/@{owner.username}/year/{year}",
             "picture_url": f"{settings.public_url}/@{owner.username}/year/{year}.png",
             "summary": _summary(view["stats"]) if view else None,
@@ -304,12 +345,13 @@ async def year_picture(request: Request, db: DB, username: str, year: int):
     from fedisport.domain.yearcard import YearCardSpec, render_year
     from fedisport.web.common import HERE
 
-    owner, viewer, acc, review, _tz, _first = await _year_of(request, db, username, year)
+    seen = await _year_of(request, db, username, year)
+    owner, acc, review = seen.owner, seen.acc, seen.review
     if review is None:
         raise HTTPException(404)
-    tier = "owner" if acc.is_owner else "follower" if acc.follower else "anyone"
+    tier = "owner" if acc.is_owner else "follower" if acc.follower or seen.opened else "anyone"
     key = (owner.id, year, tier, review.count, round(review.seconds), owner.display_name)
-    public = tier == "anyone"
+    public = not acc.is_owner and not acc.follower  # what anyone gets
     headers = {"Cache-Control": f"{'public' if public else 'private'}, max-age=3600"}
     now = time.monotonic()
     hit = _year_pictures.get(key)
@@ -333,6 +375,23 @@ async def year_picture(request: Request, db: DB, username: str, year: int):
         _year_pictures.clear()
     _year_pictures[key] = (now + YEAR_PICTURE_KEEP_S, png)
     return Response(png, media_type="image/png", headers=headers)
+
+
+@router.post("/@{username}/year/{year:int}/public")
+async def year_public(
+    request: Request, db: DB, username: str, year: int, csrf: Annotated[str, Form()],
+    public: Annotated[str, Form()] = "", uid: int = oidc.RequireUser,
+):  # fmt: skip
+    """The owner's switch: anyone sees this year as followers do, or not."""
+    oidc.check_csrf(request, csrf)
+    owner = await db.get(User, uid)
+    if owner is None or owner.username != username.lower() or not 2000 <= year <= 2100:
+        raise HTTPException(404)
+    years = set(owner.public_years or [])
+    years = years | {year} if public else years - {year}
+    owner.public_years = sorted(years)
+    await db.commit()
+    return RedirectResponse(f"/@{owner.username}/year/{year}", status_code=303)
 
 
 def sports_label(key: str) -> str:

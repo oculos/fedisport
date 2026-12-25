@@ -3,6 +3,19 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org/); before
 1.0, a minor version may need steps on upgrade, and its notes say so.
 
+## 0.1.10 (2026-12-26)
+
+- **A year in review can be made public.** A switch on your own year page, one year at a
+  time. Anyone with the link then sees the year as your followers do: the totals of your
+  public and followers-only activities, never the "only me" ones. Titles and links show
+  only for the activities each person may open; the rest read "a run", "a ride". The
+  share picture follows, so link previews work even when your profile asks to approve
+  followers. A private profile stays hidden.
+
+### Upgrade notes
+
+- One database migration (`users.public_years`). It runs on its own at start.
+
 ## 0.1.9 (2026-12-25)
 
 - **Year in review.** Click the year on a profile (or on your dashboard) for the whole

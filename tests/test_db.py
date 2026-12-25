@@ -1045,6 +1045,48 @@ def test_year_in_review_counts_what_the_viewer_may_see_in_local_time(web):
 
     assert "followers only" in web.get("/@shyyear/year/2026").text
     assert web.get("/@shyyear/year/2026.png").status_code == 404
+
+    # made public: anyone counts it as followers do, "only me" never, titles held back
+    async def shy_extra():
+        async with dbmod.get_sessionmaker()() as s:
+            from sqlalchemy import select as _select
+
+            from fedisport.db.models import User
+
+            shy = await s.scalar(_select(User.id).where(User.username == "shyyear"))
+            for title, vis, metres in (("Diary ride", "private", 90000),
+                                       ("Long secret run", "followers", 30000)):  # fmt: skip
+                s.add(Activity(user_id=shy, source="manual", sport="run" if metres < 50000
+                               else "ride", title=title, visibility=vis, elapsed_s=3600,
+                               moving_s=3600, distance_m=metres,
+                               start_time=datetime(2026, 6, 1, 7, tzinfo=UTC)))  # fmt: skip
+            await s.commit()
+            return shy
+
+    shy = anyio.run(shy_extra)
+    login_as(web, owner)  # someone else can't flip it
+    tok = web.get("/@yearling/year/2026").text.split('name="csrf" value="', 1)[1].split('"')[0]
+    r = web.post("/@shyyear/year/2026/public", data={"csrf": tok, "public": "1"})
+    assert r.status_code == 404
+    login_as(web, shy)
+    page = web.get("/@shyyear/year/2026").text
+    assert "Make this year public" in page
+    tok = page.split('name="csrf" value="', 1)[1].split('"')[0]
+    web.post("/@shyyear/year/2026/public", data={"csrf": tok, "public": "1"})
+    assert "Make it followers-only again" in web.get("/@shyyear/year/2026").text
+    web.cookies.clear()
+    page = web.get("/@shyyear/year/2026").text
+    assert stat(page, "Activities") == "3"  # public + 2 followers-only; not the diary ride
+    assert "Diary ride" not in page and "90" not in stat(page, "Distance")
+    assert "Long secret run" not in page and "a run" in page  # the longest, untitled
+    assert 'href="/activities/' not in page.split("Fastest this year")[0].split("review-sports")[1]
+    assert web.get("/@shyyear/year/2026.png").status_code == 200
+    assert "followers only" in web.get("/@shyyear/year/2025").text  # one year at a time
+    login_as(web, shy)
+    tok = web.get("/@shyyear/year/2026").text.split('name="csrf" value="', 1)[1].split('"')[0]
+    web.post("/@shyyear/year/2026/public", data={"csrf": tok})
+    web.cookies.clear()
+    assert "followers only" in web.get("/@shyyear/year/2026").text
     assert web.get("/@hiddenyear/year/2026").status_code == 404
     assert web.get("/@yearling/year/1999").status_code == 404
     assert "No activities in 2024" in web.get("/@yearling/year/2024").text
@@ -1053,7 +1095,7 @@ def test_year_in_review_counts_what_the_viewer_may_see_in_local_time(web):
         from sqlalchemy import delete as _delete
 
         async with dbmod.get_sessionmaker()() as s:
-            await s.execute(_delete(Activity).where(Activity.user_id == owner))
+            await s.execute(_delete(Activity).where(Activity.user_id.in_((owner, shy))))
             await s.commit()
 
     anyio.run(tidy)
