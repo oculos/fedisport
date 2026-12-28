@@ -106,7 +106,9 @@ def test_a_connector_links_people_and_sends_activities_in(web, monkeypatch):  # 
 
     # the admin adds it; nobody sees anything before
     login_as(web, rider)
-    assert 'id="connectors"' not in web.get("/settings").text
+    r = web.get("/settings")
+    assert 'id="connectors"' not in r.text
+    assert r.headers["content-security-policy"].endswith("form-action 'self'")
     login_as(web, boss)
     r = web.post(
         "/admin/connectors", data={"csrf": _csrf(web, "/admin/connectors"), "url": DESCRIPTOR}
@@ -116,7 +118,12 @@ def test_a_connector_links_people_and_sends_activities_in(web, monkeypatch):  # 
 
     # someone links it: a pending link, and off to the connector with a signed ticket
     login_as(web, rider)
-    assert "Connect Example Sync" in web.get("/settings").text
+    r = web.get("/settings")
+    assert "Connect Example Sync" in r.text
+    # the Connect form ends in a redirect to the connector: the page allows exactly that
+    assert r.headers["content-security-policy"].endswith(
+        "form-action 'self' https://bridge.example"
+    )
     r = web.post(
         "/settings/connectors/example/connect",
         data={"csrf": _csrf(web), "visibility": "public", "shares": "map"},

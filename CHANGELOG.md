@@ -3,6 +3,13 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org/); before
 1.0, a minor version may need steps on upgrade, and its notes say so.
 
+## 0.1.13 (2026-12-28)
+
+- **Connect works on the first click.** The Connect button in Settings → Connected
+  services ends in a redirect to the connector, and the page only allowed forms to go
+  to this server: Safari dropped the redirect silently, so it took several clicks. The
+  Settings page now also allows the address of each connector that's turned on.
+
 ## 0.1.12 (2026-12-28)
 
 - **Connectors: activities sent in by other services.** An admin can add a connector

@@ -145,6 +145,24 @@ async def connector_settings(request: Request, db, uid: int) -> dict:
     }
 
 
+def settings_csp(offered) -> str | None:
+    """The Settings page's policy when connectors are offered: its Connect forms end in a
+    redirect to each connector's link page, and browsers hold that redirect to the
+    page's form-action (Safari drops it silently). Only those origins are added."""
+    from urllib.parse import urlsplit
+
+    from fedisport.web.app import CSP
+
+    origins = set()
+    for c, _link in offered:
+        u = urlsplit(c.link_url)
+        if u.scheme == "https" and u.netloc and all(ch not in u.netloc for ch in " ;,'\""):
+            origins.add(f"https://{u.netloc}")
+    if not origins:
+        return None
+    return CSP.replace("form-action 'self'", "form-action 'self' " + " ".join(sorted(origins)))
+
+
 # --- Admin → Connectors ------------------------------------------------------------------
 
 
