@@ -1,0 +1,43 @@
+{% if connectors %}
+<section class="card settings-section" id="connectors">
+  <h2 class="section-title">Connected services</h2>
+  {% for ok, msg in connector_flash %}<p class="{{ 'success' if ok else 'alert' }}" role="status">{{ msg }}</p>{% endfor %}
+  {% for c, link in connectors %}
+  <div class="connector">
+    <h3>{{ c.name }}</h3>
+    {% if link and link.state == "active" %}
+    <p>Connected. New activities come in by themselves and are shared with <strong>{{ {"public": "everyone", "followers": "your followers", "private": "only you"}[link.visibility] }}</strong>{% if link.shares != "both" %} ({{ "the map only" if link.shares == "map" else "the photos only" }}){% endif %}. You can change that for each activity afterwards.</p>
+    {% elif link and link.state == "paused" %}
+    <p class="alert" role="alert">Paused{% if link.reason %}: {{ link.reason }}{% else %}: {{ c.name }} isn't sending anything for now.{% endif %}</p>
+    {% else %}
+    {% if connector_back == c.source %}<p class="hint" role="status">{{ c.name }} hasn't confirmed the connection. If you didn't finish there, try again.</p>{% endif %}
+    <p class="hint">New activities from {{ c.name }} come in by themselves once you connect, from now on (older ones: use an import).</p>
+    <form method="post" action="/settings/connectors/{{ c.source }}/connect" class="form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>Who sees new activities
+        <select name="visibility">
+          <option value="followers" selected>Your followers</option>
+          <option value="public">Everyone</option>
+          <option value="private">Only you</option>
+        </select>
+      </label>
+      <label>What others see
+        <select name="shares">
+          <option value="both" selected>Map and photos</option>
+          <option value="map">Only the map</option>
+          <option value="photos">Only the photos</option>
+        </select>
+      </label>
+      <button class="btn btn-quiet" type="submit">Connect {{ c.name }}</button>
+    </form>
+    {% endif %}
+    {% if link %}
+    <form method="post" action="/settings/connectors/{{ c.source }}/disconnect" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="linkish danger" type="submit">Disconnect {{ c.name }}</button>
+    </form>
+    {% endif %}
+  </div>
+  {% endfor %}
+</section>
+{% endif %}

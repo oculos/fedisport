@@ -29,6 +29,7 @@ from fedisport.web import admin as admin_routes
 from fedisport.web import blocking as blocking_routes
 from fedisport.web import blocks as block_routes
 from fedisport.web import brand as brand_routes
+from fedisport.web import connectors as connector_routes
 from fedisport.web import federation as federation_routes
 from fedisport.web import garmin as garmin_routes
 from fedisport.web import gear as gear_routes
@@ -168,6 +169,7 @@ def create_app(with_queue: bool = True) -> FastAPI:
     app.include_router(remote_routes.router)
     app.include_router(federation_routes.router)
     app.include_router(garmin_routes.router)
+    app.include_router(connector_routes.router)
     app.include_router(terms_routes.router)
     app.include_router(move_routes.router)
     app.include_router(block_routes.router)

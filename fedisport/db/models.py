@@ -487,6 +487,7 @@ NOTIFICATION_KINDS = (
     "garmin_key",  # Garmin refused the key: expired or revoked
     "moved",  # someone they followed moved, and the follow went along
     "report",  # for admins: a new report (Admin → Reports)
+    "connector",  # a connected service paused or ended their link
 )
 
 
@@ -939,4 +940,78 @@ class GarminActivity(Base):
     )
     meta: Mapped[dict | None] = mapped_column(JSONB)  # what to save it with
     error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+# --- connectors: services that send activities in (docs/admin/connectors.md) -----------
+
+LINK_STATES = ("pending", "active", "paused", "ended")
+
+
+class Connector(Base):
+    """A service an admin trusts to send activities in for the people who link it, e.g.
+    a Garmin bridge. It signs what it sends with the key in its descriptor."""
+
+    __tablename__ = "connectors"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source: Mapped[str] = mapped_column(Text, unique=True)  # e.g. "garmin": in URLs
+    name: Mapped[str] = mapped_column(Text)  # e.g. "Garmin Connect": shown to people
+    descriptor_url: Mapped[str] = mapped_column(Text, unique=True)
+    key_id: Mapped[str] = mapped_column(Text)
+    public_key_pem: Mapped[str] = mapped_column(Text)
+    link_url: Mapped[str] = mapped_column(Text)
+    unlink_url: Mapped[str] = mapped_column(Text)
+    enabled: Mapped[bool] = mapped_column(default=True, server_default=sa_true())
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ConnectorLink(Base):
+    """One person's link to a connector. The connector knows it only by `token`, never
+    by handle; what they chose for new activities travels with it."""
+
+    __tablename__ = "connector_links"
+    __table_args__ = (
+        _check("state", LINK_STATES),
+        _check("visibility", VISIBILITIES),
+        _check("shares", SHARES),
+        Index(
+            "connector_links_one_live",
+            "connector_id",
+            "user_id",
+            unique=True,
+            postgresql_where="state <> 'ended'",
+        ),  # fmt: skip
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    connector_id: Mapped[int] = mapped_column(ForeignKey("connectors.id", ondelete="CASCADE"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    token: Mapped[str] = mapped_column(Text, unique=True)
+    state: Mapped[str] = mapped_column(Text, default="pending")
+    visibility: Mapped[str] = mapped_column(Text, default="followers")
+    shares: Mapped[str] = mapped_column(Text, default="both")
+    reason: Mapped[str | None] = mapped_column(Text)  # why paused or ended, as told to them
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ConnectorItem(Base):
+    """An activity a connector sent, by its id there: the same one twice is one."""
+
+    __tablename__ = "connector_items"
+    __table_args__ = (
+        UniqueConstraint("connector_id", "user_id", "external_id", name="connector_items_once"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    connector_id: Mapped[int] = mapped_column(ForeignKey("connectors.id", ondelete="CASCADE"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    external_id: Mapped[str] = mapped_column(Text)
+    activity_id: Mapped[int | None] = mapped_column(
+        ForeignKey("activities.id", ondelete="SET NULL")
+    )
+    source_file_id: Mapped[int | None] = mapped_column(
+        ForeignKey("source_files.id", ondelete="SET NULL")
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

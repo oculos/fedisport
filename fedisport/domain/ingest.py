@@ -157,7 +157,7 @@ async def process_source_file(db: AsyncSession, source_file_id: int) -> Activity
         effort=meta.get("effort"),
         visibility=meta.get("visibility", "followers"),
         shares=meta.get("shares", "both"),
-        extra={"imported_from": meta["source"]} if meta.get("source") else {},
+        extra=_extra_from(meta),
         start_time=s.start_time,
         elapsed_s=s.elapsed_s,
         moving_s=s.moving_s,
@@ -208,6 +208,16 @@ async def process_source_file(db: AsyncSession, source_file_id: int) -> Activity
     if meta.get("photos"):
         await attach_pending_photos(db, activity, meta["photos"])
     return activity
+
+
+def _extra_from(meta: dict) -> dict:
+    """What the upload's metadata adds to the activity: where history came from, or the
+    connector that sent it in and the device that recorded it."""
+    extra = {"imported_from": meta["source"]} if meta.get("source") else {}
+    for key in ("via", "device"):
+        if meta.get(key):
+            extra[key] = meta[key]
+    return extra
 
 
 async def _garmin_without_track(db: AsyncSession, sf: SourceFile) -> Activity | None:

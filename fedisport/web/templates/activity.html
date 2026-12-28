@@ -47,11 +47,12 @@
     {% endfor %}
   </dl>
 
-  {% if effort or extra.pool_length_m or extra.open_water %}
+  {% if effort or extra.pool_length_m or extra.open_water or extra.via %}
   <div class="activity-tags">
     {% if effort %}<span class="tag">Effort <strong>{{ effort }}</strong>/10</span>{% endif %}
     {% if extra.pool_length_m %}<span class="tag">{{ extra.pool_length_m }} m pool</span>{% endif %}
     {% if extra.open_water %}<span class="tag">Open water</span>{% endif %}
+    {% if extra.via %}<span class="tag">via {{ extra.via }}{% if extra.device %} · {{ extra.device }}{% endif %}</span>{% endif %}
   </div>
   {% endif %}
 

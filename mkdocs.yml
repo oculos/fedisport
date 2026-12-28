@@ -61,6 +61,7 @@ nav:
       - Sign-in (Keycloak): admin/keycloak.md
       - Who can join: admin/signups.md
       - Moderation: admin/moderation.md
+      - Connectors: admin/connectors.md
       - Backups: admin/backups.md
       - Upgrading: admin/upgrading.md
       - The Fedisport network: admin/network.md

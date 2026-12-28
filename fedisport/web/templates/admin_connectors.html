@@ -1,0 +1,42 @@
+{% extends "admin_base.html" %}
+{% block admin %}
+<p class="hint">A connector sends activities in for the people here who link it, from another service or device platform. Add only connectors run by someone you trust: what they send becomes people's activities. <a href="https://docs.fedisport.org/admin/connectors/">How connectors work</a></p>
+
+{% if rows %}
+<table class="splits admin-table">
+  <thead><tr><th>Connector</th><th>Linked</th><th>Key</th><th></th></tr></thead>
+  <tbody>
+  {% for c, fp, linked in rows %}
+  <tr>
+    <td><strong>{{ c.name }}</strong>{% if not c.enabled %} <em class="rec rec-warn">off</em>{% endif %}<br><small class="muted">{{ c.descriptor_url }}</small></td>
+    <td>{{ linked }}</td>
+    <td><code>{{ fp }}</code></td>
+    <td class="person-actions">
+      <form method="post" action="/admin/connectors/{{ c.id }}/{{ 'disable' if c.enabled else 'enable' }}" class="inline">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="linkish" type="submit">{{ "Turn off" if c.enabled else "Turn on" }}</button>
+      </form>
+      <form method="post" action="/admin/connectors/{{ c.id }}/remove" class="inline">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label class="choice-row"><input type="checkbox" name="confirm" value="1" required><span>disconnect everyone</span></label>
+        <button class="linkish danger" type="submit">Remove</button>
+      </form>
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p class="hint">Turning one off stops new links and deliveries but keeps the links. Removing it disconnects everyone, and the connector is told to let go of them.</p>
+{% else %}<p class="muted">No connectors yet.</p>{% endif %}
+
+<section class="card">
+  <h2 class="card-title">Add a connector</h2>
+  <form method="post" action="/admin/connectors" class="form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Its address (the descriptor URL its operator gave you)
+      <input name="url" type="url" required placeholder="https://…" spellcheck="false">
+    </label>
+    <button class="btn" type="submit">Add</button>
+  </form>
+</section>
+{% endblock %}

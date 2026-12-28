@@ -15,6 +15,7 @@ from fedisport.domain.account import describe, latest_export
 from fedisport.domain.localtime import all_timezones, valid_timezone
 from fedisport.domain.photos import MAX_INPUT_BYTES, PhotoError
 from fedisport.web.common import DB, THEME_COOKIE, THEMES, render, safe_back
+from fedisport.web.connectors import connector_settings
 from fedisport.web.garmin import garmin_settings
 
 router = APIRouter()
@@ -123,6 +124,7 @@ async def settings_page(request: Request, db: DB, uid: int = oidc.RequireUser):
             "saved": request.query_params.get("saved"),
             "methods": await sign_in_methods(user),
             **await garmin_settings(db, uid),
+            **await connector_settings(request, db, uid),
             "garmin_flash": request.session.pop("garmin_flash", []),
             "move_flash": request.session.pop("move_flash", []),
             "aliases": list(user.also_known_as or []),

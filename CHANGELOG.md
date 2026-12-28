@@ -3,6 +3,23 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org/); before
 1.0, a minor version may need steps on upgrade, and its notes say so.
 
+## Unreleased
+
+- **Connectors: activities sent in by other services.** An admin can add a connector
+  (Admin → Connectors): a service, run by someone they trust, that sends activities in
+  for the people who link it, from a platform Fedisport can't reach by itself. People
+  connect it in Settings → Connected services, choosing up front who sees new activities
+  and what others see. Activities then come in by themselves, are announced like an
+  upload, and show "via" the connector with the device that recorded them. Disconnecting,
+  deleting the account or removing the connector tells it to let go. Links are random
+  tokens: a connector never learns anyone's handle. The protocol is open and documented
+  (docs: Running a server → Connectors), so anyone can write a connector.
+
+### Upgrade notes
+
+- One database migration (the `connectors`, `connector_links` and `connector_items`
+  tables). It runs on its own at start.
+
 ## 0.1.11 (2026-12-26)
 
 - **Pages answer `HEAD`.** Some servers making a link preview, and link checkers, ask with

@@ -364,6 +364,26 @@ async def enqueue_delivery(inbox: str, activity: dict, sender_id: int) -> None:
     await deliver.defer_async(inbox=inbox, activity=activity, sender_id=sender_id)
 
 
+@app.task(name="connectors.unlink", queue="federation_out", retry=DELIVERY_RETRY)
+async def connector_unlink(unlink_url: str, token: str) -> None:
+    """Tell a connector to let go of a link (disconnected, account deleted, connector
+    removed): retried like a delivery, since it may be down for a while."""
+    from fedisport.domain import connectors
+    from fedisport.federation import fetch
+
+    async with get_sessionmaker()() as db:
+        try:
+            await connectors.send_unlink(db, unlink_url, token)
+        except fetch.DeliveryRefused as exc:
+            if not exc.final:
+                raise
+            log.info("unlink at %s: %s; not retried", unlink_url, exc)
+
+
+async def enqueue_connector_unlink(unlink_url: str, token: str) -> None:
+    await _defer(connector_unlink, unlink_url=unlink_url, token=token)
+
+
 @app.task(name="federation.sync_activity", queue="federation_out", retry=RETRY)
 async def sync_activity(activity_id: int) -> None:
     from fedisport.domain import blocks

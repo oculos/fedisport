@@ -230,6 +230,8 @@
   </form>
 </section>
 
+{% include "_connectors.html" %}
+
 <section class="card settings-section" id="garmin">
   <h2 class="section-title">Garmin Connect</h2>
   {% for msg in garmin_flash %}<p class="success" role="status">{{ msg }}</p>{% endfor %}

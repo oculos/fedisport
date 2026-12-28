@@ -389,6 +389,10 @@ async def delete_account(
     forget_map_pictures(
         (await db.scalars(select(Activity.id).where(Activity.user_id == user.id))).all()
     )
+    from fedisport.domain import connectors
+
+    # connected services let go of them too (queued now: it's harmless if this fails)
+    await connectors.queue_unlinks(await connectors.unlinks_for_user(db, user.id))
     await _depart(db, user)
     await db.execute(delete(User).where(User.id == user.id))  # the rest cascades
     await db.flush()

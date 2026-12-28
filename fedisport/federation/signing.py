@@ -82,6 +82,7 @@ def check(
     public_key_pem: str,
     host: str,
     now: datetime | None = None,
+    max_skew: timedelta = CLOCK_SKEW,
 ) -> None:
     """Raise SignatureError unless the request is signed by this key, recently, over the
     request line, the host, the date and (with a body) the body's digest.
@@ -99,7 +100,7 @@ def check(
         when = parsedate_to_datetime(headers.get("date", ""))
     except (TypeError, ValueError):
         raise SignatureError("bad Date header") from None
-    if abs((now or datetime.now(UTC)) - when) > CLOCK_SKEW:
+    if abs((now or datetime.now(UTC)) - when) > max_skew:
         raise SignatureError("Date too far from now")
     if body:
         sent = [p.strip() for p in headers.get("digest", "").split(",")]

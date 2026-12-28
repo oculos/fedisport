@@ -16,7 +16,8 @@ from fedisport.web.common import DB, render
 router = APIRouter()
 
 ADMIN_TABS = [("users", "People"), ("invites", "Invites"), ("site", "Site"),
-              ("reports", "Reports"), ("blocks", "Domain blocks"), ("terms", "Terms & privacy"),
+              ("reports", "Reports"), ("blocks", "Domain blocks"), ("connectors", "Connectors"),
+              ("terms", "Terms & privacy"),
               ("audit", "Log")]  # fmt: skip
 
 
