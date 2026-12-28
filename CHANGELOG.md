@@ -3,7 +3,7 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org/); before
 1.0, a minor version may need steps on upgrade, and its notes say so.
 
-## Unreleased
+## 0.1.12 (2026-12-28)
 
 - **Connectors: activities sent in by other services.** An admin can add a connector
   (Admin → Connectors): a service, run by someone they trust, that sends activities in
