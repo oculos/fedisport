@@ -3,6 +3,26 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org/); before
 1.0, a minor version may need steps on upgrade, and its notes say so.
 
+## 0.1.14 (2026-12-29)
+
+- **The app on your Home Screen.** Fedisport now has a web app manifest and icons, so
+  "Add to Home Screen" (iPhone, iPad, Android) and "Install" (Chrome, Edge) give an app
+  that opens full screen with the server's own logo, and the right icon on Android's
+  rounded and circular launchers. Settings → App and notifications says how.
+- **Notifications on your devices.** Turn them on per device in Settings → App and
+  notifications: likes, comments, replies, new followers and the rest arrive as push
+  notifications, also when Fedisport is closed, and tapping one opens what it's about.
+  On iPhone and iPad they come to the Home Screen app (iOS 16.4 or later). A burst
+  becomes one summary, the app icon's badge shows the unread count, and a device whose
+  push service says it's gone is forgotten. Pushes are encrypted end to end (Web Push,
+  RFC 8291) and signed with a key the server makes itself (VAPID, RFC 8292): no
+  account with Apple or Google is needed, and nothing to configure. The built-in privacy
+  draft mentions the push services; if you wrote your own terms, add a line too.
+- **Cleaner logo edges.** Logos are now scaled and composited without a faint dark
+  fringe on their transparent edges (favicon, top bar, and the new icons).
+- Upgrading: one migration (`c5e7a9b1d3f6`: push subscriptions, `notifications.pushed_at`
+  and the VAPID key). The home-screen icons are made at startup.
+
 ## 0.1.13 (2026-12-28)
 
 - **Connect works on the first click.** The Connect button in Settings → Connected

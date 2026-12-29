@@ -30,3 +30,31 @@ everywhere** if you've lost a device.
 
 Use **Add activity → Upload files** for `.fit`, `.gpx` or `.tcx` files from your watch,
 or bring your whole history: see [Activities](activities.md).
+
+## On your phone
+
+Fedisport works in any browser, and you can also put it on your Home Screen, where it
+opens like an app, full screen with its own icon:
+
+- **iPhone and iPad:** open your server in Safari, tap **Share**, then **Add to Home
+  Screen**.
+- **Android:** in Chrome's menu, tap **Add to Home screen** or **Install app**.
+- **Computer:** Chrome and Edge show an install button in the address bar; Safari on a
+  Mac has **File → Add to Dock**.
+
+The first time you open it from the Home Screen, sign in again: the app keeps its own
+sign-in, apart from the browser's.
+
+## Notifications
+
+Likes, comments, replies and new followers can show on your devices even when Fedisport
+is closed. Turn them on in **Settings → App and notifications**, on each device you want
+them on (**Turn on for this device**, then allow them when asked), and use **Send a
+test** to check. On iPhone and iPad they come only to the Home Screen app, so add it
+first, open it from there, and turn them on in its Settings. The app icon shows how
+many notifications you haven't seen.
+
+A notification travels encrypted through your device maker's push service (Apple,
+Google, Mozilla or Microsoft), which passes it on without being able to read it. **Turn
+off for this device** stops them there; turning them off in the phone's own settings
+works too.

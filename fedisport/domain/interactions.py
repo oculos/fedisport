@@ -143,6 +143,10 @@ async def notify(
         )
     )
     await db.flush()
+    from fedisport.domain import webpush
+
+    if await webpush.subscribed(db, recipient_id):
+        webpush.push_after_commit(db, recipient_id)
 
 
 async def unread_count(db: AsyncSession, user_id: int) -> int:

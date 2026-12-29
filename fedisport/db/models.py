@@ -571,6 +571,24 @@ class Notification(Base):
     comment_id: Mapped[int | None] = mapped_column(ForeignKey("comments.id", ondelete="CASCADE"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # sent to their devices (domain/webpush.py); None: not yet, or they have none
+    pushed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class PushSubscription(Base):
+    """A browser or home-screen app that may show this person's notifications: its push
+    service address and keys (domain/webpush.py)."""
+
+    __tablename__ = "push_subscriptions"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    endpoint: Mapped[str] = mapped_column(Text, unique=True)
+    p256dh: Mapped[str] = mapped_column(Text)
+    auth: Mapped[str] = mapped_column(Text)
+    failures: Mapped[int] = mapped_column(default=0, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 SIGNUP_MODES = ("invite", "closed")
@@ -623,6 +641,8 @@ class InstanceSettings(Base):
     # the instance actor's keypair (federation/instance.py), private part encrypted with the KEK
     actor_public_key_pem: Mapped[str | None] = mapped_column(Text)
     actor_private_key: Mapped[str | None] = mapped_column(Text)
+    # the Web Push (VAPID) key, P-256 PKCS#8 PEM encrypted with the KEK (domain/webpush.py)
+    vapid_private_key: Mapped[str | None] = mapped_column(Text)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )

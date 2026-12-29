@@ -19,6 +19,9 @@ SERVED = {
     "favicon.svg": "image/svg+xml",
     "apple-touch-icon.png": "image/png",
     "logo.svg": "image/svg+xml",
+    "icon-192.png": "image/png",
+    "icon-512.png": "image/png",
+    "icon-maskable.png": "image/png",
 }
 # an SVG opened on its own runs no script and loads nothing (it only holds our text)
 SVG_CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox"

@@ -6,12 +6,16 @@
   <title>{% block title %}{{ site_name }}{% endblock %}</title>
   <link rel="icon" href="/favicon.ico?v={{ logo_version }}" sizes="any">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png?v={{ logo_version }}">
+  <link rel="manifest" href="/manifest.webmanifest?v={{ logo_version }}">
+  <meta name="theme-color" content="#f6f4ef" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#121614" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-title" content="{{ site_name }}">
   <link rel="stylesheet" href="{{ asset('/static/css/app.css') }}">
   <script src="{{ asset('/static/js/htmx.min.js') }}" defer></script>
   <script src="{{ asset('/static/js/app.js') }}" defer></script>
   {% block head %}{% endblock %}
 </head>
-<body>
+<body{% if user %} data-unread="{{ notifications }}"{% endif %}>
   <header class="topbar">
     <a class="brand" href="/">
       {% if logo_version %}<img class="brand-logo" src="/brand/mark.png?v={{ logo_version }}" alt="" width="26" height="26">{% else %}<svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17c3-6 6-9 9-9s4 4 9-4" /></svg>{% endif %}

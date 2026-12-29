@@ -59,6 +59,11 @@ outside the EU/EEA. That's at your request (art. 49(1)(b)). Comments and likes y
 on others' posts go to their servers too. Heart rate, raw GPS tracks and your original \
 files never leave this server.
 
+If you turn on notifications on a device, each one (who did what, and on which activity) \
+goes through that device maker's push service (Apple, Google, Mozilla or Microsoft), \
+encrypted so that the service can't read it. That's at your request, and stops when you \
+turn them off (art. 6(1)(b)).
+
 When you delete something, a request to delete it is sent to those servers, but we \
 can't guarantee that they do.
 

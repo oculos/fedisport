@@ -7,13 +7,17 @@ The admin uploads one square-ish picture (PNG, JPEG or WebP). From it, files are
 
 - `mark.png`             512×512, the logo on a transparent square
 - `favicon.ico`          16, 32, 48 and 64 px
-- `apple-touch-icon.png` 180×180
+- `apple-touch-icon.png` 180×180 on a solid square (iOS paints transparency black)
+- `icon-192.png`, `icon-512.png`  for the home-screen app (manifest.webmanifest)
+- `icon-maskable.png`    512×512 on a solid square, the logo in the middle 80%: Android
+                         cuts it to its own shape (a circle, a squircle…)
 - `favicon.svg`          the 64 px mark in an SVG (Keycloak's account console declares
                          its icon as SVG)
 - `logo.svg`             the mark and the server's name, white, for Keycloak's dark
                          account header
 
-Without an upload, they're made from Fedisport's own mark. They're written again when
+Without an upload, they're made from Fedisport's own mark, and the solid squares are its
+green; behind an uploaded logo they're white. They're written again when
 the name changes (logo.svg has it) and when a new version of the defaults ships.
 """
 
@@ -33,7 +37,10 @@ from fedisport.db.models import InstanceSettings
 DEFAULT_MARK = Path(__file__).resolve().parent.parent / "web/static/brand/mark.png"
 MAX_UPLOAD = 4 * 1024 * 1024
 MIN_SIDE = 128
-FILES = ("mark.png", "favicon.ico", "favicon.svg", "apple-touch-icon.png", "logo.svg")
+FILES = ("mark.png", "favicon.ico", "favicon.svg", "apple-touch-icon.png", "logo.svg",
+         "icon-192.png", "icon-512.png", "icon-maskable.png")  # fmt: skip
+DEFAULT_BACKGROUND = (15, 110, 99)  # the mark's own green (app.css --accent)
+UPLOAD_BACKGROUND = (255, 255, 255)
 FORMATS = {"PNG", "JPEG", "WEBP"}
 STALE_S = 30
 
@@ -81,12 +88,22 @@ def logo_version() -> int:
 
 
 def _square(img: Image.Image, side: int) -> Image.Image:
-    """The picture fitted into a transparent square, centred."""
-    img = img.copy()
+    """The picture fitted into a transparent square, centred. Scaled premultiplied: the
+    colour of see-through pixels (black, often) must not bleed into the edges."""
+    img = img.convert("RGBa")
     img.thumbnail((side, side), Image.Resampling.LANCZOS)
+    img = img.convert("RGBA")
     canvas = Image.new("RGBA", (side, side), (0, 0, 0, 0))
-    canvas.paste(img, ((side - img.width) // 2, (side - img.height) // 2), img)
+    canvas.alpha_composite(img, ((side - img.width) // 2, (side - img.height) // 2))
     return canvas
+
+
+def _tile(img: Image.Image, side: int, background: tuple, scale: float = 1.0) -> Image.Image:
+    """The picture on a solid square, at scale of its side."""
+    canvas = Image.new("RGBA", (side, side), (*background, 255))
+    inner = _square(img, round(side * scale))
+    canvas.alpha_composite(inner, ((side - inner.width) // 2, (side - inner.height) // 2))
+    return canvas.convert("RGB")
 
 
 def _png(img: Image.Image) -> bytes:
@@ -119,15 +136,19 @@ def _icon_svg(png: bytes) -> bytes:
     ).encode()
 
 
-def render_files(source: Image.Image, name: str) -> dict[str, bytes]:
+def render_files(source: Image.Image, name: str, default: bool = False) -> dict[str, bytes]:
     img = source.convert("RGBA")
+    bg = DEFAULT_BACKGROUND if default else UPLOAD_BACKGROUND
     mark = _png(_square(img, 512))
     ico = io.BytesIO()
     _square(img, 64).save(ico, "ICO", sizes=[(16, 16), (32, 32), (48, 48), (64, 64)])
     return {
         "mark.png": mark,
         "favicon.ico": ico.getvalue(),
-        "apple-touch-icon.png": _png(_square(img, 180)),
+        "apple-touch-icon.png": _png(_tile(img, 180, bg)),
+        "icon-192.png": _png(_square(img, 192)),
+        "icon-512.png": mark,
+        "icon-maskable.png": _png(_tile(img, 512, bg, 0.8)),
         "favicon.svg": _icon_svg(_png(_square(img, 64))),
         "logo.svg": _wordmark(_png(_square(img, 128)), name),
     }
@@ -157,7 +178,7 @@ def ensure(name: str | None = None, rewrite: bool = False) -> None:
     if not rewrite and all((d / f).exists() for f in FILES):
         return
     with _source() as src:
-        _write(render_files(src, name or _name))
+        _write(render_files(src, name or _name, default=not (d / "source.png").exists()))
 
 
 def check_upload(data: bytes) -> Image.Image:

@@ -941,3 +941,7 @@ img.avatar { object-fit: cover; padding: 0; background: var(--accent-soft); }
 .review-link { width: 100%; font: inherit; }
 .year-title-link { color: inherit; text-decoration: none; }
 .year-title-link:hover { color: var(--accent); }
+
+/* the hidden attribute wins over display: flex and friends (app.js shows and hides) */
+[hidden] { display: none !important; }
+.push-status { font-weight: 600; margin: .5rem 0 0; }

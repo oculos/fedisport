@@ -231,3 +231,119 @@ document.addEventListener("change", function (e) {
     if (all) all.checked = false;
   });
 })();
+
+// The home-screen app and its notifications (web/push.py, static/js/sw.js).
+(function () {
+  "use strict";
+  if (!("serviceWorker" in navigator)) return;
+  navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(function () {});
+
+  // the app icon's badge follows the unread count of the page just loaded
+  var unread = document.body.getAttribute("data-unread");
+  if (unread !== null && navigator.setAppBadge) {
+    var n = parseInt(unread, 10) || 0;
+    (n > 0 ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(function () {});
+  }
+
+  var section = document.getElementById("push");
+  if (!section) return;
+  var status = section.querySelector("[data-push-status]");
+  var actions = section.querySelector("[data-push-actions]");
+  function el(sel) { return section.querySelector(sel); }
+  function button(name) { return el('[data-push="' + name + '"]'); }
+  function say(text) { status.textContent = text; status.hidden = !text; }
+
+  var standalone = window.matchMedia("(display-mode: standalone)").matches ||
+    navigator.standalone === true;
+  var ios = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  if (!("PushManager" in window) || !("Notification" in window)) {
+    // Safari on iPhone offers push only to the Home Screen app
+    el(ios && !standalone ? "[data-push-ios]" : "[data-push-unsupported]").hidden = false;
+    return;
+  }
+
+  function key() {
+    var b64 = section.getAttribute("data-key").replace(/-/g, "+").replace(/_/g, "/");
+    var raw = atob(b64 + "===".slice((b64.length + 3) % 4));
+    var out = new Uint8Array(raw.length);
+    for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+
+  function post(path, sub) {
+    var data = new FormData();
+    data.set("csrf", section.getAttribute("data-csrf"));
+    data.set("endpoint", sub.endpoint);
+    var keys = sub.toJSON().keys || {};
+    if (path === "/push/subscribe") {
+      data.set("p256dh", keys.p256dh || "");
+      data.set("auth", keys.auth || "");
+    }
+    return fetch(path, {
+      method: "POST", body: data, credentials: "same-origin",
+      headers: { "X-Fedisport-JS": "1" },
+    }).then(function (r) {
+      if (r.ok) return r;
+      return r.text().then(function (t) { throw new Error(t || "Something went wrong"); });
+    });
+  }
+
+  function current() {
+    return navigator.serviceWorker.ready.then(function (reg) {
+      return reg.pushManager.getSubscription().then(function (sub) {
+        return { reg: reg, sub: sub };
+      });
+    });
+  }
+
+  function show(on) {
+    actions.hidden = false;
+    button("on").hidden = on;
+    button("test").hidden = !on;
+    button("off").hidden = !on;
+    if (Notification.permission === "denied") {
+      say("Notifications are blocked for this site. Allow them in your browser's or phone's settings, then come back.");
+      button("on").hidden = true;
+    } else {
+      say(on ? "On for this device." : "");
+    }
+  }
+
+  function fail(e) { say(e && e.message ? e.message : "That didn't work"); }
+
+  // what this browser has; one it has is told to the server again (keys may have changed)
+  current().then(function (s) {
+    if (s.sub && Notification.permission === "granted") {
+      return post("/push/subscribe", s.sub).then(function () { show(true); });
+    }
+    show(false);
+  }).catch(fail);
+
+  button("on").addEventListener("click", function () {
+    // asked first, straight from the tap: Safari wants the prompt tied to it
+    Notification.requestPermission().then(function (p) {
+      if (p !== "granted") { show(false); throw new Error(p === "denied" ? "" : "Not allowed"); }
+      return current();
+    }).then(function (s) {
+      return s.sub || s.reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key() });
+    }).then(function (sub) {
+      return post("/push/subscribe", sub);
+    }).then(function () { show(true); }).catch(function (e) { if (e && e.message) fail(e); });
+  });
+
+  button("test").addEventListener("click", function () {
+    say("Sending…");
+    current().then(function (s) {
+      if (!s.sub) throw new Error("This device isn't set up for notifications");
+      return post("/push/test", s.sub);
+    }).then(function () { say("Sent. It should show in a few seconds."); }).catch(fail);
+  });
+
+  button("off").addEventListener("click", function () {
+    current().then(function (s) {
+      if (!s.sub) return null;
+      return post("/push/unsubscribe", s.sub).then(function () { return s.sub.unsubscribe(); });
+    }).then(function () { show(false); say("Off for this device."); }).catch(fail);
+  });
+})();

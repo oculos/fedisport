@@ -187,6 +187,29 @@
   <p class="hint"><strong>Mute</strong>: you stop seeing them and hearing from them; they aren't told. <strong>Block</strong>: also ends follows both ways, and they can't follow you, see your profile or activities here, like or comment. Their server is told about a block.</p>
 </section>
 
+<section class="card settings-section" id="push" data-key="{{ push_key }}" data-csrf="{{ csrf }}">
+  <h2 class="section-title">App and notifications</h2>
+  <p>Put {{ site_name }} on your Home Screen, and it opens like an app: full screen, with its own icon.</p>
+  <ul class="hint-list">
+    <li><strong>iPhone and iPad:</strong> in Safari, tap Share, then <em>Add to Home Screen</em>.</li>
+    <li><strong>Android:</strong> in Chrome's menu, tap <em>Add to Home screen</em> or <em>Install app</em>.</li>
+    <li><strong>Computer:</strong> Chrome and Edge show an install button in the address bar; in Safari on a Mac, File → <em>Add to Dock</em>.</li>
+  </ul>
+  <h3 class="sub-title">Notifications</h3>
+  <p class="hint">Likes, comments and new followers, on this device even when {{ site_name }} is closed. Turn them on on each device you want them on.</p>
+  <noscript><p class="hint">Notifications need JavaScript.</p></noscript>
+  <p class="push-status" role="status" data-push-status hidden></p>
+  <div class="inline-actions" data-push-actions hidden>
+    <button class="btn btn-small" type="button" data-push="on" hidden>Turn on for this device</button>
+    <button class="btn btn-small btn-quiet" type="button" data-push="test" hidden>Send a test</button>
+    <button class="linkish danger" type="button" data-push="off" hidden>Turn off for this device</button>
+  </div>
+  <p class="hint" data-push-ios hidden>On iPhone and iPad, notifications come to the Home Screen app: add {{ site_name }} to your Home Screen as above, open it from there, sign in, and turn them on here.</p>
+  <p class="hint" data-push-unsupported hidden>This browser can't show notifications from websites.</p>
+  {% if push_devices %}<p class="hint">{{ push_devices }} device{{ "s" if push_devices != 1 }} {{ "get" if push_devices != 1 else "gets" }} your notifications.</p>{% endif %}
+  <p class="hint">A notification travels encrypted through your device maker's push service (Apple, Google, Mozilla or Microsoft), which passes it on without being able to read it.</p>
+</section>
+
 <section class="card settings-section" id="sign-in">
   <h2 class="section-title">Signing in</h2>
   {% if saved == "signin" %}<p class="saved" role="status">Done</p>{% endif %}

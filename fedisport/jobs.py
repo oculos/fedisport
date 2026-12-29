@@ -692,3 +692,41 @@ async def garmin_fetch(row_id: int) -> None:
 async def enqueue_garmin_fetch(row_id: int) -> None:
     with contextlib.suppress(procrastinate.exceptions.AlreadyEnqueued):
         await _defer(garmin_fetch.configure(queueing_lock=f"garmin-fetch-{row_id}"), row_id=row_id)
+
+
+# --- notifications on people's devices (domain/webpush.py) ---------------------------------
+
+
+@app.task(name="push.send", queue="federation_out", retry=RETRY)
+async def push_send(user_id: int) -> None:
+    from fedisport.domain import webpush
+
+    async with get_sessionmaker()() as db:
+        sent = await webpush.push_pending(db, user_id)
+        await db.commit()
+    if sent:
+        log.info("push: %s sent for user %s", sent, user_id)
+
+
+async def enqueue_push(user_id: int) -> None:
+    """One waiting job per person: a burst of likes becomes one push."""
+    try:
+        await push_send.configure(
+            queueing_lock=f"push-{user_id}", schedule_in={"seconds": 2}
+        ).defer_async(user_id=user_id)
+    except procrastinate.exceptions.AlreadyEnqueued:
+        pass
+    except Exception as e:  # noqa: BLE001
+        log.warning("couldn't queue push.send %s: %s", user_id, e)
+
+
+@app.periodic(cron="*/5 * * * *")
+@app.task(name="push.sweep", queue="maintenance")
+async def push_sweep(timestamp: int) -> None:
+    """What a lost trigger missed (a restart between commit and queue)."""
+    from fedisport.domain import webpush
+
+    async with get_sessionmaker()() as db:
+        users = await webpush.waiting_users(db)
+    for uid in users:
+        await enqueue_push(uid)

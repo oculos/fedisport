@@ -10,7 +10,7 @@ from fedisport.auth import oidc
 from fedisport.config import get_settings
 from fedisport.db.models import Activity, User
 from fedisport.db.models import PrivacyZone as ZoneRow
-from fedisport.domain import avatars, blocking, privacy, social
+from fedisport.domain import avatars, blocking, privacy, social, webpush
 from fedisport.domain.account import describe, latest_export
 from fedisport.domain.localtime import all_timezones, valid_timezone
 from fedisport.domain.photos import MAX_INPUT_BYTES, PhotoError
@@ -109,6 +109,8 @@ async def settings_page(request: Request, db: DB, uid: int = oidc.RequireUser):
         )
     ).all()
     offered = await connector_settings(request, db, uid)
+    push_key = await webpush.public_key(db)  # made on first use
+    await db.commit()
     response = render(
         request,
         "settings.html",
@@ -136,6 +138,8 @@ async def settings_page(request: Request, db: DB, uid: int = oidc.RequireUser):
             "export": (export := await latest_export(db, uid)),
             "export_contents": describe(export.contents) if export else [],
             "data_flash": request.session.pop("data_flash", []),
+            "push_key": push_key,
+            "push_devices": await webpush.devices(db, uid),
         },
         user,
     )
