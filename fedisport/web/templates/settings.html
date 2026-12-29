@@ -206,6 +206,15 @@
   </div>
   <p class="hint" data-push-ios hidden>On iPhone and iPad, notifications come to the Home Screen app: add {{ site_name }} to your Home Screen as above, open it from there, sign in, and turn them on here.</p>
   <p class="hint" data-push-unsupported hidden>This browser can't show notifications from websites.</p>
+  {% for msg in push_flash %}<p class="success" role="status">{{ msg }}</p>{% endfor %}
+  <form method="post" action="/settings/notifications" class="form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <p class="hint">What your devices are told about. Everything still shows in Notifications here.</p>
+    {% for c in push_categories %}
+    <label class="choice-row"><input type="checkbox" name="on" value="{{ c.name }}"{% if c.on %} checked{% endif %}><span>{{ c.label }}{% if c.hint %} <small class="muted">{{ c.hint }}</small>{% endif %}</span></label>
+    {% endfor %}
+    <button class="btn btn-quiet" type="submit">Save</button>
+  </form>
   {% if push_devices %}<p class="hint">{{ push_devices }} device{{ "s" if push_devices != 1 }} {{ "get" if push_devices != 1 else "gets" }} your notifications.</p>{% endif %}
   <p class="hint">A notification travels encrypted through your device maker's push service (Apple, Google, Mozilla or Microsoft), which passes it on without being able to read it.</p>
 </section>

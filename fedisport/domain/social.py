@@ -287,17 +287,35 @@ async def follow(db: AsyncSession, viewer: User, owner: User) -> str:
         )
     )
     await db.flush()
-    if accepted:
-        from fedisport.domain.interactions import notify
+    from fedisport.domain.interactions import notify
 
-        await notify(db, owner.id, "follow", viewer)
+    await notify(db, owner.id, "follow" if accepted else "follow_request", viewer)
     return "accepted" if accepted else "pending"
+
+
+async def _request_settled(db: AsyncSession, f: Follow) -> None:
+    """A follow request was answered or withdrawn: its notification has nothing left to
+    ask, so it goes (from the list and the unread count)."""
+    from sqlalchemy import delete
+
+    from fedisport.db.models import Notification
+
+    owner_id = await db.scalar(select(Actor.user_id).where(Actor.id == f.followed_id))
+    if owner_id is not None:
+        await db.execute(
+            delete(Notification).where(
+                Notification.user_id == owner_id,
+                Notification.kind == "follow_request",
+                Notification.actor_id == f.follower_id,
+            )
+        )
 
 
 async def _drop(db: AsyncSession, follower_user_id: int, followed_user_id: int) -> bool:
     f = await db.scalar(_follow_between(follower_user_id, followed_user_id))
     if f is None:
         return False
+    await _request_settled(db, f)
     await db.delete(f)
     await db.flush()
     return True
@@ -319,6 +337,7 @@ async def remove_follower(db: AsyncSession, owner: User, follower_actor_id: int)
 
         me = actor_uri(owner.username)
         await outbox.send(owner, follower, outbox.answer("Reject", me, follower.uri, f.ap_id))
+    await _request_settled(db, f)
     await db.delete(f)
     await db.flush()
     return True
@@ -337,6 +356,7 @@ async def accept(db: AsyncSession, owner: User, follower_actor_id: int) -> bool:
     f = await _follow_of(db, follower_actor_id, owner)
     if f is None or f.state != "pending":
         return False
+    await _request_settled(db, f)
     f.state, f.accepted_at = "accepted", datetime.now(UTC)
     await db.flush()
     follower = await db.get(Actor, follower_actor_id)
@@ -367,6 +387,8 @@ async def accept_all_pending(db: AsyncSession, owner: User) -> int:
             .where(Follow.followed_id == actor, Follow.state == "pending")
         )
     ).all()
+    for follower, _ in waiting:
+        await _request_settled(db, Follow(follower_id=follower.id, followed_id=actor))
     await db.execute(
         update(Follow)
         .where(Follow.followed_id == actor, Follow.state == "pending")
@@ -544,6 +566,8 @@ async def receive_follow(db: AsyncSession, sender: Actor, target: str | None, ap
             from fedisport import jobs
 
             await jobs.enqueue_welcome(owner.id, sender.id)
+        else:
+            await notify(db, owner.id, "follow_request", sender)
     elif ap_id and f.ap_id != ap_id:
         f.ap_id = ap_id  # a repeated Follow: answer the new one
         await db.flush()
@@ -608,5 +632,6 @@ async def receive_undo_follow(db: AsyncSession, sender: Actor, follow: dict) -> 
             select(Follow).where(Follow.follower_id == sender.id, Follow.followed_id == me)
         )
     if f is not None:
+        await _request_settled(db, f)
         await db.delete(f)
         await db.flush()

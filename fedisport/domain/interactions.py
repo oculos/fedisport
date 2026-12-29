@@ -149,6 +149,48 @@ async def notify(
         webpush.push_after_commit(db, recipient_id)
 
 
+async def notify_self(db: AsyncSession, user_id: int, kind: str, **ids) -> None:
+    """A notification about their own account or activities (nobody else did it): a
+    connector paused, Garmin refused the key, an activity came in by itself."""
+    from fedisport.domain import webpush
+
+    user = await db.get(User, user_id)
+    if user is None:
+        return
+    db.add(Notification(user_id=user_id, kind=kind,
+                        actor_id=(await social.local_actor(db, user)).id, **ids))  # fmt: skip
+    await db.flush()
+    if await webpush.subscribed(db, user_id):
+        webpush.push_after_commit(db, user_id)
+
+
+async def tell_followers(db: AsyncSession, activity_id: int) -> int:
+    """A new activity, once it's visible to followers: the people here who follow its
+    owner and asked to hear of new activities. Once per activity; history (imported, or
+    over a week old) is not news. How many were told."""
+    from fedisport.domain import webpush
+    from fedisport.federation import notes
+
+    a = await db.get(Activity, activity_id)
+    if a is None or (a.extra or {}).get("followers_told"):
+        return 0
+    owner = await db.get(User, a.user_id)
+    if not social.can_see(a, owner, social.Access(follower=True)):
+        return 0
+    if not notes.announceable(a):
+        return 0
+    a.extra = {**(a.extra or {}), "followers_told": True}
+    from fedisport.federation import remote
+
+    told = 0
+    for f in await remote.local_followers(db, await social.local_actor(db, owner)):
+        if webpush.wants(f, "activity"):
+            await notify(db, f.id, "activity", owner, activity_id=a.id)
+            told += 1
+    await db.flush()
+    return told
+
+
 async def unread_count(db: AsyncSession, user_id: int) -> int:
     return await db.scalar(
         select(func.count(Notification.id)).where(

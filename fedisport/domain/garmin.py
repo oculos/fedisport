@@ -20,7 +20,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fedisport.config import get_settings
-from fedisport.db.models import Activity, GarminActivity, GarminLink, Notification, User
+from fedisport.db.models import Activity, GarminActivity, GarminLink
 
 log = logging.getLogger(__name__)
 
@@ -137,11 +137,9 @@ async def reject(db: AsyncSession, link: GarminLink, why: str) -> None:
     if link.status != "rejected":
         link.status, link.last_error = "rejected", why
         link.encrypted_token = None
-        user = await db.get(User, link.user_id)
-        from fedisport.domain import social
+        from fedisport.domain.interactions import notify_self
 
-        db.add(Notification(user_id=link.user_id, kind="garmin_key",
-                            actor_id=(await social.local_actor(db, user)).id))  # fmt: skip
+        await notify_self(db, link.user_id, "garmin_key")
     await db.flush()
 
 

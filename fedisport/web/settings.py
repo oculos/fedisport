@@ -140,6 +140,8 @@ async def settings_page(request: Request, db: DB, uid: int = oidc.RequireUser):
             "data_flash": request.session.pop("data_flash", []),
             "push_key": push_key,
             "push_devices": await webpush.devices(db, uid),
+            "push_categories": webpush.shown_categories(user),
+            "push_flash": request.session.pop("push_flash", []),
         },
         user,
     )
@@ -359,3 +361,16 @@ async def leave_all_visible(
         await privacy.add_zone(db, uid, s.lat, s.lon, 400, label, hidden=False)
     await db.commit()  # visible places don't change any route: no re-trim needed
     return RedirectResponse("/settings?saved=zones#places", status_code=303)
+
+
+@router.post("/settings/notifications")
+async def save_notification_choices(
+    request: Request, db: DB, csrf: Annotated[str, Form()],
+    on: Annotated[list[str] | None, Form()] = None, uid: int = oidc.RequireUser,
+):  # fmt: skip
+    oidc.check_csrf(request, csrf)
+    user = await db.get(User, uid)
+    webpush.save_choices(user, on or [])
+    await db.commit()
+    request.session["push_flash"] = ["Saved"]
+    return RedirectResponse("/settings#push", status_code=303)

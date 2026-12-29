@@ -203,7 +203,25 @@ async def receive_note(db: AsyncSession, sender: Actor, obj: dict) -> None:
     from fedisport.federation import outbox
 
     signer = outbox.user_signer(followers[0]) if followers else None
-    await store(db, sender, obj, signer)
+    ra = await store(db, sender, obj, signer)
+    if ra is not None and not exists:
+        await _tell(db, ra, sender, followers)
+
+
+async def _tell(db: AsyncSession, ra: RemoteActivity, sender: Actor, followers) -> None:
+    """A workout new to this server: its author's followers here who asked to hear of
+    new activities (domain/webpush.py). Not history: one that started over a week ago."""
+    from fedisport.domain import webpush
+    from fedisport.domain.interactions import notify
+    from fedisport.federation import notes
+
+    if ra.start_time < datetime.now(UTC) - notes.ANNOUNCE_WINDOW:
+        return
+    if ra.visibility not in ("public", "followers"):
+        return
+    for f in followers:
+        if webpush.wants(f, "activity"):
+            await notify(db, f.id, "activity", sender, remote_activity_id=ra.id)
 
 
 async def remove(db: AsyncSession, sender: Actor, object_id) -> None:

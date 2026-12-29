@@ -41,6 +41,11 @@ async def _process(source_file_id: int) -> tuple[int | None, int | None]:
     made, if any)."""
     async with get_sessionmaker()() as db, db.begin():
         activity = await process_source_file(db, source_file_id)
+        if activity is not None and (activity.extra or {}).get("via"):
+            from fedisport.domain.interactions import notify_self
+
+            # sent in by a connector: news to its owner, who didn't upload it
+            await notify_self(db, activity.user_id, "own_activity", activity_id=activity.id)
         sf = await db.get(SourceFile, source_file_id)
         if sf is not None and sf.status != "pending" and sf.processed_at is None:
             sf.processed_at = datetime.now(UTC)
@@ -386,12 +391,13 @@ async def enqueue_connector_unlink(unlink_url: str, token: str) -> None:
 
 @app.task(name="federation.sync_activity", queue="federation_out", retry=RETRY)
 async def sync_activity(activity_id: int) -> None:
-    from fedisport.domain import blocks
+    from fedisport.domain import blocks, interactions
     from fedisport.federation import notes
 
     async with get_sessionmaker()() as db, db.begin():
         await blocks.fresh(db)
         await notes.sync(db, activity_id)
+        await interactions.tell_followers(db, activity_id)  # and people here who asked
 
 
 @app.task(name="federation.retract", queue="federation_out", retry=RETRY)

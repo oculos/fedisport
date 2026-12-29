@@ -229,6 +229,73 @@ async def devices(db: AsyncSession, user_id: int) -> int:
     )
 
 
+# --- what goes to devices --------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Category:
+    name: str
+    label: str
+    kinds: tuple[str, ...]
+    default: bool = True
+    hint: str = ""
+    admins: bool = False  # shown to admins only
+
+
+CATEGORIES = (
+    Category("follows", "New followers", ("follow",)),
+    Category("follow_requests", "Follow requests", ("follow_request",)),
+    Category("follow_accepted", "Accepted follow requests", ("follow_accepted",)),
+    Category("likes", "Likes", ("like", "comment_like")),
+    Category("comments", "Comments and replies", ("comment", "reply")),
+    Category(
+        "following_activity", "New activities from people you follow", ("activity",),
+        default=False, hint="These also show in Notifications while this is on.",
+    ),
+    Category(
+        "own_activity", "My new activities", ("own_activity",),
+        hint="When a connected service sends one in.",
+    ),
+    Category(
+        "account", "My account and connected services", ("moved", "garmin_key", "connector"),
+        hint="A connection that stopped, an account you follow that moved.",
+    ),
+    Category("reports", "Reports", ("report",), admins=True),
+)  # fmt: skip
+_BY_KIND = {k: c for c in CATEGORIES for k in c.kinds}
+
+
+def choices(user: User) -> dict[str, bool]:
+    saved = user.push_prefs or {}
+    return {c.name: bool(saved.get(c.name, c.default)) for c in CATEGORIES}
+
+
+def wants(user: User, kind: str) -> bool:
+    """Whether this kind of notification goes to their devices. Kinds outside every
+    category always do."""
+    c = _BY_KIND.get(kind)
+    return c is None or choices(user)[c.name]
+
+
+def shown_categories(user: User) -> list[dict]:
+    mine = choices(user)
+    return [
+        {"name": c.name, "label": c.label, "hint": c.hint, "on": mine[c.name]}
+        for c in CATEGORIES
+        if not c.admins or user.is_admin
+    ]
+
+
+def save_choices(user: User, on: list[str]) -> None:
+    """From the Settings form: the ticked categories are on, the others shown are off
+    (an admin-only one stays as it was for someone who isn't shown it)."""
+    keep = choices(user)
+    user.push_prefs = {
+        c.name: (c.name in on) if (not c.admins or user.is_admin) else keep[c.name]
+        for c in CATEGORIES
+    }
+
+
 # --- what a notification says ---------------------------------------------------------
 
 
@@ -261,6 +328,9 @@ def message_for(
     quote = _short(comment)
     title, body = {
         "follow": (who, "started following you"),
+        "follow_request": (who, "asked to follow you"),
+        "activity": (f"{who} has a new activity", what),
+        "own_activity": ("Your new activity is in", f"{what}: add notes and photos if you like"),
         "follow_accepted": (who, "accepted your follow request"),
         "like": (who, f"liked {what}"),
         "comment": (f"{who} commented on {what}", quote),
@@ -277,6 +347,8 @@ def message_for(
         url = "/settings#garmin"
     elif kind == "connector":
         url = "/settings#connectors"
+    elif kind == "follow_request":
+        url = "/follows?tab=requests"
     return Message(title=title, body=body, url=url, tag=f"{kind}-{activity_id or ''}")
 
 
@@ -396,7 +468,9 @@ async def push_pending(db: AsyncSession, user_id: int) -> int:
     )
     mine = select(PushSubscription).where(PushSubscription.user_id == user_id)
     subs = list((await db.scalars(mine)).all())
-    if not subs:
+    user = await db.get(User, user_id)
+    pending = [(n, m) for n, m in pending if user is not None and wants(user, n.kind)]
+    if not subs or not pending:
         return 0
     from fedisport.domain import interactions
 

@@ -8,7 +8,7 @@
   <ul class="notes card">
     {% for n in rows %}
     {% set anchor = "#comments" if n.kind in ("comment", "reply", "comment_like") else "" %}
-    {% set link = "/admin/reports" if n.kind == "report" else "/settings#garmin" if n.kind == "garmin_key" else "/settings#connectors" if n.kind == "connector" else ("/activities/" ~ n.activity_id ~ anchor) if n.activity_id else ("/remote/" ~ n.remote_activity_id ~ anchor) if n.remote_activity_id else n.who.href %}
+    {% set link = "/admin/reports" if n.kind == "report" else "/settings#garmin" if n.kind == "garmin_key" else "/settings#connectors" if n.kind == "connector" else "/follows?tab=requests" if n.kind == "follow_request" else ("/activities/" ~ n.activity_id ~ anchor) if n.activity_id else ("/remote/" ~ n.remote_activity_id ~ anchor) if n.remote_activity_id else n.who.href %}
     <li class="note{% if n.unread %} unread{% endif %}">
       <a href="{{ link }}">
         {% if n.kind == "garmin_key" %}
@@ -17,6 +17,9 @@
         {% elif n.kind == "connector" %}
         <span class="note-text">
           <strong>A connected service</strong> paused or ended your connection. See Settings → Connected services.
+        {% elif n.kind == "own_activity" %}
+        <span class="note-text">
+          <strong>Your new activity</strong> <em>{{ n.activity_title }}</em> came in from a connected service: add notes and photos if you like.
         {% else %}
         {{ avatar(n.who.user or n.who, "sm", name=n.who.name) }}
         <span class="note-text">
@@ -24,6 +27,8 @@
         {% endif %}
           {% if n.kind == "follow" %}started following you
           {% elif n.kind == "follow_accepted" %}accepted your follow request
+          {% elif n.kind == "follow_request" %}asked to follow you
+          {% elif n.kind == "activity" %}has a new activity: <em>{{ n.activity_title }}</em>
           {% elif n.kind == "like" %}liked <em>{{ n.activity_title }}</em>
           {% elif n.kind == "comment" %}commented on <em>{{ n.activity_title }}</em>
           {% elif n.kind == "reply" %}replied to your comment on <em>{{ n.activity_title }}</em>

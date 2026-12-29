@@ -306,3 +306,165 @@ def test_no_push_is_queued_for_a_rolled_back_notification(web, monkeypatch):  # 
             assert queued == [ids[0]]
 
     anyio.run(go)
+
+
+@needs_db
+def test_people_choose_what_goes_to_their_devices(web, monkeypatch):  # noqa: F811
+    from datetime import UTC, datetime
+
+    from sqlalchemy import select
+
+    from fedisport import jobs
+    from fedisport.db.models import (
+        Activity,
+        Actor,
+        Notification,
+        PushSubscription,
+        RemoteActivity,
+        User,
+    )
+    from fedisport.domain import interactions, social, webpush
+    from fedisport.federation import fetch, remote
+
+    async def nothing(uid):
+        pass
+
+    monkeypatch.setattr(jobs, "enqueue_push", nothing)
+    sent = []
+
+    async def once(method, url, headers, body, max_bytes=None):
+        sent.append(body)
+        return 201, {}, b""
+
+    monkeypatch.setattr(fetch, "_once", once)
+    uas = {}
+
+    async def seed(s):
+        ids = {}
+        for name in ("ch_ana", "ch_bo"):
+            u = await make_user(s, name)
+            ua = ec.generate_private_key(ec.SECP256R1())
+            auth = os.urandom(16)
+            s.add(PushSubscription(user_id=u.id, endpoint=f"https://push.example/{name}",
+                                   p256dh=b64(raw(ua.public_key())), auth=b64(auth)))  # fmt: skip
+            uas[u.id] = (ua, auth)
+            ids[name] = u.id
+        await s.get(User, ids["ch_ana"])
+        (await s.get(User, ids["ch_ana"])).profile_mode = "approval"
+        return ids["ch_ana"], ids["ch_bo"]
+
+    ana, bo = _run(seed)
+
+    def pushed(uid) -> list[dict]:
+        out = []
+        for body in sent:
+            try:
+                out.append(json.loads(decrypt(body, *uas[uid])))
+            except Exception:  # noqa: BLE001, S112 (someone else's)
+                continue
+        sent.clear()
+        return out
+
+    async def kinds(s, uid):
+        rows = await s.scalars(select(Notification.kind).where(Notification.user_id == uid))
+        return sorted(rows.all())
+
+    # a follow request is news, pushed; once answered, it's gone from Notifications
+    async def ask(s):
+        await social.follow(s, await s.get(User, bo), await s.get(User, ana))
+
+    _run(ask)
+    assert _run(kinds, ana) == ["follow_request"]
+    _run(webpush.push_pending, ana)
+    [p] = pushed(ana)
+    assert p["body"] == "asked to follow you" and p["url"] == "/follows?tab=requests"
+
+    async def answer(s):
+        owner = await s.get(User, ana)
+        await social.accept(s, owner, (await social.local_actor(s, await s.get(User, bo))).id)
+
+    _run(answer)
+    assert _run(kinds, ana) == []
+
+    # the defaults, in Settings; Ana turns likes off (admins-only Reports isn't shown)
+    login_as(web, ana)
+    page = web.get("/settings").text
+    assert "New activities from people you follow" in page and ">Reports<" not in page
+    on = [c.name for c in webpush.CATEGORIES if c.default and c.name not in ("likes", "reports")]
+    r = web.post(
+        "/settings/notifications", data={"csrf": _csrf(web), "on": on}, follow_redirects=False
+    )
+    assert r.status_code == 303
+
+    async def post_run(s, title):
+        a = Activity(user_id=ana, source="manual", sport="run", title=title,
+                     start_time=datetime.now(UTC), elapsed_s=600, moving_s=600,
+                     visibility="followers")  # fmt: skip
+        s.add(a)
+        await s.flush()
+        return a.id
+
+    run = _run(post_run, "Evening run")
+
+    async def like(s):
+        a = await s.get(Activity, run)
+        await interactions.toggle_like(s, await s.get(User, bo), a, await s.get(User, ana))
+
+    _run(like)
+    assert _run(webpush.push_pending, ana) == 0 and pushed(ana) == []  # in the list, not pushed
+    assert _run(kinds, ana) == ["like"]
+
+    # new activities from people you follow: off unless asked for, and once each
+    assert _run(interactions.tell_followers, run) == 0
+    login_as(web, bo)
+    r = web.post("/settings/notifications",
+                 data={"csrf": _csrf(web), "on": ["following_activity"]},
+                 follow_redirects=False)  # fmt: skip
+    assert r.status_code == 303
+    assert _run(interactions.tell_followers, run) == 0  # already looked at: not news twice
+    second = _run(post_run, "Second run")
+    assert _run(interactions.tell_followers, second) == 1
+    assert _run(interactions.tell_followers, second) == 0
+    _run(webpush.push_pending, bo)
+    [p] = pushed(bo)
+    assert p["title"] == "Ch_Ana has a new activity" and p["body"] == "Second run"
+    assert "has a new activity" in web.get("/notifications").text
+
+    # and from someone elsewhere that Bo follows
+    async def far(s):
+        sender = Actor(uri="https://far.example/users/zed", inbox="https://far.example/inbox",
+                       username="zed", domain="far.example")  # fmt: skip
+        s.add(sender)
+        await s.flush()
+        ra = RemoteActivity(actor_id=sender.id, ap_id="https://far.example/w/1",
+                            visibility="followers", sport="ride", title="Gravel",
+                            start_time=datetime.now(UTC))  # fmt: skip
+        s.add(ra)
+        await s.flush()
+        await remote._tell(s, ra, sender, [await s.get(User, bo), await s.get(User, ana)])
+        return ra.id
+
+    ra = _run(far)
+
+    async def about(s, uid):
+        return (
+            await s.scalars(
+                select(Notification.remote_activity_id).where(
+                    Notification.user_id == uid, Notification.kind == "activity",
+                    Notification.remote_activity_id.is_not(None),
+                )
+            )
+        ).all()  # fmt: skip
+
+    assert _run(about, bo) == [ra] and _run(about, ana) == []  # Ana didn't ask
+
+    # Ana's own activity sent in by a connected service
+    async def came_in(s):
+        await interactions.notify_self(s, ana, "own_activity", activity_id=run)
+
+    _run(came_in)
+    _run(webpush.push_pending, ana)
+    [p] = pushed(ana)
+    assert p["title"] == "Your new activity is in" and p["url"] == f"/activities/{run}"
+    login_as(web, ana)
+    assert "came in from a connected service" in web.get("/notifications").text

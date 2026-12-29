@@ -44,7 +44,6 @@ from fedisport.db.models import (
     ConnectorItem,
     ConnectorLink,
     Gear,
-    Notification,
     User,
 )
 from fedisport.domain import sports
@@ -276,11 +275,9 @@ async def report_link(db: AsyncSession, connector: Connector, token: str, state:
 
 
 async def _notify(db: AsyncSession, user_id: int) -> None:
-    from fedisport.domain import social
+    from fedisport.domain.interactions import notify_self
 
-    user = await db.get(User, user_id)
-    db.add(Notification(user_id=user_id, kind="connector",
-                        actor_id=(await social.local_actor(db, user)).id))  # fmt: skip
+    await notify_self(db, user_id, "connector")
 
 
 async def disconnect(db: AsyncSession, user_id: int, connector: Connector) -> list[tuple[str, str]]:

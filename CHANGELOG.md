@@ -3,6 +3,24 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org/); before
 1.0, a minor version may need steps on upgrade, and its notes say so.
 
+## 0.1.15 (2026-12-29)
+
+- **Choose what reaches your devices.** Settings → App and notifications has a list:
+  new followers, follow requests, accepted requests, likes, comments and replies, new
+  activities from people you follow, your own new activities, your account and
+  connected services (and reports, for admins). Everything still shows in
+  Notifications; the choice is only about pushes.
+- **New kinds of notification:**
+  - **Follow requests.** Someone asking to follow a profile that needs approval is
+    now a notification, which goes away once the request is answered or withdrawn.
+  - **New activities from people you follow,** here or on other servers. Off by
+    default; turned on, they also show in Notifications. Once per activity, and only
+    for new ones (not history, nor anything over a week old).
+  - **Your own new activities, when a connected service sends one in.**
+- Notifications about a connected service or the Garmin key now reach devices too
+  (they skipped the push before).
+- Upgrading: one migration (`d7f9b1c3e5a8`: `users.push_prefs` and the new kinds).
+
 ## 0.1.14 (2026-12-29)
 
 - **The app on your Home Screen.** Fedisport now has a web app manifest and icons, so

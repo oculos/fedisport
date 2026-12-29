@@ -54,6 +54,13 @@ test** to check. On iPhone and iPad they come only to the Home Screen app, so ad
 first, open it from there, and turn them on in its Settings. The app icon shows how
 many notifications you haven't seen.
 
+Below the buttons, choose what your devices are told about: new followers, follow
+requests, likes, comments and replies, and more. Everything still shows in
+**Notifications** on the site. **New activities from people you follow** is off at
+first; turn it on to hear when someone you follow (here or on another server) posts a
+new activity. **My new activities** tells you when a connected service sends one in, so
+you can add notes and photos.
+
 A notification travels encrypted through your device maker's push service (Apple,
 Google, Mozilla or Microsoft), which passes it on without being able to read it. **Turn
 off for this device** stops them there; turning them off in the phone's own settings

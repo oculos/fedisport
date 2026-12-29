@@ -68,6 +68,9 @@ class User(Base):
     profile_mode: Mapped[str] = mapped_column(Text, default="approval")
     is_admin: Mapped[bool] = mapped_column(default=False)
     theme: Mapped[str] = mapped_column(Text, default="auto", server_default="auto")
+    # which notifications go to their devices, by category (domain/webpush.py CATEGORIES);
+    # a category not in it has its default
+    push_prefs: Mapped[dict | None] = mapped_column(JSONB)
     timezone: Mapped[str] = mapped_column(Text, default="UTC", server_default="UTC")
     # "hide the first and last N metres of every activity", on top of privacy zones
     privacy_trim_m: Mapped[float] = mapped_column(Float, default=0.0, server_default="0")
@@ -488,6 +491,9 @@ NOTIFICATION_KINDS = (
     "moved",  # someone they followed moved, and the follow went along
     "report",  # for admins: a new report (Admin → Reports)
     "connector",  # a connected service paused or ended their link
+    "follow_request",  # someone asked to follow them (their profile needs approval)
+    "activity",  # someone they follow has a new activity (only if they asked for these)
+    "own_activity",  # a connected service sent in a new activity of theirs
 )
 
 
