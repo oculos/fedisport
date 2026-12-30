@@ -49,12 +49,12 @@ STRAVA_SPORTS = {
     "swim": "swim",
     "walk": "walk",
     "hike": "hike",
-    "alpine ski": "ski",
-    "backcountry ski": "ski",
+    "alpine ski": "alpine_ski",
+    "backcountry ski": "alpine_ski",
     "nordic ski": "ski",
-    "snowboard": "ski",
-    "alpineski": "ski",
-    "backcountryski": "ski",
+    "snowboard": "alpine_ski",
+    "alpineski": "alpine_ski",
+    "backcountryski": "alpine_ski",
     "nordicski": "ski",
     "weight training": "strength",
     "weighttraining": "strength",
@@ -69,6 +69,7 @@ GEAR_TYPE_FOR_SPORT = {
     "hike": "shoes",
     "ride": "bike",
     "ski": "skis",
+    "alpine_ski": "skis",
 }
 
 

@@ -57,7 +57,8 @@ SPORT_OF = {"run": ("running", "treadmill", "track_running", "trail_running", "i
                     "street_running", "ultra_run", "virtual_run"),
             "ride": ("cycling", "biking", "bike", "gravel", "cyclocross", "spinning"),
             "swim": ("swimming",), "walk": ("walking",), "hike": ("hiking",),
-            "ski": ("skiing", "ski", "snowboard"), "strength": ("strength",),
+            "alpine_ski": ("resort", "alpine", "backcountry", "snowboard"),
+            "ski": ("skiing", "ski"), "strength": ("strength",),
             "yoga": ("yoga", "pilates")}  # fmt: skip
 
 

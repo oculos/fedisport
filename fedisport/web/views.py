@@ -243,7 +243,7 @@ def activity_view(
     }
 
 
-BEST_SPORT_ORDER = ("run", "ride", "swim", "walk", "hike", "ski")
+BEST_SPORT_ORDER = ("run", "ride", "swim", "walk", "hike", "ski", "alpine_ski")
 
 
 def bests_view(bests: list, tz: str) -> list[dict]:

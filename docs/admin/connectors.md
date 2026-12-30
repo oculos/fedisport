@@ -127,8 +127,9 @@ notified when a link they had pauses or ends; `reason` is shown to them.
   to it here.
 - Without a file (an activity typed in at the service), `summary.start` and
   `summary.duration_s` are required, and a manual entry is made.
-- `sport` is one of Fedisport's: `run`, `ride`, `swim`, `walk`, `hike`, `ski`,
-  `strength`, `yoga`, `other`. Anything else is ignored and the file decides.
+- `sport` is one of Fedisport's: `run`, `ride`, `swim`, `walk`, `hike`, `ski`
+  (cross-country), `alpine_ski` (resort, snowboard, touring), `strength`, `yoga`,
+  `other`. Anything else is ignored and the file decides.
 - Every summary field is optional with a file. `title` beats the file's name.
 
 Answers: `200 {"status": "accepted"}`, or `{"status": "duplicate"}` when that `id` (or

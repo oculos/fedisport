@@ -3,6 +3,21 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org/); before
 1.0, a minor version may need steps on upgrade, and its notes say so.
 
+## 0.1.16 (2026-12-30)
+
+- **Cross-country and alpine skiing are now two sports.** "Ski" becomes
+  **Cross-country ski** (classic, skate), and **Alpine ski** is new (resort skiing,
+  snowboarding, touring). Both take skis as gear.
+- **Garmin's ski exports are recognised.** A GPX from Garmin Connect says
+  `cross_country_skiing_ws`, `resort_skiing` and the like, which became "Workout";
+  now they're the right sport, as are those words in FIT files, Strava exports and
+  connected services.
+- **The sport of a recorded activity can be changed** on its edit page, for a file
+  that named none, or the wrong one.
+- Upgrading: one migration (`e9a1c3d5f7b2`: the new sport). Activities already
+  uploaded keep their sport until edited, or re-read with the new
+  `fedisport reprocess --id N`.
+
 ## 0.1.15 (2026-12-29)
 
 - **Choose what reaches your devices.** Settings → App and notifications has a list:

@@ -134,8 +134,14 @@ async def edit_activity(request: Request, db: DB, activity_id: int, uid: int = o
         "photos": photos,
         "flash": request.session.pop("flash", []),
         "losing": await _what_goes_with(db, a.id, len(photos)),
+        "sport_choices": sport_choices(),
     }
     return render(request, "activity_edit.html", ctx, user)
+
+
+def sport_choices() -> list[tuple[str, str]]:
+    """What a recorded activity can be called: the sports that have a distance."""
+    return [(k, s.label) for k, s in sports.SPORTS.items() if s.distance != "none"]
 
 
 async def _what_goes_with(db, activity_id: int, photos: int) -> dict:
@@ -167,10 +173,16 @@ async def save_activity(
     no_records: Annotated[str, Form()] = "",  # a checkbox: absent = counts
     comment_policy: Annotated[str | None, Form()] = None,
     shares: Annotated[str | None, Form()] = None,
+    sport: Annotated[str | None, Form()] = None,
     uid: int = oidc.RequireUser,
 ):
     oidc.check_csrf(request, csrf)
     a = await _owned(db, activity_id, uid)
+    if a.source == "file" and sport and sport != a.sport and sport in dict(sport_choices()):
+        from fedisport.domain.analysis.runner import invalidate
+
+        a.sport = sport  # the file said something else, or nothing we knew
+        await invalidate(db, a.id)  # best efforts are per sport
     try:
         update_details(
             a,
@@ -185,7 +197,8 @@ async def save_activity(
         )
     except ActivityError as exc:
         user = await db.get(User, uid)
-        ctx = {"a": a, "error": str(exc), "photos": await photos_for(db, a.id), "flash": []}
+        ctx = {"a": a, "error": str(exc), "photos": await photos_for(db, a.id), "flash": [],
+               "sport_choices": sport_choices()}  # fmt: skip
         return render(request, "activity_edit.html", ctx, user, 400)
     await db.commit()
     from fedisport import jobs

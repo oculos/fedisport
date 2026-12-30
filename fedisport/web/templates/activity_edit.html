@@ -7,6 +7,13 @@
   <form method="post" action="/activities/{{ a.id }}/edit" class="form card">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label>Title <input name="title" value="{{ a.title }}" maxlength="120" required></label>
+    {% if a.source == "file" and sport_choices %}
+    <label>Sport
+      <select name="sport">
+        {% for key, text in sport_choices %}<option value="{{ key }}"{% if a.sport == key %} selected{% endif %}>{{ text }}</option>{% endfor %}
+      </select>
+    </label>
+    {% endif %}
     <label>Location
       <input name="location" value="{{ a.location_name or '' }}" maxlength="120" placeholder="e.g. Oslo, Norway">
       {% if a.location_source == "geocoded" %}<small>Found automatically from where the route starts (town level). Change it to anything you like.</small>{% endif %}

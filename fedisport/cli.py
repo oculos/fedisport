@@ -208,6 +208,8 @@ def cmd_reprocess(args: argparse.Namespace) -> None:
             q = select(Activity).where(Activity.source == "file")
             if args.user:
                 q = q.join(User, User.id == Activity.user_id).where(User.username == args.user)
+            if args.id:
+                q = q.where(Activity.id.in_(args.id))
             n = 0
             for activity in (await db.scalars(q)).all():
                 n += await reprocess_activity(db, activity)
@@ -289,6 +291,7 @@ def make_parser() -> argparse.ArgumentParser:
     inv.set_defaults(func=cmd_invite)
     rep = sub.add_parser("reprocess", help="re-derive activities from stored originals")
     rep.add_argument("--user", help="only this username")
+    rep.add_argument("--id", type=int, action="append", help="only this activity (repeatable)")
     rep.set_defaults(func=cmd_reprocess)
     sub.add_parser("gen-secret", help="print a new key-encryption key").set_defaults(
         func=cmd_gen_secret

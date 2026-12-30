@@ -44,7 +44,9 @@ COMMENT_POLICIES = ("everyone", "followers", "nobody")
 # what an activity shows others (here and on other servers): the owner always sees both
 SHARES = ("both", "map", "photos")
 GEAR_TYPES = ("shoes", "bike", "skis", "other")
-SPORTS = ("run", "ride", "swim", "walk", "hike", "ski", "strength", "yoga", "other")
+SPORTS = (
+    "run", "ride", "swim", "walk", "hike", "ski", "alpine_ski", "strength", "yoga", "other"
+)  # fmt: skip
 
 
 class User(Base):

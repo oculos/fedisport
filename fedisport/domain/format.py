@@ -6,7 +6,8 @@ SPORT_LABEL = {
     "swim": "swim",
     "walk": "walk",
     "hike": "hike",
-    "ski": "ski",
+    "ski": "cross-country ski",
+    "alpine_ski": "alpine ski",
     "other": "workout",
 }
 

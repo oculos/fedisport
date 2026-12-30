@@ -6631,3 +6631,43 @@ def test_edits_reach_those_who_boosted_liked_or_commented(web, monkeypatch):
     sent.clear()
     assert anyio.run(sync, {"title": "Fedrun again"}) == "Update"
     assert [inbox for inbox, _ in sent] == ["https://far.example/inbox"]
+
+
+# --- skiing ---------------------------------------------------------------------------
+
+
+def test_garmin_ski_export_and_the_owner_can_change_the_sport(web):
+    import anyio
+
+    from .conftest import straight_line, to_gpx
+
+    async def seed():
+        from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+        from fedisport.config import get_settings
+        from fedisport.domain.ingest import accept_upload, process_source_file
+
+        engine = create_async_engine(get_settings().database_url)
+        async with async_sessionmaker(engine, expire_on_commit=False)() as s:
+            u = await make_user(s, "skier")
+            down = to_gpx(straight_line(101, ele=lambda i: 900 - 3 * i), "resort_skiing")
+            up = await accept_upload(s, u.id, "day.gpx", down)
+            a = await process_source_file(s, up.source_file.id)
+            await s.commit()
+            ids = u.id, a.id
+        await engine.dispose()
+        return ids
+
+    uid, aid = anyio.run(seed)
+    login_as(web, uid)
+    page = web.get(f"/activities/{aid}").text
+    assert "Alpine ski" in page
+    edit = web.get(f"/activities/{aid}/edit").text
+    assert 'name="sport"' in edit and 'value="strength"' not in edit  # sports with a distance
+    form = {"csrf": edit.split('name="csrf" value="', 1)[1].split('"', 1)[0],
+            "title": "Day", "visibility": "private"}  # fmt: skip
+    assert web.post(f"/activities/{aid}/edit", data={**form, "sport": "ski"}).status_code == 200
+    page = web.get(f"/activities/{aid}").text
+    assert "Cross-country ski" in page
+    web.post(f"/activities/{aid}/edit", data={**form, "sport": "strength"})  # not offered
+    assert "Cross-country ski" in web.get(f"/activities/{aid}").text
