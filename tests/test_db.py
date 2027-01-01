@@ -6700,3 +6700,20 @@ def test_photos_on_the_edit_page_come_back_alone(web):
     photo = re.search(r"/photos/(\d+)/thumb.webp", r.text).group(1)
     assert f'hx-post="/photos/{photo}/delete"' in r.text
     web.cookies.clear()
+
+
+def test_a_sign_in_sent_back_with_an_error_gets_a_page_not_a_crash(web, monkeypatch):
+    from authlib.integrations.starlette_client import OAuth
+
+    from fedisport.auth import oidc
+
+    stand_in = OAuth()
+    stand_in.register("idp", client_id="x", client_secret="y",
+                      authorize_url="https://idp.invalid/auth",
+                      access_token_url="https://idp.invalid/token")  # fmt: skip
+    monkeypatch.setattr(oidc, "oauth", stand_in)
+    r = web.get("/auth/callback?error=access_denied&state=nothing-we-sent",
+                follow_redirects=False)  # fmt: skip
+    assert r.status_code == 400 and "Signing in didn" in r.text
+    r = web.get("/auth/callback?error=x&kc_action_status=cancelled", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/settings#sign-in"

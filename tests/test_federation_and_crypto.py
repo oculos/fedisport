@@ -184,3 +184,37 @@ def test_an_edit_says_when():
     assert "updated" not in build_note(workout(), "public")
     when = datetime(2026, 12, 6, 11, 0, tzinfo=UTC)
     assert build_note(workout(updated=when), "public")["updated"] == "2026-12-06T11:00:00Z"
+
+
+def test_setup_keycloak_gives_the_admin_client_the_admin_api_scope_where_it_exists():
+    """Keycloak 26.8 refuses Admin API tokens without kc-admin-api; older ones lack it."""
+    from fedisport.auth import keycloak_setup as ks
+
+    class FakeKc:
+        check = False
+
+        def __init__(self, scopes, default):
+            self.scopes, self.default, self.writes = scopes, default, []
+
+        def get(self, path):
+            if path.endswith("/client-scopes"):
+                return self.scopes
+            if path.endswith("/default-client-scopes"):
+                return self.default
+            raise AssertionError(path)
+
+        def write(self, method, path, body):
+            self.writes.append((method, path))
+
+    plan = ks.Plan.__new__(ks.Plan)
+    plan.changes = []
+    old = FakeKc([{"id": "1", "name": "profile"}], [])  # 26.4: no such scope, nothing to do
+    ks._admin_api_scope(old, plan, "r", "cid")
+    assert old.writes == [] and plan.changes == []
+    new = FakeKc([{"id": "9", "name": "kc-admin-api"}], [{"name": "profile"}])
+    ks._admin_api_scope(new, plan, "r", "cid")
+    assert new.writes == [("PUT", "/r/clients/cid/default-client-scopes/9")]
+    assert "kc-admin-api" in plan.changes[0]
+    done = FakeKc([{"id": "9", "name": "kc-admin-api"}], [{"name": "kc-admin-api"}])
+    ks._admin_api_scope(done, plan, "r", "cid")
+    assert done.writes == []  # already there: left alone

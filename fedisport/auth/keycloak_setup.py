@@ -269,6 +269,24 @@ def _admin_roles(kc: Keycloak, plan: Plan, realm: str, client_uuid: str) -> None
         kc.write("DELETE", path, [kc.get(f"/{realm}/clients/{rm['id']}/roles/{n}") for n in extra])
 
 
+ADMIN_API_SCOPE = "kc-admin-api"
+
+
+def _admin_api_scope(kc: Keycloak, plan: Plan, realm: str, client_uuid: str) -> None:
+    """From Keycloak 26.8 the Admin API takes only tokens carrying the kc-admin-api scope,
+    and a service account doesn't get it by itself: without it, Fedisport's admin client
+    is refused (401) however many roles it holds. Older Keycloaks have no such scope."""
+    scopes = kc.get(f"/{realm}/client-scopes") or []
+    scope = next((s for s in scopes if s.get("name") == ADMIN_API_SCOPE), None)
+    if scope is None:
+        return
+    have = kc.get(f"/{realm}/clients/{client_uuid}/default-client-scopes") or []
+    if any(s.get("name") == ADMIN_API_SCOPE for s in have):
+        return
+    plan.changes.append(f"fedisport-admin: + default scope {ADMIN_API_SCOPE} (Keycloak 26.8)")
+    kc.write("PUT", f"/{realm}/clients/{client_uuid}/default-client-scopes/{scope['id']}", None)
+
+
 def _username_rules(kc: Keycloak, plan: Plan, realm: str) -> None:
     profile = kc.get(f"/{realm}/users/profile")
     if not profile:
@@ -304,6 +322,7 @@ def apply(kc: Keycloak, plan: Plan) -> list[str]:
             uuid = _client(kc, plan, realm, plan.admin_client())
             if uuid:
                 _admin_roles(kc, plan, realm, uuid)
+                _admin_api_scope(kc, plan, realm, uuid)
         _username_rules(kc, plan, realm)
     return plan.changes
 

@@ -41,7 +41,7 @@ spec:
             - { name: uploads, mountPath: /uploads }
       containers:
         - name: keycloak
-          image: quay.io/keycloak/keycloak:26.4
+          image: quay.io/keycloak/keycloak:26.8.4
           args:
             - start
             # the logo can change at any time (Admin → Site): an hour, not a month

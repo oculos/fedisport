@@ -305,7 +305,20 @@ def create_app(with_queue: bool = True) -> FastAPI:
 
     @app.get("/auth/callback")
     async def callback(request: Request, db: DB):
-        token = await oidc.oauth.idp.authorize_access_token(request)
+        from authlib.integrations.base_client.errors import OAuthError
+
+        try:
+            token = await oidc.oauth.idp.authorize_access_token(request)
+        except OAuthError as exc:  # sent back with an error, or a stale/foreign state
+            log.info("sign-in callback refused: %s", exc)
+            back = request.session.pop("after_login", None) or ""
+            if request.query_params.get("kc_action_status") or back.startswith("/settings"):
+                # a Settings action (password, two-step) cancelled or failed: back there
+                return RedirectResponse("/settings#sign-in", status_code=303)
+            ctx = {"status": 400, "heading": "Signing in didn't finish",
+                   "message": "The sign-in page sent you back without signing you in, or "
+                   "the link had expired. Please try again.", "back": "/auth/login"}  # fmt: skip
+            return render(request, "error.html", ctx, None, 400)
         claims = token["userinfo"]  # validated ID token claims (iss, aud, exp, nonce)
         request.session["id_token"] = token.get("id_token")
         user = await db.scalar(

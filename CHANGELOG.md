@@ -3,6 +3,24 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org/); before
 1.0, a minor version may need steps on upgrade, and its notes say so.
 
+## 0.1.18 (2027-01-01)
+
+- **Keycloak 26.8.4** in the bundled setups (Compose and Kubernetes), up from 26.4, for
+  its security fixes.
+- **`fedisport setup-keycloak` gives the account-management client the new
+  `kc-admin-api` scope.** From Keycloak 26.8 the admin API refuses tokens without it,
+  so deleting an account from Fedisport would fail. The hourly `keycloak-setup` job
+  (Kubernetes) and `keycloak-setup` on every `up` (Compose) do it by themselves;
+  older Keycloaks have no such scope and are left alone.
+- **Fix: coming back from the sign-in page with an error** (cancelled, or an old
+  link) showed a server error; it now says what happened, and a cancelled change of
+  password or two-step setup goes back to Settings.
+- Upgrading: Keycloak updates its own database on first start (a minute or two, with
+  sign-in unavailable meanwhile), and there's no way back to 26.4 without a backup:
+  take one of the `keycloak` database first. Then run `setup-keycloak` once (or wait
+  for the hourly job). If you run your own Keycloak 26.8 with `FEDISPORT_IDP_ADMIN=keycloak`,
+  add `kc-admin-api` to the admin client's default scopes.
+
 ## 0.1.17 (2027-01-01)
 
 - **Pull to refresh in the Home Screen app.** Safari's own gesture goes away once
