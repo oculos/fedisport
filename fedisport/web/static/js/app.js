@@ -232,6 +232,95 @@ document.addEventListener("change", function (e) {
   });
 })();
 
+// Photos on the edit page are sent without leaving it (htmx): say so when that fails,
+// since no new page comes to show an error (too big for the proxy, offline…).
+(function () {
+  function failed(e) {
+    var elt = e.detail && e.detail.elt;
+    var box = elt && elt.closest && elt.closest("#photos");
+    if (!box) return;
+    var note = box.querySelector("[data-photo-error]");
+    if (!note) {
+      note = document.createElement("p");
+      note.className = "alert";
+      note.setAttribute("role", "alert");
+      note.setAttribute("data-photo-error", "");
+      box.insertBefore(note, box.children[1] || null);
+    }
+    var status = e.detail.xhr ? e.detail.xhr.status : 0;
+    note.textContent = status === 413 ? "That was too big to upload. Try fewer photos at a time."
+      : status ? "That didn't work (" + status + "). Your other changes are still here: try again."
+      : "Couldn't reach the server. Your changes are still here: try again when you're online.";
+  }
+  document.addEventListener("htmx:responseError", failed);
+  document.addEventListener("htmx:sendError", failed);
+})();
+
+// Pull to refresh in the Home Screen app: Safari's own gesture isn't there once the page
+// is an app, so this brings it back. Not inside maps, charts, carousels or fields, and it
+// asks first when a form on the page has changes that a reload would lose.
+(function () {
+  "use strict";
+  var standalone = window.matchMedia("(display-mode: standalone)").matches ||
+    navigator.standalone === true;
+  if (!standalone || !("ontouchstart" in window)) return;
+  var READY = 70, MAX = 110;
+  var changed = [];  // POST forms with edits not sent yet
+  document.addEventListener("input", function (e) {
+    var form = e.target.form || (e.target.closest && e.target.closest("form"));
+    if (form && (form.method || "").toLowerCase() === "post" && changed.indexOf(form) < 0) changed.push(form);
+  });
+  document.addEventListener("submit", function (e) {
+    changed = changed.filter(function (f) { return f !== e.target; });
+  });
+  function dirty() {
+    return changed.some(function (f) { return document.contains(f); });
+  }
+
+  var dot = document.createElement("div");
+  dot.className = "ptr";
+  dot.setAttribute("aria-hidden", "true");
+  document.body.appendChild(dot);
+  var startY = null, pull = 0;
+  function reset() {
+    startY = null; pull = 0;
+    dot.className = "ptr";
+    dot.style.transform = "";
+  }
+  document.addEventListener("touchstart", function (e) {
+    var t = e.target;
+    if (e.touches.length !== 1 || window.scrollY > 0 || (t.closest && t.closest(
+      "input, textarea, select, [data-slides], .chart-plot, .maplibregl-map, svg[data-track], [data-no-pull]"))) {
+      startY = null;
+      return;
+    }
+    startY = e.touches[0].clientY;
+    pull = 0;
+  }, { passive: true });
+  document.addEventListener("touchmove", function (e) {
+    if (startY === null) return;
+    var dy = e.touches[0].clientY - startY;
+    if (dy <= 0 || window.scrollY > 0) { pull = 0; dot.className = "ptr"; dot.style.transform = ""; return; }
+    pull = Math.min(MAX, dy * 0.5);
+    dot.className = "ptr ptr-on" + (pull >= READY ? " ptr-ready" : "");
+    dot.style.transform = "translate(-50%, " + pull + "px) rotate(" + (pull * 3) + "deg)";
+  }, { passive: true });
+  document.addEventListener("touchend", function () {
+    if (startY === null) return;
+    var go = pull >= READY;
+    if (go && dirty() && !window.confirm("Reload the page? Changes you haven't saved will be lost.")) go = false;
+    if (go) {
+      dot.className = "ptr ptr-on ptr-ready ptr-loading";
+      dot.style.transform = "translate(-50%, " + READY + "px)";
+      startY = null;
+      window.location.reload();
+    } else {
+      reset();
+    }
+  });
+  document.addEventListener("touchcancel", reset);
+})();
+
 // The home-screen app and its notifications (web/push.py, static/js/sw.js).
 (function () {
   "use strict";

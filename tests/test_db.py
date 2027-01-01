@@ -6671,3 +6671,32 @@ def test_garmin_ski_export_and_the_owner_can_change_the_sport(web):
     assert "Cross-country ski" in page
     web.post(f"/activities/{aid}/edit", data={**form, "sport": "strength"})  # not offered
     assert "Cross-country ski" in web.get(f"/activities/{aid}").text
+
+
+def test_photos_on_the_edit_page_come_back_alone(web):
+    """Adding a photo from the edit page (htmx) answers with the Photos card, so what was
+    typed above it isn't lost to a new page; without JS the forms still post."""
+    import re
+
+    import anyio
+
+    from .conftest import make_jpeg
+
+    owner = anyio.run(_seed_profile, "keeper", "open")
+    login_as(web, owner)
+    aid = re.search(r'href="/activities/(\d+)" class="feed-card">.*?Shared run',
+                    web.get("/you").text, re.S).group(1)  # fmt: skip
+    edit = web.get(f"/activities/{aid}/edit").text
+    assert f'action="/activities/{aid}/photos"' in edit  # works without JS too
+    assert 'hx-select="#photos"' in edit and 'hx-encoding="multipart/form-data"' in edit
+    csrf = edit.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+    r = web.post(
+        f"/activities/{aid}/photos",
+        data={"csrf": csrf},
+        files=[("photos", ("p.jpg", make_jpeg()))],
+        headers={"HX-Request": "true"},
+    )
+    assert r.status_code == 200 and 'id="photos"' in r.text
+    photo = re.search(r"/photos/(\d+)/thumb.webp", r.text).group(1)
+    assert f'hx-post="/photos/{photo}/delete"' in r.text
+    web.cookies.clear()

@@ -3,6 +3,19 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org/); before
 1.0, a minor version may need steps on upgrade, and its notes say so.
 
+## 0.1.17 (2027-01-01)
+
+- **Pull to refresh in the Home Screen app.** Safari's own gesture goes away once
+  Fedisport is added to the Home Screen; pulling down at the top of a page reloads it
+  again. It asks first when a form has changes that a reload would lose.
+- **Adding photos while editing an activity keeps your other edits.** Uploading,
+  describing or removing a photo now updates only the Photos card, instead of loading
+  the page again and losing a changed title or notes. It says so when an upload fails.
+- **Fix: pages and photos sometimes failed with an error** for people with a personal
+  Garmin key connected: when several requests came at once, one of them crashed on a
+  background check that was already queued.
+- Upgrading: nothing to do.
+
 ## 0.1.16 (2026-12-30)
 
 - **Cross-country and alpine skiing are now two sports.** "Ski" becomes

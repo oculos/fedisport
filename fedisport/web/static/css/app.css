@@ -945,3 +945,24 @@ img.avatar { object-fit: cover; padding: 0; background: var(--accent-soft); }
 /* the hidden attribute wins over display: flex and friends (app.js shows and hides) */
 [hidden] { display: none !important; }
 .push-status { font-weight: 600; margin: .5rem 0 0; }
+
+/* Pull to refresh (Home Screen app only, static/js/app.js) */
+.ptr {
+  position: fixed; top: calc(env(safe-area-inset-top, 0px) - 40px); left: 50%; z-index: 1000;
+  width: 32px; height: 32px; border-radius: 50%; background: var(--surface);
+  box-shadow: 0 2px 10px rgb(0 0 0 / .18); opacity: 0; pointer-events: none;
+  transform: translate(-50%, 0); transition: opacity .15s;
+}
+.ptr::after {
+  content: ""; position: absolute; inset: 8px; border-radius: 50%;
+  border: 2.5px solid var(--ink-3); border-top-color: transparent;
+}
+.ptr-on { opacity: 1; transition: none; }
+.ptr-ready::after { border-color: var(--accent); border-top-color: transparent; }
+.ptr-loading::after { animation: ptr-spin .7s linear infinite; }
+@keyframes ptr-spin { to { transform: rotate(360deg); } }
+
+/* a button that says it's working while htmx sends its form */
+.when-busy { display: none; }
+.htmx-request .when-busy, button[disabled] .when-busy { display: inline; }
+.htmx-request .when-idle, button[disabled] .when-idle { display: none; }

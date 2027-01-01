@@ -577,8 +577,18 @@ async def _defer(task, **kwargs) -> None:
     sweep picks up anything a new activity missed."""
     try:
         await task.defer_async(**kwargs)
+    except procrastinate.exceptions.AlreadyEnqueued:
+        pass  # a queueing lock held: the job already waits, and that was the point
     except Exception as e:  # noqa: BLE001
-        log.warning("couldn't queue %s %s: %s", task.name, kwargs, e)
+        log.warning("couldn't queue %s %s: %s", _task_name(task), kwargs, e)
+
+
+def _task_name(task) -> str:
+    """A task, or one configured for this call (a JobDeferrer, which has no .name)."""
+    name = getattr(task, "name", None)
+    if name is None:
+        name = getattr(getattr(task, "job", None), "task_name", None)
+    return name or repr(task)
 
 
 async def enqueue_sync(activity_id: int) -> None:
