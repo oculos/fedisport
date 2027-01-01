@@ -94,6 +94,26 @@ def person(user: User) -> dict:
     return doc
 
 
+def update_person(user: User) -> dict:
+    """Tell other servers the profile changed (name, bio, picture, who may follow,
+    aliases). Without it, Pixelfed keeps an old picture for months: it only fetches one
+    again on an Update, or once a profile it keeps reading has gone three months unread."""
+    import time
+
+    doc = person(user)
+    uri = doc.pop("id")
+    doc.pop("@context")
+    return {
+        "@context": CONTEXT,
+        "id": f"{uri}#update/{int(time.time() * 1000)}",
+        "type": "Update",
+        "actor": uri,
+        "to": [f"{AS}#Public"],
+        "cc": [f"{uri}/followers"],
+        "object": {"id": uri, **doc},
+    }
+
+
 def collection(uri: str, total: int) -> dict:
     """A collection that says how many, and not who or what."""
     return {"@context": AS, "id": uri, "type": "OrderedCollection", "totalItems": total}

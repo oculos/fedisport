@@ -776,6 +776,14 @@ img.avatar { object-fit: cover; padding: 0; background: var(--accent-soft); }
 .like-btn.on { background: color-mix(in srgb, var(--warm) 12%, transparent); border-color: var(--warm); color: var(--warm); }
 .like-btn.on svg { fill: var(--warm); }
 .comment-jump { color: var(--ink-2); }
+.likers { position: relative; }
+.likers summary { cursor: pointer; list-style: none; text-decoration: underline dotted; text-underline-offset: 3px; }
+.likers summary::-webkit-details-marker { display: none; }
+.likers-list { position: absolute; z-index: 20; top: calc(100% + .35rem); left: 0; min-width: 16rem; max-width: min(24rem, 90vw); max-height: 20rem; overflow: auto; margin: 0; padding: .35rem; list-style: none; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); box-shadow: 0 6px 24px rgb(0 0 0 / .14); }
+.likers-list a { display: flex; align-items: center; gap: .5rem; padding: .35rem .45rem; border-radius: 6px; color: var(--ink); text-decoration: none; }
+.likers-list a:hover { background: var(--accent-soft); }
+.likers-list small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.likers-name { font-weight: 600; white-space: nowrap; }
 .comments .comment-list, .comment-replies ol { list-style: none; padding: 0; margin: 0; }
 .comment { padding: .7rem 0; border-bottom: 1px solid var(--line); }
 .comment-replies { border-bottom: 1px solid var(--line); }

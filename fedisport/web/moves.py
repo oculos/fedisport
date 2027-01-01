@@ -36,7 +36,14 @@ async def add_alias(
     except moves.MoveError as exc:
         return _back(request, str(exc), ok=False)
     await db.commit()
+    await _profile_changed(uid)  # servers that check alsoKnownAs see it
     return _back(request, f"Added @{actor.username}@{actor.domain}. You can now move it here.")
+
+
+async def _profile_changed(uid: int) -> None:
+    from fedisport import jobs  # not at import: it opens the queue from settings
+
+    await jobs.enqueue_profile_update(uid)
 
 
 @router.post("/settings/aliases/remove")
@@ -45,6 +52,7 @@ async def remove_alias(request: Request, db: DB, csrf: Annotated[str, Form()],
     oidc.check_csrf(request, csrf)
     await moves.remove_alias(db, await db.get(User, uid), uri)
     await db.commit()
+    await _profile_changed(uid)
     return _back(request, "Removed")
 
 

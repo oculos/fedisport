@@ -400,6 +400,29 @@ async def sync_activity(activity_id: int) -> None:
         await interactions.tell_followers(db, activity_id)  # and people here who asked
 
 
+@app.task(name="federation.profile_update", queue="federation_out", retry=RETRY)
+async def profile_update(user_id: int) -> None:
+    """Send followers' servers the profile as it is now (federation/publish.py)."""
+    from fedisport.db.models import User
+    from fedisport.domain import blocks
+    from fedisport.federation import notes, publish
+
+    async with get_sessionmaker()() as db, db.begin():
+        user = await db.get(User, user_id)
+        if user is None or not publish.published(user):
+            return  # private, suspended or gone: nothing to tell
+        await blocks.fresh(db)
+        n = await notes.send_to_followers(db, user, publish.update_person(user))
+    log.info("profile update for user %s: %s servers", user_id, n)
+
+
+async def enqueue_profile_update(user_id: int) -> None:
+    """After a profile change is committed. A few seconds' wait, one at a time per
+    person: a new picture and a new name saved together go out as one Update."""
+    await _defer(profile_update.configure(queueing_lock=f"profile-{user_id}",
+                                          schedule_in={"seconds": 5}), user_id=user_id)  # fmt: skip
+
+
 @app.task(name="federation.retract", queue="federation_out", retry=RETRY)
 async def retract_activity(owner_id: int, activity_id: int, visibility: str,
                            reached: list[str] | None = None) -> None:  # fmt: skip

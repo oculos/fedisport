@@ -150,6 +150,12 @@ async def settings_page(request: Request, db: DB, uid: int = oidc.RequireUser):
     return response
 
 
+async def _profile_changed(uid: int) -> None:
+    from fedisport import jobs  # not at import: it opens the queue from settings
+
+    await jobs.enqueue_profile_update(uid)
+
+
 @router.post("/settings/profile")
 async def save_profile(
     request: Request,
@@ -165,6 +171,7 @@ async def save_profile(
     if profile_mode not in PROFILE_MODES or not valid_timezone(timezone):
         raise HTTPException(400)
     user = await db.get(User, uid)
+    before = (user.display_name, user.summary, user.profile_mode)
     user.display_name = display_name.strip()[:80] or user.username
     user.summary = summary.strip()[:500] or None
     if profile_mode == "open" and user.profile_mode != "open":
@@ -172,6 +179,8 @@ async def save_profile(
     user.profile_mode = profile_mode
     user.timezone = timezone
     await db.commit()
+    if (user.display_name, user.summary, user.profile_mode) != before:
+        await _profile_changed(uid)  # other servers show the new one
     return RedirectResponse("/settings?saved=profile#profile", status_code=303)
 
 
@@ -191,6 +200,7 @@ async def upload_avatar(
         request.session["flash"] = [str(exc)]
         return RedirectResponse("/settings#profile", status_code=303)
     await db.commit()
+    await _profile_changed(uid)
     return RedirectResponse("/settings?saved=profile#profile", status_code=303)
 
 
@@ -201,6 +211,7 @@ async def delete_avatar(
     oidc.check_csrf(request, csrf)
     await avatars.remove_avatar(db, await db.get(User, uid))
     await db.commit()
+    await _profile_changed(uid)
     return RedirectResponse("/settings?saved=profile#profile", status_code=303)
 
 

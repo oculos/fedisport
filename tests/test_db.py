@@ -6717,3 +6717,128 @@ def test_a_sign_in_sent_back_with_an_error_gets_a_page_not_a_crash(web, monkeypa
     assert r.status_code == 400 and "Signing in didn" in r.text
     r = web.get("/auth/callback?error=x&kc_action_status=cancelled", follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/settings#sign-in"
+
+
+def test_a_changed_profile_is_sent_to_followers_servers(web, monkeypatch):
+    """An Update of the Person goes to each server where someone follows (once per shared
+    inbox), carrying the new picture; nothing for a private profile or a pending follow."""
+    import anyio
+
+    from fedisport import jobs
+    from fedisport.config import get_settings
+    from fedisport.db import get_sessionmaker
+    from fedisport.db.models import Actor, Follow, User
+    from fedisport.domain import social
+
+    owner = anyio.run(_seed_profile, "repainter", "open")
+    hidden = anyio.run(_seed_profile, "hermit", "private")
+
+    async def followers():
+        async with get_sessionmaker()() as s:
+            mine = await social.local_actor(s, await s.get(User, owner))
+            theirs = await social.local_actor(s, await s.get(User, hidden))
+            for i, (state, who) in enumerate(
+                [("accepted", mine), ("accepted", mine), ("pending", mine), ("accepted", theirs)]
+            ):
+                host = f"https://pf{i % 2}.example"
+                far = Actor(
+                    uri=f"{host}/users/u{i}",
+                    username=f"u{i}",
+                    domain=f"pf{i % 2}.example",
+                    inbox=f"{host}/u{i}/inbox",
+                    shared_inbox=None if i == 3 else f"{host}/inbox",
+                )
+                s.add(far)
+                await s.flush()
+                s.add(Follow(follower_id=far.id, followed_id=who.id, state=state))
+            u = await s.get(User, owner)
+            u.display_name, u.avatar_key, u.avatar_version = "New Name", f"{owner}/avatar-7.webp", 7
+            await s.commit()
+
+    anyio.run(followers)
+    sent = []
+
+    async def capture(inbox, activity, sender_id):
+        sent.append((inbox, activity, sender_id))
+
+    monkeypatch.setattr(jobs, "enqueue_delivery", capture)
+    anyio.run(lambda: jobs.profile_update(user_id=owner))
+    base = get_settings().public_url
+    assert sorted(i for i, _, _ in sent) == [
+        "https://pf0.example/inbox",
+        "https://pf1.example/inbox",
+    ]
+    _, update, sender = sent[0]
+    assert sender == owner and update["type"] == "Update"
+    assert update["actor"] == update["object"]["id"] == f"{base}/users/repainter"
+    assert update["object"]["type"] == "Person" and update["object"]["name"] == "New Name"
+    assert update["object"]["icon"]["url"] == f"{base}/@repainter/avatar.webp?v=7"
+    assert "@context" not in update["object"] and "#Public" in update["to"][0]
+
+    sent.clear()
+    anyio.run(lambda: jobs.profile_update(user_id=hidden))
+    assert sent == []  # a private profile doesn't exist to other servers
+
+
+def test_saving_the_profile_queues_an_update_only_when_it_changed(web, monkeypatch):
+    import anyio
+
+    from fedisport import jobs
+
+    uid = anyio.run(_seed_profile, "renamer", "open")
+    queued = []
+
+    async def capture(user_id):
+        queued.append(user_id)
+
+    monkeypatch.setattr(jobs, "enqueue_profile_update", capture)
+    login_as(web, uid)
+    csrf = web.get("/settings").text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+    form = {"csrf": csrf, "display_name": "Renamed", "profile_mode": "open", "timezone": "UTC"}
+    assert web.post("/settings/profile", data=form, follow_redirects=False).status_code == 303
+    assert queued == [uid]
+    web.post("/settings/profile", data=form, follow_redirects=False)  # nothing new
+    assert queued == [uid]
+    web.cookies.clear()
+
+
+def test_everyone_who_liked_an_activity_can_be_listed(web):
+    import re
+
+    import anyio
+
+    from fedisport.db import get_sessionmaker
+    from fedisport.db.models import Activity, Actor, Like
+
+    owner = anyio.run(_seed_profile, "popular", "open")
+
+    async def five_likes():
+        async with get_sessionmaker()() as s:
+            a = await s.scalar(
+                __import__("sqlalchemy")
+                .select(Activity)
+                .where(Activity.user_id == owner, Activity.title == "Shared run")
+            )
+            for i in range(5):
+                far = Actor(
+                    uri=f"https://likes.example/users/fan{i}",
+                    username=f"fan{i}",
+                    domain="likes.example",
+                    inbox=f"https://likes.example/users/fan{i}/inbox",
+                    display_name=f"Fan Number{i}",
+                )
+                s.add(far)
+                await s.flush()
+                s.add(Like(activity_id=a.id, actor_id=far.id))
+            await s.commit()
+            return a.id
+
+    aid = anyio.run(five_likes)
+    login_as(web, owner)
+    page = web.get(f"/activities/{aid}").text
+    summary = re.search(r'<summary class="like-line">([^<]+)</summary>', page).group(1)
+    assert "and 2 others liked this" in summary
+    listed = re.search(r'<ul class="likers-list".*?</ul>', page, re.S).group(0)
+    assert all(f"Fan Number{i}" in listed for i in range(5))
+    assert "@fan4@likes.example" in listed
+    web.cookies.clear()

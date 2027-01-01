@@ -294,6 +294,11 @@ async def _deliver(db: AsyncSession, owner: User, activity: dict, also=()) -> in
     return len(inboxes)
 
 
+async def send_to_followers(db: AsyncSession, owner: User, activity: dict) -> int:
+    """Queue one activity for every server where someone follows owner."""
+    return await _deliver(db, owner, activity)
+
+
 async def sync(db: AsyncSession, activity_id: int) -> str | None:
     """Bring followers' servers in line with the activity as it is now. Returns what was
     sent ('Create', 'Update', 'Delete') or None."""

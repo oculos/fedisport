@@ -3,6 +3,16 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org/); before
 1.0, a minor version may need steps on upgrade, and its notes say so.
 
+## 0.1.19 (2027-01-01)
+
+- **Profile changes reach other servers.** A new picture, name or bio, a change of who
+  may follow, or an added or removed old account is sent to the servers of your
+  followers as an Update. Until now they only noticed when they looked the profile up
+  again, which Pixelfed does only after three months.
+- **See everyone who liked an activity.** When the names don't all fit ("… and 3
+  others liked this"), the line opens a list of everyone, with links to their profiles.
+- Upgrading: nothing to do.
+
 ## 0.1.18 (2027-01-01)
 
 - **Keycloak 26.8.4** in the bundled setups (Compose and Kubernetes), up from 26.4, for
